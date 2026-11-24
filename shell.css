@@ -128,6 +128,19 @@ button { font: inherit; color: inherit; }
 .harness header { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 6px; font-size: 11px; }
 .harness-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .harness button { flex: none; cursor: pointer; }
+/* Visitor notice (shell.js bootVisitor): one fixed, centred panel in window chrome. */
+.window.visitor { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 40px)); max-height: calc(100% - 20px); min-height: 0; }
+.window.visitor .w-title { cursor: default; }
+.v-body { overflow: auto; padding: 18px 22px 22px; color: var(--ink); line-height: 1.5; }
+.v-body h1 { margin: 0 0 8px; font-size: 22px; }
+.v-body p { margin: 0 0 10px; color: var(--dim); }
+.v-body a { color: var(--teal); }
+.v-code { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--tile-border); }
+.v-code label { display: block; margin-bottom: 6px; font-size: 14px; color: var(--ink); }
+.v-code div { display: flex; gap: 8px; }
+.v-code input { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--tile-border); background: var(--tile); color: var(--ink); font: inherit; font-size: 16px; }
+.v-code button { min-height: 40px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--tile-border); background: var(--accent); color: var(--ink); font: inherit; cursor: pointer; }
+.v-code .v-msg { margin: 8px 0 0; min-height: 1.5em; font-size: 14px; }
 .harness iframe { flex: 1 1 0; min-height: 0; }
 
 /* Taskbar (desktop) */
@@ -258,6 +271,10 @@ button { font: inherit; color: inherit; }
   .w-btns .w-min { display: none; } /* no minimise on phone: ⌄ closes instead */
   .w-btns .w-max { display: none; } /* no maximise on phone: sheets are already full */
   .rz { display: none; } /* no drag-resize on phone sheets */
+  /* Visitor notice stays a card on the home screen (wallpaper and clock visible), not a sheet. */
+  .window.visitor { transform: none; inset: calc(var(--sb-h) + 12px) 16px auto 16px !important; max-height: calc(100% - var(--sb-h) - 130px); padding: 0; border-radius: var(--radius); border: 1px solid var(--tile-border); background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .window.visitor .w-title { position: static; height: 46px; padding-top: 0; background: transparent; }
+  .v-code input, .v-code button { min-height: 48px; }
 
   /* Clear the fixed header: its own height (56px + inset) plus an 8px gap. */
   #whisper { top: calc(56px + env(safe-area-inset-top) + 8px); bottom: auto; }

@@ -33,6 +33,21 @@ var openWins = {};      // id -> .window element
 var zTop = 10, cascade = 0;
 var booted = false;
 
+/* ── visit class: member vs visitor ─────────────────────────────────────
+   The ONE place a visit is classified. A member carries ACCESS_KEY in
+   localStorage holding ACCESS_HASH (SHA-256 of the access code); anything
+   else — absent, wrong, storage blocked — is a visitor. This is a soft,
+   client-side gate (no server state), not security. Visitors get the
+   chrome and one notice panel; members get the full desktop. */
+var ACCESS_KEY = 'airis-os.access.v1';
+var ACCESS_HASH = '943a82442d046fd14fca8e1fec20c4c7dac42b3deb07e84bae0fbe56559421dc';
+function visitClass() {
+  try { return localStorage.getItem(ACCESS_KEY) === ACCESS_HASH ? 'member' : 'visitor'; }
+  catch (e) { return 'visitor'; }
+}
+var VISIT = visitClass();
+var VISITOR_ACTIONS = ['theme', 'note', 'trail', 'diagnostic', 'terminal'];
+
 /* The shell enforces a default layout per app, so an app can't forget a
    mode: whatever the manifest omits, normaliseApp() fills in. */
 function normaliseApp(a) {
@@ -1133,6 +1148,7 @@ function act(name, args, actor) {
   var spec = CONTRACT && CONTRACT.actions.list[name];
   if (!spec || !ACTIONS[name]) { trailAdd(actor, name, 'refused: unknown action'); return Promise.reject(new Error('unknown action: ' + name)); }
   if (actor.indexOf('agent') === 0 && !spec.agent) { trailAdd(actor, name, 'refused: not allowed for agents'); return Promise.reject(new Error(name + ' is not available to agents')); }
+  if (VISIT === 'visitor' && VISITOR_ACTIONS.indexOf(name) === -1) { trailAdd(actor, name, 'refused: preview only'); return Promise.reject(new Error(name + ' is not available in the preview')); }
   return Promise.resolve().then(function () { return ACTIONS[name](args); }).then(function (res) {
     trailAdd(actor, name, summarise(name, args));
     return res;
@@ -1694,6 +1710,7 @@ function boot(manifest) {
   catById = {};
   CATALOGUE.forEach(function (e) { catById[e.id] = e; });
   renderTrail();
+  if (VISIT === 'visitor') { bootVisitor(); return; }
   rebuildApps();   // what is installed already runs immediately
   return syncCatalogue().then(function () {
     rebuildApps();
@@ -1702,6 +1719,49 @@ function boot(manifest) {
     floor.ready(APPS);
     if (osEl.hidden) return;
     restoreSession();
+  });
+}
+/* Visitor boot: chrome, clock, theme and presence run as normal, but nothing
+   is installed or restored (installs and window layout are left untouched)
+   and the desktop holds one fixed notice panel with the access-code form. */
+function bootVisitor() {
+  APPS = []; byId = {};
+  renderGrid();
+  renderDock();
+  applyPresence();
+  floor.ready(APPS);
+  var el = document.createElement('div');
+  el.className = 'window visitor focused';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Airis OS preview');
+  el.innerHTML =
+    '<div class="w-title"><span>✦</span><span class="w-name">Welcome to Airis OS</span></div>' +
+    '<div class="v-body">' +
+      '<h1>Hello.</h1>' +
+      '<p>Airis OS is under construction. The apps are not open to the public yet.</p>' +
+      '<p>A limited preview is available on request.</p>' +
+      '<p class="v-links"><a href="/about">What is Airis OS?</a> · <a href="/privacy">Privacy</a></p>' +
+      '<form class="v-code" autocomplete="off">' +
+        '<label for="v-code-in">Have an access code?</label>' +
+        '<div><input id="v-code-in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">' +
+        '<button type="submit">Enter</button></div>' +
+        '<p class="v-msg" role="status" aria-live="polite"></p>' +
+      '</form>' +
+    '</div>';
+  wins.appendChild(el);
+  var form = el.querySelector('form'), input = el.querySelector('input'), msg = el.querySelector('.v-msg');
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var code = input.value.trim().toLowerCase();
+    if (!code) return;
+    if (!(window.crypto && crypto.subtle)) { msg.textContent = 'This browser cannot check codes here.'; return; }
+    crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)).then(function (buf) {
+      var hex = Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      if (hex !== ACCESS_HASH) { msg.textContent = 'That code was not recognised.'; input.select(); return; }
+      try { localStorage.setItem(ACCESS_KEY, hex); } catch (e) { msg.textContent = 'This browser is blocking storage, so the code cannot be kept.'; return; }
+      trailAdd('human', 'access', 'member');
+      location.reload();
+    });
   });
 }
 function restoreSession() {

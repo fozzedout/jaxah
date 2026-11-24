@@ -4,8 +4,11 @@
 // tile, dock entry, taskbar entry, palette entry or install record; Bench must
 // still list it and run CAS rename/delete on it. playwright-core is supplied externally.
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/check-bench-dev.mjs http://localhost:8788
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+// Rendered checks exercise the member desktop: seed the access marker shell.js visitClass() accepts.
+const MEMBER = (() => { const s = fs.readFileSync(new URL('../shell.js', import.meta.url), 'utf8'); return [s.match(/ACCESS_KEY = '([^']+)'/)[1], s.match(/ACCESS_HASH = '([0-9a-f]{64})'/)[1]]; })();
 
 let playwright;
 if (process.env.PLAYWRIGHT_CORE) {
@@ -93,7 +96,7 @@ try {
   browser = await playwright.default.chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   // Runs in every frame; sandboxed app frames have no localStorage, so guard it.
-  await context.addInitScript(() => { try { localStorage.setItem('airis-os.theme', 'dark'); } catch {} });
+  await context.addInitScript((m) => { try { localStorage.setItem('airis-os.theme', 'dark'); localStorage.setItem(m[0], m[1]); } catch {} }, MEMBER);
   const page = await context.newPage();
   const dialogs = [];
   let promptAnswer = null;

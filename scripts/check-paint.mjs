@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Rendered wallpaper, transparent home edge and phone-sheet paint check.
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+// Rendered checks exercise the member desktop: seed the access marker shell.js visitClass() accepts.
+const MEMBER = (() => { const s = fs.readFileSync(new URL('../shell.js', import.meta.url), 'utf8'); return [s.match(/ACCESS_KEY = '([^']+)'/)[1], s.match(/ACCESS_HASH = '([0-9a-f]{64})'/)[1]]; })();
 
 let playwright;
 if (process.env.PLAYWRIGHT_CORE) {
@@ -102,7 +105,7 @@ try {
   async function scenario(theme, inset, options, run) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ...options });
     try {
-      await context.addInitScript((value) => localStorage.setItem('airis-os.theme', value), theme);
+      await context.addInitScript(([value, m]) => { localStorage.setItem('airis-os.theme', value); localStorage.setItem(m[0], m[1]); }, [theme, MEMBER]);
       const page = await context.newPage(), cdp = await context.newCDPSession(page);
       await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: inset } });
       await page.goto(base + '/', { waitUntil: 'load' });
