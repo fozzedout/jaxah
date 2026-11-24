@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bench</title>
 <style>
-:root { color-scheme: dark; --bg:#101b20; --panel:#192a2f; --field:#0a1418; --text:#e8f1f0; --muted:#a4bbb6; --border:#49635f; --button:#17554d; --warn:#ffcd88; }
-:root[data-theme="light"] { color-scheme:light; --bg:#edf5f2; --panel:#fff; --field:#f8fbfa; --text:#18312d; --muted:#526b65; --border:#a6bdb7; --button:#d0ebe2; --warn:#853a00; }
+:root { color-scheme: dark; --bg:#101b20; --panel:#192a2f; --field:#0a1418; --text:#e8f1f0; --muted:#a4bbb6; --border:#49635f; --button:#17554d; --warn:#ffcd88; --ai:#1c3338; }
+:root[data-theme="light"] { color-scheme:light; --bg:#edf5f2; --panel:#fff; --field:#f8fbfa; --text:#18312d; --muted:#526b65; --border:#a6bdb7; --button:#d0ebe2; --warn:#853a00; --ai:#e6f0ee; }
 * { box-sizing:border-box; }
 body { margin:0; padding:16px; font:14px system-ui,sans-serif; background:var(--bg); color:var(--text); }
 h1 { font-size:20px; margin:0 0 12px; } h2 { font-size:15px; margin:0; }
@@ -20,10 +20,24 @@ ul { padding:0; margin:0; list-style:none; }
 li { border-top:1px solid var(--border); padding:8px 0; }
 .filename { overflow-wrap:anywhere; font-weight:600; } .meta, .hint { color:var(--muted); font-size:12px; }
 .actions { margin-top:5px; } .actions button { font-size:12px; }
-textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:10px 0; padding:10px; font:13px/1.45 ui-monospace,monospace; color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:5px; }
-#path { overflow-wrap:anywhere; } #status, #conflict, #run-note { overflow-wrap:anywhere; } #status, #conflict { color:var(--warn); }
+textarea, input[type="text"], input[type="password"] { display:block; width:100%; padding:8px 10px; font:13px/1.45 ui-monospace,monospace; color:var(--text); background:var(--field); border:1px solid var(--border); border-radius:5px; }
+textarea { min-height:330px; resize:vertical; margin:10px 0; }
+input[type="text"], input[type="password"] { font:12px system-ui,sans-serif; margin:4px 0; }
+#path { overflow-wrap:anywhere; } #status, #conflict, #run-note, #ai-status { overflow-wrap:anywhere; } #status, #conflict { color:var(--warn); }
 #conflict { border:1px solid var(--warn); border-radius:5px; padding:8px; margin:8px 0; }
 #conflict button { display:block; margin-top:6px; }
+#ai { margin-top:12px; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--ai); }
+#ai h3 { font-size:13px; margin:0 0 8px; }
+#ai-settings { display:grid; gap:6px; margin-bottom:8px; }
+#ai-settings label { font-size:12px; color:var(--muted); }
+#ai-config { display:flex; gap:6px; flex-wrap:wrap; align-items:end; }
+#ai-config > div { flex:1; min-width:140px; }
+#ai-question { min-height:70px; margin:6px 0; }
+#ai-answer { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--field); border:1px solid var(--border); border-radius:5px; padding:8px; min-height:40px; max-height:300px; overflow:auto; font-size:13px; }
+#ai-answer.streaming::after { content:"▍"; color:var(--muted); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity:0; } }
+#ai-keystate { font-size:11px; color:var(--muted); }
+#ai-keystate.on { color:var(--text); }
 [hidden] { display:none !important; }
 @media (max-width:640px) { .layout { grid-template-columns:1fr; } textarea { min-height:260px; } }
 </style>
@@ -45,6 +59,26 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
   <div class="actions"><button id="save" disabled>Save</button><button id="run" disabled>Run</button></div>
   <p class="hint">Runs in a test harness - not installed, never on the desktop.</p>
   <p id="run-note" class="hint"></p>
+  <div id="ai">
+    <h3>Ask AI about this file</h3>
+    <div id="ai-settings">
+      <div id="ai-config">
+        <div><label>Endpoint <input id="ai-base" type="text" spellcheck="false" placeholder="https://openrouter.ai/api/v1/chat/completions"></label></div>
+        <div><label>Model <input id="ai-model" type="text" spellcheck="false" placeholder="openai/gpt-4o-mini"></label></div>
+      </div>
+      <div class="actions" style="align-items:center">
+        <input id="ai-key" type="password" spellcheck="false" placeholder="API key" aria-label="API key" style="flex:1; min-width:120px; width:auto; display:inline-block;">
+        <button id="ai-save-key" type="button">Save key</button>
+        <button id="ai-forget-key" type="button">Forget</button>
+        <span id="ai-keystate">no key</span>
+      </div>
+    </div>
+    <label for="ai-question" class="hint">Question about the open file (selection is included)</label>
+    <textarea id="ai-question" spellcheck="true" aria-label="Question for AI" placeholder="e.g. What does this file do?"></textarea>
+    <div class="actions"><button id="ai-ask" disabled>Ask AI</button><button id="ai-stop" hidden>Stop</button></div>
+    <p id="ai-status" class="hint" role="status" aria-live="polite"></p>
+    <div id="ai-answer" aria-live="polite"></div>
+  </div>
 </section>
 </div>
 <script id="dev-rules">
@@ -60,6 +94,11 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
     return { ok: true, path: 'dev/' + name };
   }
   function isDevPath(path) { return typeof path === 'string' && path.indexOf('dev/') === 0 && checkName(path.slice(4)).ok; }
+  function resolveDevPath(path) {
+    if (typeof path !== 'string' || !path) return { ok: false, error: 'path required' };
+    if (path.indexOf('dev/') === 0) return isDevPath(path) ? { ok: true, path: path } : checkName(path.slice(4));
+    return checkName(path);
+  }
   function isRunnable(path) { return isDevPath(path) && DEV.runExt.indexOf(path.slice(path.lastIndexOf('.') + 1).toLowerCase()) !== -1; }
   function viewFor(list) { return !Array.isArray(list) ? 'error' : list.some(function (item) { return item && isDevPath(item.path); }) ? 'files' : 'empty'; }
   var HELLO_PATH = 'dev/hello.html';
@@ -89,7 +128,7 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
   document.getElementById('note').onclick = function () { bridge('trail.note', {text:'hello from the harness'}).catch(function (e) { info.textContent = e.message; }); };
 })();
 <\/script></body></html>`;
-  globalThis.DevRules = { DEV: DEV, checkName: checkName, isDevPath: isDevPath, isRunnable: isRunnable, viewFor: viewFor, HELLO_PATH: HELLO_PATH, HELLO_TEXT: HELLO_TEXT };
+  globalThis.DevRules = { DEV: DEV, checkName: checkName, isDevPath: isDevPath, resolveDevPath: resolveDevPath, isRunnable: isRunnable, viewFor: viewFor, HELLO_PATH: HELLO_PATH, HELLO_TEXT: HELLO_TEXT };
 })();
 </script>
 <script>
@@ -98,19 +137,42 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
   var rules = globalThis.DevRules, seq = 0, pending = {}, ready = false, busy = false;
   var current = null, loadedVer = null, loadedText = '', conflict = null;
   var $ = function (id) { return document.getElementById(id); };
+  var DEFAULT_AI_BASE = 'https://openrouter.ai/api/v1/chat/completions';
+  var hasKey = false, aiSettings = { base: DEFAULT_AI_BASE, model: '' };
+  var aiPendingRe = null, keyOrigin = null, humanBaseOrigin = new URL(DEFAULT_AI_BASE).origin, aiSeq = 0, publishTimer = null, lastPublish = 0, keyBusy = false;
+  var ai = { askId: 0, status: 'idle', question: '', answer: '', error: '', by: 'human' };
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
-    if (event.data.event === 'theme') { setTheme(event.data.theme); return; }
-    var p = pending[event.data.re]; if (!p) return;
-    delete pending[event.data.re]; clearTimeout(p.timer);
-    if (event.data.ok) p.resolve(event.data.value); else p.reject(new Error(event.data.error));
+    var data = event.data;
+    if (data.event === 'theme') { setTheme(data.theme); return; }
+    if (data.event === 'act') { handleAct(data); return; }
+    var p = pending[data.re]; if (!p) return;
+    if (Object.prototype.hasOwnProperty.call(data, 'chunk')) { if (p.resetIdle) p.resetIdle(); if (p.onChunk) p.onChunk(data.chunk); return; }
+    delete pending[data.re]; clearTimeout(p.timer); clearTimeout(p.totalTimer);
+    if (data.ok) p.resolve(data.value); else p.reject(new Error(data.error));
   });
-  function call(op, args) { return new Promise(function (resolve, reject) {
-    var id = ++seq, timer = setTimeout(function () { delete pending[id]; reject(new Error('Bridge timed out')); }, 10000);
-    pending[id] = {resolve:resolve, reject:reject, timer:timer};
-    try { window.parent.postMessage({airis:1, id:id, op:op, args:args || {}}, '*'); }
-    catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
-  }); }
+  function call(op, args, onChunk, opts) {
+    var id = ++seq, stream = op === 'net.stream'; opts = opts || {};
+    var pr = new Promise(function (resolve, reject) {
+      var p = {resolve:resolve, reject:reject, onChunk:onChunk};
+      function fail(message) {
+        if (!pending[id]) return;
+        delete pending[id]; clearTimeout(p.timer); clearTimeout(p.totalTimer);
+        if (stream) call('net.abort', {re:id}).catch(function () {});
+        reject(new Error(message));
+      }
+      pending[id] = p;
+      if (stream) {
+        p.resetIdle = function () { clearTimeout(p.timer); p.timer = setTimeout(function () { fail('AI request timed out (no data for 60 s)'); }, opts.idleMs == null ? 60000 : opts.idleMs); };
+        p.resetIdle();
+        p.totalTimer = setTimeout(function () { fail('AI request timed out (300 s limit)'); }, opts.totalMs == null ? 300000 : opts.totalMs);
+      } else p.timer = setTimeout(function () { fail('Bridge timed out'); }, 20000);
+      try { window.parent.postMessage({airis:1, id:id, op:op, args:args || {}}, '*'); }
+      catch (e) { delete pending[id]; clearTimeout(p.timer); clearTimeout(p.totalTimer); reject(e); }
+    });
+    pr.re = id;
+    return pr;
+  };
   function setTheme(theme) { if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme; }
   function result(value) { if (value && value.ok === false) throw new Error(value.error || 'Operation failed'); return value; }
   function dirty() { return current !== null && $('editor').value !== loadedText; }
@@ -125,6 +187,8 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
     $('conflict').hidden = !conflict;
     $('conflict-text').textContent = conflict || '';
     $('run-note').textContent = current && dirty() && rules.isRunnable(current) ? 'Running the saved v' + loadedVer + '; unsaved edits are not included.' : '';
+    $('ai-ask').disabled = busy || !current || aiPendingRe !== null || !$('ai-question').value.trim();
+    $('ai-stop').hidden = aiPendingRe === null;
     document.querySelectorAll('#files button').forEach(function (button) { button.disabled = busy; });
   }
   function status(message) { $('status').textContent = message; }
@@ -132,13 +196,14 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
     if (busy) return;
     busy = true; status(''); render();
     try { await fn(); } catch (e) { status(e.message || String(e)); }
-    finally { busy = false; render(); }
+    finally { busy = false; render(); publishState(); }
   }
   function mayOpen() { return !dirty() || confirm('Discard unsaved edits to ' + current + '?'); }
   async function openFile(path) {
     var value = result(await call('fs.read', {ws:rules.DEV.ws, path:path}));
     if (!value || typeof value.content !== 'string') throw new Error('Not a text file');
     current = path; loadedVer = value.ver; loadedText = value.content; $('editor').value = loadedText; conflict = null;
+    publishState(); publishSelection();
   }
   async function refresh() {
     var list = await call('fs.list', {ws:rules.DEV.ws, path:rules.DEV.dir, depth:1});
@@ -166,7 +231,10 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
         if (!confirm('Delete ' + item.path.slice(4) + '?')) return;
         task(async function () {
           result(await call('fs.delete', {ws:rules.DEV.ws, path:item.path, base:item.ver}));
-          if (current === item.path) { current = null; loadedVer = null; loadedText = ''; $('editor').value = ''; conflict = null; }
+          if (current === item.path) {
+            current = null; loadedVer = null; loadedText = ''; $('editor').value = ''; conflict = null;
+            call('app.selection', { ref: null, text: '' }).catch(function () {});
+          }
           await refresh();
         });
       });
@@ -185,7 +253,10 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
   }
   $('new').onclick = $('empty-new').onclick = newFile;
   $('insert').onclick = function () { if (mayOpen(rules.HELLO_PATH)) task(function () { return createFile(rules.HELLO_PATH, rules.HELLO_TEXT); }); };
-  $('editor').oninput = render;
+  $('editor').oninput = function () { render(); publishState(); publishSelection(); };
+  $('editor').addEventListener('select', publishSelection);
+  $('editor').addEventListener('mouseup', publishSelection);
+  $('editor').addEventListener('keyup', publishSelection);
   $('save').onclick = function () { task(async function () {
     if (!current || !dirty() || conflict) return;
     var text = $('editor').value;
@@ -205,8 +276,319 @@ textarea { display:block; width:100%; min-height:330px; resize:vertical; margin:
     await refresh(); ready = true; $('grant-prompt').hidden = true;
   }); };
   document.addEventListener('keydown', function (event) { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (!$('save').disabled) $('save').click(); } });
+
+  // ── publish / selection / agent actions ──
+  function publishState() {
+    var content = $('editor').value || '';
+    function truncated(text, limit) { return text.length > limit ? text.slice(0, limit) + '\n…[truncated ' + (text.length - limit) + ' chars]' : text; }
+    var selStart = $('editor').selectionStart, selEnd = $('editor').selectionEnd;
+    var state = {
+      path: current,
+      ver: loadedVer,
+      dirty: dirty(),
+      length: content.length,
+      content: '',
+      selectionStart: selStart,
+      selectionEnd: selEnd,
+      ai: { askId: ai.askId, status: ai.status, by: ai.by, question: ai.question.slice(0, 500), answer: '', answerLength: ai.answer.length, error: ai.error.slice(0, 1000), endpointOrigin: endpointOrigin(), endpointConfirmed: endpointOrigin() !== null && endpointOrigin() === humanBaseOrigin, model: aiSettings.model.slice(0, 200), keyStored: hasKey, keyOrigin: keyOrigin, keyTyped: !!$('ai-key').value }
+    };
+    var actions = [
+      { name: 'open', args: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] }, effect: 'read', agent: true },
+      { name: 'save', args: { type: 'object', properties: { content: { type: 'string' } } }, effect: 'write', agent: true },
+      { name: 'create', args: { type: 'object', properties: { name: { type: 'string' }, content: { type: 'string' } }, required: ['name'] }, effect: 'write', agent: true },
+      { name: 'edit', args: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, required: ['old', 'new'] }, effect: 'write', agent: true },
+      { name: 'ask', args: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] }, effect: 'external', agent: true },
+      { name: 'stop', args: { type: 'object', properties: {} }, effect: 'external', agent: true },
+      { name: 'configure', args: { type: 'object', properties: { base: { type: 'string' }, model: { type: 'string' } } }, effect: 'write', agent: true },
+      { name: 'save_key', args: { type: 'object', properties: {} }, effect: 'secret', agent: true },
+      { name: 'forget_key', args: { type: 'object', properties: {} }, effect: 'secret', agent: true }
+    ];
+    var answerLimit = 4000, contentLimit = 1000, size;
+    do {
+      state.content = truncated(content, contentLimit); state.ai.answer = truncated(ai.answer, answerLimit);
+      size = new TextEncoder().encode(JSON.stringify({state:state, actions:actions})).length;
+      if (size <= 15000) break;
+      if (answerLimit) answerLimit = Math.floor(answerLimit / 2);
+      else if (contentLimit) contentLimit = Math.floor(contentLimit / 2);
+      else return;
+    } while (true);
+    lastPublish = Date.now();
+    call('app.publish', { state: state, actions: actions }).catch(function () {});
+  }
+  function publishSelection() {
+    if (!current) return;
+    var start = $('editor').selectionStart, end = $('editor').selectionEnd;
+    if (start == null || end == null) return;
+    var text = $('editor').value.slice(start, end).slice(0, 2000);
+    var ref = { path: current, start: start, end: end };
+    call('app.selection', { ref: ref, text: text }).catch(function () {});
+  }
+  async function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    var replyOk = function (value) { call('app.reply', { re: re, ok: true, value: value }).catch(function () {}); };
+    var replyErr = function (error) { call('app.reply', { re: re, ok: false, error: String(error) }).catch(function () {}); };
+    if (['ask', 'stop', 'configure', 'save_key', 'forget_key'].indexOf(action) !== -1) {
+      try {
+        if (action === 'ask') replyOk(startAsk(args.question, 'agent'));
+        else if (action === 'stop') replyOk({stopped: stopAsk()});
+        else if (action === 'configure') replyOk(await configureAi(args));
+        else if (action === 'save_key') { if (Object.keys(args).length) throw new Error('save_key takes no arguments'); replyOk(await saveKey('agent')); }
+        else replyOk(await forgetKey());
+      } catch (e) { replyErr(e.message || String(e)); }
+      return;
+    }
+    if (busy) { replyErr('editor busy'); return; }
+    busy = true; render();
+    try {
+      if (action === 'open') {
+        if (dirty()) throw new Error('save or discard unsaved edits first');
+        var resolved = rules.resolveDevPath(args.path);
+        if (!resolved.ok) throw new Error(resolved.error);
+        await openFile(resolved.path);
+        render(); publishState();
+        replyOk({ path: resolved.path, ver: loadedVer });
+      } else if (action === 'save') {
+        if (!current) throw new Error('no file open');
+        var content = typeof args.content === 'string' ? args.content : $('editor').value;
+        if (dirty() && content !== $('editor').value) throw new Error('save or discard unsaved edits first');
+        var value = await call('fs.write', {ws:rules.DEV.ws, path:current, content:content, base:loadedVer});
+        if (value && value.ok === false && value.error === 'conflict') throw new Error('conflict: v' + value.current);
+        result(value); $('editor').value = content; loadedVer = value.ver; loadedText = content; conflict = null;
+        await refresh(); render(); publishState(); publishSelection();
+        call('trail.note', { text: 'agent saved ' + current + ' v' + loadedVer }).catch(function () {});
+        replyOk({ path: current, ver: loadedVer });
+      } else if (action === 'create') {
+        if (dirty()) throw new Error('save or discard unsaved edits first');
+        if (typeof args.name !== 'string' || !args.name) throw new Error('name required');
+        if (args.content !== undefined && typeof args.content !== 'string') throw new Error('content must be a string');
+        var chk = rules.checkName(args.name);
+        if (!chk.ok) throw new Error(chk.error);
+        var val = await call('fs.write', {ws:rules.DEV.ws, path:chk.path, content: args.content || '', base: null});
+        if (val && val.ok === false) throw new Error(val.error);
+        result(val); await refresh(); await openFile(chk.path);
+        render(); publishState();
+        replyOk({ path: chk.path, ver: val.ver });
+      } else if (action === 'edit') {
+        if (!current) throw new Error('no file open');
+        if (typeof args.old !== 'string' || typeof args.new !== 'string') throw new Error('old and new required');
+        var text = $('editor').value;
+        var count = args.old ? text.split(args.old).length - 1 : text.length + 1;
+        if (!count) throw new Error('old not found');
+        if (count !== 1) throw new Error('old not unique: ' + count);
+        var next = text.replace(args.old, function () { return args.new; });
+        var wr = await call('fs.write', {ws:rules.DEV.ws, path:current, content:next, base:loadedVer});
+        if (wr && wr.ok === false && wr.error === 'conflict') throw new Error('conflict: v' + wr.current);
+        result(wr); $('editor').value = next; loadedVer = wr.ver; loadedText = next; conflict = null;
+        await refresh(); render(); publishState(); publishSelection();
+        replyOk({ path: current, ver: loadedVer });
+      } else throw new Error('unknown action: ' + action);
+    } catch (e) { replyErr(e.message || String(e)); }
+    finally { busy = false; render(); publishState(); }
+  }
+
+  // ── AI query ──
+  function validBase(base) {
+    var url; try { url = new URL(base); } catch (e) { throw new Error('invalid endpoint'); }
+    if (url.username || url.password) throw new Error('no credentials in endpoint');
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) throw new Error('endpoint must use https');
+    return url.origin;
+  }
+  function endpointOrigin() { try { return validBase(aiSettings.base); } catch (e) { return null; } }
+  function persistAiSettings() {
+    return call('storage.set', { key: 'bench-ai', value: { base: aiSettings.base, model: aiSettings.model, humanOrigin: humanBaseOrigin } });
+  }
+  function saveAiSettings(fromHumanBase) {
+    aiSettings.base = $('ai-base').value.trim() || DEFAULT_AI_BASE;
+    if (fromHumanBase) humanBaseOrigin = endpointOrigin();
+    aiSettings.model = $('ai-model').value.trim();
+    persistAiSettings().catch(function () {});
+  }
+  async function configureAi(args) {
+    if (ai.status === 'asking') throw new Error('an AI request is already running');
+    if (keyBusy) throw new Error('key operation in progress');
+    if (args.base !== undefined && typeof args.base !== 'string') throw new Error('invalid endpoint');
+    if (args.model !== undefined && typeof args.model !== 'string') throw new Error('model must be a non-empty string under 200 chars');
+    var base = args.base === undefined ? aiSettings.base : args.base.trim();
+    var model = args.model === undefined ? aiSettings.model : args.model.trim();
+    var origin = validBase(base);
+    if (args.model !== undefined && (!model || model.length >= 200)) throw new Error('model must be a non-empty string under 200 chars');
+    if (args.base !== undefined && hasKey && (!keyOrigin || origin !== keyOrigin)) {
+      throw new Error(keyOrigin
+        ? 'the stored key is bound to ' + keyOrigin + '; forget it or have the human save it again for the new endpoint'
+        : 'a key is stored without a bound origin; forget it or have the human save it again first');
+    }
+    if (args.base !== undefined && $('ai-key').value.trim() && origin !== endpointOrigin()) {
+      throw new Error('cannot change endpoint origin while a key is typed in the key field');
+    }
+    $('ai-base').value = base; $('ai-model').value = model;
+    aiSettings = {base:base, model:model};
+    await persistAiSettings();
+    if (args.base !== undefined && origin !== humanBaseOrigin) {
+      $('ai-status').textContent = 'Endpoint set by agent to ' + origin + '; review and click Save key to bind a key.';
+    }
+    publishState();
+    return {base:base, model:model};
+  }
+  function keyName() { return 'bench-ai-key'; }
+  async function refreshKey() {
+    try {
+      var h = await call('secret.has', { name: keyName() });
+      hasKey = !!h;
+      $('ai-keystate').textContent = hasKey ? 'key stored · ' + (keyOrigin ? 'sent only to ' + keyOrigin : 'save again to bind endpoint') : 'no key';
+      $('ai-keystate').className = hasKey ? 'on' : '';
+    } catch (e) { hasKey = false; }
+    render();
+  }
+  async function saveKey(by) {
+    if (keyBusy) throw new Error('key operation in progress');
+    if (ai.status === 'asking') throw new Error('an AI request is already running');
+    var v = $('ai-key').value.trim(); if (!v) throw new Error('type the key into the key field first');
+    var origin = validBase(aiSettings.base);
+    if (by === 'agent' && origin !== humanBaseOrigin) {
+      throw new Error('endpoint origin ' + origin + ' was not set by the human; human must click Save key to bind a key to it');
+    }
+    keyBusy = true;
+    try {
+      // Remove the old binding before changing the secret, so failures cannot retain it.
+      keyOrigin = null; await call('storage.remove', {key:'bench-ai-key-origin'});
+      await call('secret.set', {name:keyName(), value:v});
+      $('ai-key').value = ''; hasKey = true;
+      await call('storage.set', {key:'bench-ai-key-origin', value:origin}); keyOrigin = origin;
+      if (by !== 'agent') {
+        humanBaseOrigin = origin;
+        await persistAiSettings().catch(function () {});
+      }
+      return {keyStored:true, keyOrigin:keyOrigin};
+    } finally {
+      keyBusy = false;
+      await refreshKey();
+      publishState();
+    }
+  }
+  async function forgetKey() {
+    if (keyBusy) throw new Error('key operation in progress');
+    if (ai.status === 'asking') throw new Error('an AI request is already running');
+    keyBusy = true;
+    try {
+      await call('secret.forget', {name:keyName()}); hasKey = false; keyOrigin = null;
+      await call('storage.remove', {key:'bench-ai-key-origin'});
+      return {keyStored:false};
+    } finally {
+      keyBusy = false;
+      await refreshKey();
+      publishState();
+    }
+  }
+  function stopAsk() {
+    if (ai.status !== 'asking') return false;
+    ai.status = 'stopped'; $('ai-status').textContent = 'Stopped.';
+    $('ai-answer').classList.remove('streaming');
+    if (publishTimer) { clearTimeout(publishTimer); publishTimer = null; }
+    if (aiPendingRe !== null) call('net.abort', {re:aiPendingRe}).catch(function () {});
+    aiPendingRe = null; render(); publishState(); return true;
+  }
+  $('ai-base').addEventListener('input', function () {
+    aiSettings.base = $('ai-base').value.trim() || DEFAULT_AI_BASE;
+    humanBaseOrigin = endpointOrigin();
+    publishState();
+  });
+  $('ai-base').addEventListener('change', function () { saveAiSettings(true); publishState(); });
+  $('ai-model').addEventListener('input', function () { aiSettings.model = $('ai-model').value.trim(); });
+  $('ai-model').addEventListener('change', function () { saveAiSettings(false); publishState(); });
+  $('ai-key').addEventListener('input', publishState);
+  $('ai-question').addEventListener('input', render);
+  $('ai-save-key').onclick = function () { saveAiSettings(true); saveKey('human').then(function () { $('ai-status').textContent = 'Key saved.'; }).catch(function (e) { $('ai-status').textContent = e.message; publishState(); }); };
+  $('ai-forget-key').onclick = function () { forgetKey().then(function () { $('ai-status').textContent = 'Key removed.'; }).catch(function (e) { $('ai-status').textContent = e.message; publishState(); }); };
+  $('ai-stop').onclick = stopAsk;
+  function buildMessages(question) {
+    var content = $('editor').value || '';
+    var selStart = $('editor').selectionStart, selEnd = $('editor').selectionEnd;
+    var selection = (selStart != null && selEnd != null && selEnd > selStart) ? content.slice(selStart, selEnd).slice(0, 3000) : '';
+    var truncated = content.length > 12000 ? content.slice(0, 12000) + '\n…[truncated]' : content;
+    var sys = 'You are an assistant helping with a file editor. The user is editing file ' + (current || '(no file)') + '. Answer grounded in the file content. Be concise.';
+    var user = 'File: ' + (current || '(none)') + (loadedVer != null ? ' v' + loadedVer : '') + '\n\nContent:\n```\n' + truncated + '\n```\n';
+    if (selection) user += '\nSelected text:\n```\n' + selection + '\n```\n';
+    user += '\nQuestion: ' + question;
+    return [{ role: 'system', content: sys }, { role: 'user', content: user }];
+  }
+  function publishProgress() {
+    if (publishTimer) return;
+    publishTimer = setTimeout(function () { publishTimer = null; publishState(); }, Math.max(0, 500 - (Date.now() - lastPublish)));
+  }
+  function startAsk(question, by) {
+    if (ai.status === 'asking') throw new Error('an AI request is already running');
+    if (keyBusy) throw new Error('key operation in progress');
+    if (typeof question !== 'string' || !question.trim()) throw new Error('question required');
+    if (!current) throw new Error('No file open');
+    if (!hasKey) throw new Error('No API key stored');
+    if (!aiSettings.model || !aiSettings.model.trim()) throw new Error('Set a model first');
+    var origin = validBase(aiSettings.base);
+    if (!keyOrigin) throw new Error('save the key again so it is bound to ' + origin);
+    if (keyOrigin !== origin) throw new Error('the stored key was saved for ' + keyOrigin + '; save it again for ' + origin);
+    $('ai-question').value = question;
+    var body = JSON.stringify({model:aiSettings.model, messages:buildMessages(question), stream:true});
+    var request = ai = {askId:++aiSeq, status:'asking', question:question, answer:'', error:'', by:by};
+    var buf = '', streamError = null;
+    $('ai-answer').textContent = ''; $('ai-answer').classList.add('streaming'); $('ai-status').textContent = 'Asking…';
+    function line(text) {
+      if (text.indexOf('data:') !== 0) return;
+      var data = text.slice(5).trim(); if (!data || data === '[DONE]') return;
+      var j; try { j = JSON.parse(data); } catch (e) { return; }
+      if (j.error) { streamError = j.error.message || JSON.stringify(j.error); return; }
+      var d = j.choices && j.choices[0] && j.choices[0].delta;
+      if (d && d.content) request.answer += d.content;
+    }
+    var p = call('net.stream', {url:aiSettings.base, method:'POST', headers:{'content-type':'application/json', 'accept':'text/event-stream'}, body:body, auth:{secret:keyName(), scheme:'Bearer'}}, function (chunk) {
+      if (request.status !== 'asking') return;
+      buf += chunk; var lines = buf.split(/\r?\n/); buf = lines.pop(); lines.forEach(line);
+      $('ai-answer').textContent = request.answer; publishProgress();
+    });
+    aiPendingRe = p.re; render(); publishState();
+    p.then(function (meta) {
+      if (request.status !== 'asking') return;
+      if (buf) line(buf.trim());
+      if (meta && (meta.status < 200 || meta.status >= 300)) throw new Error('HTTP ' + meta.status + ' ' + (meta.text || '').slice(0, 500));
+      if (streamError) throw new Error(streamError);
+      if (!request.answer) request.answer = '(no content)';
+      request.status = 'done'; $('ai-answer').textContent = request.answer; $('ai-status').textContent = 'Done.';
+    }).catch(function (e) {
+      if (request.status !== 'asking') return;
+      request.status = 'error'; request.error = e.message || String(e);
+      $('ai-status').textContent = request.error; $('ai-answer').textContent = request.answer || request.error;
+    }).then(function () {
+      if (ai !== request || request.status === 'stopped') return;
+      if (publishTimer) { clearTimeout(publishTimer); publishTimer = null; }
+      aiPendingRe = null; $('ai-answer').classList.remove('streaming'); render(); publishState();
+    });
+    return {started:true, askId:request.askId};
+  }
+  $('ai-ask').onclick = function () {
+    try { saveAiSettings(false); startAsk($('ai-question').value, 'human'); }
+    catch (e) { $('ai-status').textContent = e.message; }
+  };
+
+  async function loadAi() {
+    try {
+      var stored = await call('storage.get', { key: 'bench-ai' });
+      if (stored && typeof stored === 'object') {
+        if (typeof stored.base === 'string' && stored.base.trim()) aiSettings.base = stored.base.trim();
+        if (typeof stored.model === 'string') aiSettings.model = stored.model.trim();
+        if (Object.prototype.hasOwnProperty.call(stored, 'humanOrigin')) {
+          humanBaseOrigin = typeof stored.humanOrigin === 'string' ? stored.humanOrigin : null;
+        } else {
+          humanBaseOrigin = endpointOrigin();
+        }
+      }
+    } catch (e) {}
+    try { var storedOrigin = await call('storage.get', {key:'bench-ai-key-origin'}); if (typeof storedOrigin === 'string') keyOrigin = storedOrigin; } catch (e) {}
+    $('ai-base').value = aiSettings.base;
+    $('ai-model').value = aiSettings.model;
+    await refreshKey();
+  }
+
   task(async function () {
     var hello = result(await call('hello')); if (hello) setTheme(hello.theme);
+    await loadAi();
     var workspaces = result(await call('fs.workspaces'));
     if (!Array.isArray(workspaces)) throw new Error('Could not list workspaces');
     if (!workspaces.some(function (entry) { return entry.ws === rules.DEV.ws; })) {
