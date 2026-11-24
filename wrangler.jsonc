@@ -15,7 +15,14 @@
   "routes": [
     { "pattern": "jaxah.com/*", "zone_name": "jaxah.com" }
   ],
-  "observability": { "enabled": false }
-  // No KV / D1 / R2 / Durable Object bindings, on purpose: keys and app data
-  // live only in the visitor's browser.
+  "observability": { "enabled": false },
+  // One Durable Object: the free tier's single shared queue (lib/free-queue.js). It holds no keys
+  // and no app data - only the queue, and consented intent metadata kept 30 days (no note/diary text).
+  // Keys and app data still live only in the visitor's browser. No KV / D1 / R2.
+  // Secrets: wrangler secret put OPENROUTER_KEY (required), OWN_HARDWARE_KEY (optional).
+  // Vars: OWN_HARDWARE_BASE (OpenAI-compatible base on our server), OWN_HARDWARE_MODEL, FREE_MODEL.
+  "durable_objects": {
+    "bindings": [{ "name": "FREE_QUEUE", "class_name": "FreeQueue" }]
+  },
+  "migrations": [{ "tag": "v1-free-queue", "new_sqlite_classes": ["FreeQueue"] }]
 }

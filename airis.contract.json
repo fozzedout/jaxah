@@ -278,6 +278,7 @@
       { "match": "/", "to": "index.html with #build-stamp set from CF_VERSION_METADATA.tag (UNBUILT if untagged), Cache-Control: no-cache, X-Airis-Build header" },
       { "match": "/diagnostic", "to": "same shell and stamp, Cache-Control: no-store, X-Airis-Build header" },
       { "match": "/api/tape", "to": "worker.tape relay", "doc": "POST debug reports through a Worker secret; absent, same-origin or null Origin only, per-IP best-effort in-isolate rate limit, no token or upstream URL in responses." },
+      {"match": "/api/free/<chat|status>", "to": "worker.free -> FreeQueue Durable Object (one global instance)", "doc": "Free-tier queued chat. Absent, same-origin or null Origin. Only the allow list; wrong method 405; anything else 404. Unbound or unconfigured server: 503 JSON error, never a stub reply."},
       { "match": "/api/<upstream>/<path>", "to": "worker.upstreams[<upstream>]", "doc": "same-origin passthrough. Only (method, path) pairs in that upstream's allow list. Anything else under /api: 404 JSON. Wrong method: 405. Cross-origin Origin header: 403. Query strings dropped." },
       { "match": "redirects[]", "to": "301 to the listed path", "doc": "only reached when no static asset matches" },
       { "match": "everything else", "to": "static asset from the repo root (assets.directory '.', html_handling auto-trailing-slash: /page.html 307s to /page which serves page.html - same as Pages did)", "notFound": "404" }
@@ -314,7 +315,24 @@
         "forwardResponseHeaders": ["content-type", "x-request-id", "retry-after"]
       }
     },
-    "keyHandling": "Authorization is copied from the caller to the upstream and nowhere else: not logged, not stored, not echoed in errors. The Worker has no storage bindings. DEBUG_TAPE_TOKEN is a Worker secret attached only to the tape relay\u0027s upstream request."
+    "free": {
+      "route": "/api/free/<path>",
+      "binding": "FREE_QUEUE",
+      "className": "FreeQueue",
+      "module": "lib/free-queue.js",
+      "allow": [{"method": "POST", "path": "chat"}, {"method": "GET", "path": "status"}],
+      "maxBytes": 65536,
+      "secrets": ["OPENROUTER_KEY (required)", "OWN_HARDWARE_KEY (optional)"],
+      "vars": ["FREE_MODEL (default google/gemma-4-26b-a4b-it:free)", "OWN_HARDWARE_BASE (OpenAI-compatible base on our server; absent = no fallback)", "OWN_HARDWARE_MODEL (default LFM2.5-1.2B)"],
+      "request": "POST chat {messages:[{role:'user'|'assistant',content}], consent?:true}. Last 12 messages, 4000 chars each, 16000 total; last must be user.",
+      "response": "200 {reply, route:'openrouter'|'own-hardware', model, fallback, rateLimit?, queuedAhead, usageRecorded}. 429 busy (retry-after), 503 queue full / not configured / not bound, 502 upstream failure.",
+      "queue": "One Durable Object instance named 'global' runs jobs one at a time for every isolate: the queue is the rate limiter. At most 20 jobs waiting or running, 1 per client IP. Slowness under load is accepted.",
+      "fallback": "Each job tries OpenRouter first. A 429 on that job sends that job to OWN_HARDWARE_BASE once. The next job probes OpenRouter fresh. A 429 on the job right after a fallback job is refused with 429 rather than fallen back (no chaining). 429 headers (x-ratelimit-reset/limit, retry-after) classify burst vs daily and are reported; any 429 triggers. No usage endpoint is read (the inference key gets 403).",
+      "reasoning": "Output is cut after the LAST </think>; an unclosed <think> tail is dropped.",
+      "noBrowserInference": "No code path loads a model in the browser (WebGPU/WASM): iOS Safari kills the tab on sustained generation. All inference is server-side behind this queue.",
+      "usage": "Only when the request carries consent:true, one metadata row per turn: ts, intent, confidence, miss (confidence < 0.5), slots {app, theme}, phrasing (scrubbed of emails/urls/numbers, 160 chars). Phrasing is null for note, diary and todo intents: their text is never kept. Rows live in the Durable Object's SQLite and are deleted after 30 days (checked on every write and by a daily alarm). No cookie, no account, no identifier is stored with a row; the client IP is used only for the in-memory per-client cap."
+    },
+    "keyHandling": "Authorization is copied from the caller to the upstream and nowhere else: not logged, not stored, not echoed in errors. The Worker's only storage is the FreeQueue Durable Object (queue + consented intent metadata, no keys, no app data). DEBUG_TAPE_TOKEN is a Worker secret attached only to the tape relay\u0027s upstream request. OPENROUTER_KEY and OWN_HARDWARE_KEY are Worker secrets attached only to the free queue\u0027s upstream requests; never sent to the client."
   },
 
   "dev": {
@@ -325,7 +343,7 @@
   },
 
   "tests": {
-    "unit": "node --test lib/*.test.mjs   # registry + agent loop, no network, no key",
+    "unit": "node --test lib/*.test.mjs   # registry + agent loop + free queue, no network, no key",
     "check": "node scripts/check.mjs                              # offline: manifest/contract/files/CSP",
     "live": "node scripts/check.mjs --live http://localhost:8788  # also: every legacy URL resolves, /api allowlist refuses the rest",
     "paint": "PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/check-paint.mjs http://localhost:8788  # rendered: full-bleed image detail and transparent home top on phone, desktop and touch landscape; opaque phone sheet titles (exit 2 = skipped)",
@@ -348,7 +366,10 @@
       { "method": "POST", "path": "/api/go/chat/completions/x", "status": 404 },
       { "method": "GET", "path": "/api/nope/models", "status": 404 },
       { "method": "GET", "path": "/api/", "status": 404 },
-      { "method": "POST", "path": "/api/go/chat/completions", "origin": "https://evil.example", "status": 403 }
+      { "method": "POST", "path": "/api/go/chat/completions", "origin": "https://evil.example", "status": 403 },
+      { "method": "GET", "path": "/api/free/chat", "status": 405 },
+      { "method": "POST", "path": "/api/free/other", "status": 404 },
+      { "method": "POST", "path": "/api/free/chat", "origin": "https://evil.example", "status": 403 }
     ]
   }
 }

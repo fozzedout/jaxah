@@ -5,6 +5,8 @@
 // Content-Type comes from Cloudflare's extension table. Verify after deploy with curl -I; don't assume it.
 import contract from './airis.contract.json';
 import { handleApi, redirectFor } from './lib/router.js';
+// The free-tier queue's Durable Object class (wrangler.jsonc -> durable_objects, binding FREE_QUEUE).
+export { FreeQueue } from './lib/free-queue.js';
 
 function buildLabel(env) {
   const tag = env.CF_VERSION_METADATA?.tag;

@@ -126,7 +126,10 @@ const wr = JSON.parse(read('wrangler.jsonc').replace(/^\s*\/\/.*$/gm, '').replac
 ok(wr.main === C.worker.entry, 'wrangler main = contract.worker.entry');
 ok(wr.assets?.directory === '.', 'wrangler assets.directory is the repo root');
 ok(JSON.stringify(wr.assets?.run_worker_first) === JSON.stringify(C.worker.runWorkerFirst), 'run_worker_first matches contract');
-ok(!['kv_namespaces', 'd1_databases', 'r2_buckets', 'durable_objects'].some((k) => k in wr), 'worker has no storage bindings');
+ok(!['kv_namespaces', 'd1_databases', 'r2_buckets'].some((k) => k in wr), 'worker has no KV / D1 / R2 bindings');
+ok(JSON.stringify(wr.durable_objects?.bindings || []) === JSON.stringify([{ name: C.worker.free.binding, class_name: C.worker.free.className }]), 'the only Durable Object is the free queue (contract.worker.free)');
+ok((wr.migrations || []).some((m) => (m.new_sqlite_classes || []).includes(C.worker.free.className)), 'free queue class has a SQLite migration');
+ok(new RegExp('export \\{ ' + C.worker.free.className + ' \\} from').test(read('worker.js')), 'worker.js exports the free queue class');
 ok(/import contract from '\.\/airis\.contract\.json'/.test(read('worker.js')), 'worker.js reads the contract');
 ok(exists('terminal.js') && !/fetch\(|manifest\.json|airis\.contract/.test(read('terminal.js')), 'terminal.js has no network/manifest/contract dependency');
 

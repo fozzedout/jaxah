@@ -10,9 +10,12 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { handleApi, redirectFor } from '../lib/router.js';
+import { localFreeNamespace } from '../lib/free-queue.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const contract = JSON.parse(fs.readFileSync(path.join(root, 'airis.contract.json'), 'utf8'));
+// The Worker binds FREE_QUEUE to a Durable Object; here one in-process queue stands in for it.
+const devEnv = Object.assign({}, process.env, { FREE_QUEUE: localFreeNamespace(process.env) });
 const port = Number(process.argv[2] || process.env.PORT || 8788);
 
 // Same exclusions as the deployed asset set.
@@ -62,7 +65,7 @@ const server = http.createServer(async (req, res) => {
       for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
       const init = { method: req.method, headers };
       if (req.method !== 'GET' && req.method !== 'HEAD') { init.body = Readable.toWeb(req); init.duplex = 'half'; }
-      const response = await handleApi(contract.worker, new Request(url, init), process.env);
+      const response = await handleApi(contract.worker, new Request(url, init), devEnv);
       done(response.status);
       return sendResponse(res, response);
     }
