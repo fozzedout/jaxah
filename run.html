@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; frame-src 'self' https://xefig.com https://her.xefig.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<title>Airis app</title>
+<!--
+  Code-app runner (airis.contract.json -> appFiles.runner). The shell frames this page
+  as <iframe sandbox src="/run"> with no allow-same-origin, waits for ready, and answers
+  with the app's code and a per-run token. The code replaces this document through
+  document.open/write/close, so scripts run in order and DOMContentLoaded and load fire.
+  Capture listeners bound before document.write keep the token inside this closure so the
+  shell can verify after each load event whether the written document is still alive or
+  has navigated away. The CSP above stays in force for the written document; 'unsafe-inline'
+  is safe here only because the origin is opaque.
+-->
+<script>
+(function () {
+  'use strict';
+  // Never run with this site's real origin: framed without the sandbox (or opened
+  // directly) this page would hand its origin, and the shell's keys, to its parent.
+  if (self.origin !== 'null' || window.parent === window) return;
+  var shell = new URL(location.href).origin;
+  if (!shell || shell === 'null') return;
+  var parentWin = window.parent;
+  var addWin = window.addEventListener.bind(window);
+  var stop = Event.prototype.stopImmediatePropagation;
+  window.addEventListener('message', function onCode(e) {
+    var d = e.data;
+    if (e.source !== parentWin || e.origin !== shell) return;
+    if (!d || d.airisRun !== 'code' || typeof d.code !== 'string' || typeof d.token !== 'string' || !d.token) return;
+    window.removeEventListener('message', onCode);
+    var token = d.token;
+    // Sandbox iframes with previous document setups never started in quirks mode; keep that for files without a doctype.
+    var code = /^\s*<!doctype/i.test(d.code) ? d.code : '<!DOCTYPE html>' + d.code;
+    document.open();
+    addWin('load', function () {
+      parentWin.postMessage({ airisRun: 'loaded', token: token }, shell);
+    }, { capture: true, once: true });
+    addWin('message', function (ev) {
+      if (ev.source === parentWin && ev.origin === shell && ev.data && ev.data.airisRun === 'ping' && typeof ev.data.seq === 'number') {
+        stop.call(ev);
+        parentWin.postMessage({ airisRun: 'pong', token: token, seq: ev.data.seq }, shell);
+      }
+    }, { capture: true });
+    document.write(code);
+    document.close();
+  });
+  window.addEventListener('load', function () {
+    parentWin.postMessage({ airisRun: 'ready' }, shell);
+  }, { once: true });
+})();
+</script>
+</head>
+<body></body>
+</html>

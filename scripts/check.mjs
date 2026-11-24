@@ -111,8 +111,18 @@ ok(/href="\/about"/.test(hint) && /href="\/privacy"/.test(hint), 'terminal hint 
 ok(M.apps.some((a) => a.id === 'about' && a.install === 'link' && a.launch === 'standalone' && a.url === 'about.html'), 'manifest has standalone About link');
 const csp = (idx.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/) || [])[1];
 ok(csp === C.csp.shell, 'index.html CSP equals contract.csp.shell');
+const runExists = exists('run.html');
+ok(runExists, 'run.html exists');
+const runner = runExists ? read('run.html') : '';
+const runCsp = (runner.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/) || [])[1];
+ok(runCsp === C.csp.run, 'run.html CSP equals contract.csp.run');
+const scriptSrc = C.csp.shell.split(';').map((directive) => directive.trim()).find((directive) => /^script-src(?:\s|$)/.test(directive));
+ok(!!scriptSrc && !scriptSrc.split(/\s+/).includes("'unsafe-inline'"), 'shell script-src has no unsafe-inline');
+ok(runner.includes("self.origin !== 'null'"), 'run.html refuses a non-opaque origin');
 for (const bad of C.sandbox.never) ok(!C.sandbox.iframe.split(/\s+/).includes(bad), `sandbox does not grant ${bad}`);
 const shell = read('shell.js');
+ok(!shell.includes('srcdoc'), 'shell.js never uses srcdoc');
+ok(shell.includes("'/run'"), 'shell.js frames code apps through /run');
 ok(/setAttribute\('sandbox', CONTRACT\.sandbox\.iframe\)/.test(shell), 'shell.js takes the sandbox attribute from the contract');
 ok(!/allow-same-origin['"]/.test(shell), 'shell.js never sets allow-same-origin');
 for (const op of Object.keys(C.bridge.ops)) ok(shell.includes(`'${op}'`), `bridge op ${op} implemented in shell.js`);
@@ -149,6 +159,9 @@ const ignore = read('.assetsignore').split('\n').map((l) => l.trim()).filter((l)
 const live = process.argv.indexOf('--live');
 if (live !== -1) {
   const base = (process.argv[live + 1] || 'http://localhost:8788').replace(/\/$/, '');
+  const runResponse = await fetch(base + '/run');
+  ok(runResponse.status === 200 && /^text\/html(?:\s*;|$)/i.test(runResponse.headers.get('content-type') || ''), 'live /run serves the runner');
+  await runResponse.arrayBuffer().catch(() => {});
   for (const u of C.tests.legacyUrls) {
     let res, url = base + u, hops = 0;
     for (; hops < 4; hops++) {

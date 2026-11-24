@@ -264,6 +264,60 @@ function focusWin(id) {
   if (openWins[id] && location.hash !== '#app/' + id) history.replaceState(null, '', '#app/' + id);
 }
 
+// Code frames run in /run (run.html), so the shell CSP needs no 'unsafe-inline'.
+// frame -> { code, started, token, loadedUsed, verifying, verifySeq, verifyTimer, verifyQueue, onNewDocument };
+// see the runner handshake in the message listener and appFiles.runner in the contract.
+var runFrames = new WeakMap();
+
+function randomRunToken() {
+  var a = new Uint8Array(16);
+  if (globalThis.crypto && crypto.getRandomValues) crypto.getRandomValues(a);
+  else for (var i = 0; i < a.length; i++) a[i] = (Math.random() * 256) | 0;
+  return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+function runnerForSource(src) {
+  if (!src) return null;
+  var frames = document.querySelectorAll('iframe');
+  for (var i = 0; i < frames.length; i++) {
+    var run = runFrames.get(frames[i]);
+    if (run && frames[i].contentWindow === src) return { frame: frames[i], run: run };
+  }
+  return null;
+}
+function finishRunVerify(frame, run, flush) {
+  if (run.verifyTimer) { clearTimeout(run.verifyTimer); run.verifyTimer = null; }
+  var q = run.verifyQueue;
+  run.verifyQueue = [];
+  run.verifying = false;
+  if (flush && frame.isConnected && frame.contentWindow) {
+    for (var i = 0; i < q.length; i++) {
+      try { frame.contentWindow.postMessage(q[i], '*'); } catch (e) {}
+    }
+  }
+}
+function clearRunFrame(frame) {
+  var run = frame && runFrames.get(frame);
+  if (!run) return;
+  finishRunVerify(frame, run, false);
+  run.token = null;
+}
+function invalidateRunFrame(frame, run) {
+  finishRunVerify(frame, run, false);
+  if (run.token !== null) {
+    run.token = null;
+    run.loadedUsed = false;
+    if (run.onNewDocument) run.onNewDocument();
+  }
+}
+function postToWindow(win, msg) {
+  var hit = runnerForSource(win);
+  if (hit && hit.run.verifying) {
+    hit.run.verifyQueue.push(msg);
+    return;
+  }
+  try { win.postMessage(msg, '*'); } catch (e) {}
+}
+
 // The shell does not enforce the new-tab rule. Each framed app is responsible
 // for opening off-origin links with target="_blank" rel="noopener".
 function sandboxFrame(title, code, url) {
@@ -271,8 +325,30 @@ function sandboxFrame(title, code, url) {
   frame.setAttribute('sandbox', CONTRACT.sandbox.iframe);
   frame.setAttribute('title', title);
   frame.setAttribute('referrerpolicy', 'no-referrer');
-  if (typeof code === 'string') frame.srcdoc = code;
-  else frame.src = url;
+  if (typeof code === 'string') {
+    frame.src = '/run';
+    var run = { code: code, started: false, token: null, loadedUsed: false, verifying: false, verifySeq: 0, verifyTimer: null, verifyQueue: [], onNewDocument: null };
+    runFrames.set(frame, run);
+    frame.addEventListener('load', function () {
+      if (!frame.isConnected || !run.started) return;
+      if (run.token === null) {
+        if (run.onNewDocument) run.onNewDocument();
+        return;
+      }
+      run.verifying = true;
+      var seq = ++run.verifySeq;
+      if (run.verifyTimer) clearTimeout(run.verifyTimer);
+      run.verifyTimer = setTimeout(function () {
+        if (!run.verifying || run.verifySeq !== seq) return;
+        invalidateRunFrame(frame, run);
+      }, 300);
+      try {
+        if (frame.contentWindow) frame.contentWindow.postMessage({ airisRun: 'ping', seq: seq }, '*');
+      } catch (e) {
+        invalidateRunFrame(frame, run);
+      }
+    });
+  } else frame.src = url;
   return frame;
 }
 
@@ -318,15 +394,27 @@ function openApp(id) {
 
   // Opaque-origin sandbox: scripts run, but the frame gets no origin —
   // no shell DOM, no shell storage, no sibling frames, no top navigation.
-  // The install record is what runs: code records as srcdoc, link records by URL.
+  // The install record is what runs: code posted to /run, link records by URL.
   var frame = sandboxFrame(app.name, rec && rec.code, app.url);
   el.appendChild(frame);
   frameIds.set(frame, id);
-  var frameLoaded = false;   // the first load is the app's own first document: nothing to cancel, generation unchanged
-  frame.addEventListener('load', function () {
-    if (frameLoaded) { frameGen[id] = (frameGen[id] || 0) + 1; abortStreamsFor(id); clearPublished(id); }
-    frameLoaded = true;
-  });
+  function newDocument() {
+    if (openWins[id] !== el) return;
+    frameGen[id] = (frameGen[id] || 0) + 1;
+    abortStreamsFor(id);
+    clearPublished(id);
+  }
+  if (runFrames.has(frame)) {
+    runFrames.get(frame).onNewDocument = newDocument;
+    // Runner frames fire load for /run and for the written document, and also on
+    // any navigation away. Liveness verification distinguishes them; see sandboxFrame.
+  } else {
+    var frameLoaded = false;   // the first load is the app's own first document: nothing to cancel, generation unchanged
+    frame.addEventListener('load', function () {
+      if (frameLoaded) newDocument();
+      frameLoaded = true;
+    });
+  }
 
   // Edge/corner resize handles (desktop only; hidden on phone sheets).
   ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].forEach(function (dir) {
@@ -520,6 +608,7 @@ function closeApp(id) {
   Object.keys(runLocks).forEach(function (ws) {
     if (runLocks[ws].id === id) { runLocks[ws].fs.releaseRun(ws); delete runLocks[ws]; }
   });
+  clearRunFrame(el.querySelector('iframe'));
   el.remove();
   delete openWins[id];
   focusOrder = focusOrder.filter(function (k) { return k !== id; });
@@ -1226,6 +1315,7 @@ function harnessClose(ownerId) {
   harnessPending.delete(ownerId);
   var h = harnesses.get(ownerId);
   if (!h) return false;
+  clearRunFrame(h.frame);
   h.el.remove();
   var owner = openWins[ownerId];
   if (owner) owner.classList.remove('has-harness');
@@ -1281,7 +1371,7 @@ function harnessRun(ownerId, ws, path, reload) {
         harnesses.set(ownerId, h);
       }
       var frame = sandboxFrame('Test harness: ' + path, file.content);
-      if (h.frame) h.frame.replaceWith(frame); else h.el.appendChild(frame);
+      if (h.frame) { clearRunFrame(h.frame); h.frame.replaceWith(frame); } else h.el.appendChild(frame);
       h.frame = frame; h.ws = ws; h.path = path; h.ver = file.ver;
       h.label.textContent = ws + ':' + path + ' v' + file.ver;
       trailAdd('app:' + ownerId, reload ? 'harness.reload' : 'harness.run', ws + ':' + path + ' v' + file.ver);
@@ -1326,7 +1416,7 @@ function broadcast(msg, cap) {
     var app = byId[id], fr = openWins[id].querySelector('iframe');
     if (!fr || !fr.contentWindow || !app) return;
     if (cap && (app.capabilities || []).indexOf(cap) === -1) return;
-    try { fr.contentWindow.postMessage(msg, '*'); } catch (e) {}
+    postToWindow(fr.contentWindow, msg);
   });
 }
 function abortStreamsFor(id) {
@@ -1439,7 +1529,7 @@ var OPS = {
         } };
         pendingActs[re] = entry;
         timer = setTimeout(function () { entry.finish(false, 'timeout'); }, 15000);
-        try { frame.contentWindow.postMessage({ airis: 1, event: 'act', re: re, action: a.action, args: a.args || {}, from: id }, '*'); }
+        try { postToWindow(frame.contentWindow, { airis: 1, event: 'act', re: re, action: a.action, args: a.args || {}, from: id }); }
         catch (err) { entry.finish(false, err.message); }
       });
     }).then(function (value) { trailAdd(actor, 'app.act', detail + ' → ok'); return value; }, function (err) {
@@ -1568,7 +1658,11 @@ var OPS = {
   'fs.usage': function () { return fsLib().then(function (fs) { return fs.usage(); }); },
   'fs.import': function (id, a) { return fsRefusal(id, a, 'fs.import', function () { return fsLib().then(function (fs) { return fsImport(fs, id, a); }); }); }
 };
-function reply(win, msg) { msg.airis = 1; try { win.postMessage(msg, '*'); } catch (e) {} }
+function reply(win, msg) {
+  msg.airis = 1;
+  if (typeof postToWindow === 'function') { postToWindow(win, msg); return; }
+  try { win.postMessage(msg, '*'); } catch (e) {}
+}
 function fsExportStream(id, win, re, a) {
   var gen = frameGen[id];
   fsRequire(a.ws, id);
@@ -1643,6 +1737,32 @@ function netStream(id, win, re, a) {
 }
 window.addEventListener('message', function (e) {
   var m = e.data;
+  // Runner handshake and liveness checks (run.html). Only an opaque-origin document
+  // in a frame this shell created for code receives that frame's code; nothing here
+  // grants bridge access, which is still decided by event.source below.
+  if (m && typeof m.airisRun === 'string') {
+    if (e.origin !== 'null') return;
+    var hit = runnerForSource(e.source);
+    if (!hit) return;
+    var r = hit.run;
+    if (m.airisRun === 'ready') {
+      invalidateRunFrame(hit.frame, r);
+      r.started = true;
+      r.token = randomRunToken();
+      r.loadedUsed = false;
+      try { e.source.postMessage({ airisRun: 'code', code: r.code, token: r.token }, '*'); } catch (err) {}
+    } else if (m.airisRun === 'pong') {
+      if (r.verifying && typeof m.token === 'string' && m.token === r.token && m.seq === r.verifySeq) {
+        finishRunVerify(hit.frame, r, true);
+      }
+    } else if (m.airisRun === 'loaded') {
+      if (r.verifying && !r.loadedUsed && typeof m.token === 'string' && m.token === r.token) {
+        r.loadedUsed = true;
+        finishRunVerify(hit.frame, r, true);
+      }
+    }
+    return;
+  }
   if (!m || m.airis !== 1 || typeof m.op !== 'string' || !CONTRACT) return;
   var harness = harnessForSource(e.source);
   if (harness) {

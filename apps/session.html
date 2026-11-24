@@ -6,7 +6,7 @@
 <title>Session</title>
 <!--
   Session: a blank session with a live agent. Bring your own key.
-  Runs from its install record (srcdoc) in an opaque-origin sandbox, so it has
+  Runs from its install record in the runner (/run) in an opaque-origin sandbox, so it has
   no storage or network of its own: everything goes through the Airis bridge
   (airis.contract.json -> bridge). The key is handed to the shell's secret store
   once and never comes back to this code; the shell attaches it to requests for

@@ -13,7 +13,7 @@
       "Nothing that reads, writes or runs a workspace file may create a manifest entry, install record, tile, dock entry or palette entry.",
       "Dev files live in workspace 'home' under 'dev/' (flat: one name segment). Bench lists, creates, renames, deletes and edits them with fs.* and CAS (a stale base is a conflict, never an overwrite).",
       "If home already exists without a Bench grant, Bench offers an explicit grant button. The shell confirms with the user that Bench can read and change the entire home workspace, including outside dev/, before granting it. Declining leaves access denied; the grant persists until revoked. This is specific to Bench and home, not a general grant UI.",
-      "harness.run shows a saved .html dev file in a pane labelled 'Test harness' inside the caller's own window, in the same sandboxed srcdoc iframe as install:'code' apps (sandbox.iframe). The harness has no bridge capabilities: only hello and trail.note are available. Normal sandboxed browser features, including CSP-permitted network requests, forms and downloads, remain available.",
+      "harness.run shows a saved .html dev file in a pane labelled 'Test harness' inside the caller's own window, in the same sandboxed runner frame as install:'code' apps (appFiles.runner, sandbox.iframe). The harness has no bridge capabilities: only hello and trail.note are available. Normal sandboxed browser features, including CSP-permitted network requests, forms and downloads, remain available.",
       "Turning a dev file into an installed app is not supported yet."
     ],
     "doc": "docs/dev-environment.md"
@@ -44,6 +44,7 @@
   "layout": {
     "index.html": "the OS shell page (served at /). Terminal floor markup first, OS chrome hidden until boot succeeds.",
     "about.html / privacy.html": "public landing and privacy/terms pages (served at /about and /privacy). Static, no JavaScript, own strict CSP (default-src 'none'). Linked from the terminal floor, the noscript block and the About catalogue tile. / stays the OS shell.",
+    "run.html": "code-app runner, served at /run. See appFiles.runner.",
     "terminal.js / terminal.css": "the floor. No dependency on shell, manifest, contract, storage or network. Must keep working if everything else fails.",
     "shell.js / shell.css": "window manager, bridge host, action registry, event trail, install records. Reads manifest.json and this file.",
     "diagnostic.js": "shared measurements and report for the /diagnostic route and the in-page overlay.",
@@ -80,7 +81,7 @@
       "icon": { "type": "string", "doc": "one emoji or short glyph" },
       "url": { "type": "string", "doc": "root-relative path (no leading slash, no ../) or absolute https URL. For install:'code' this is where the code is fetched from at install time." },
       "version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+){0,2}$", "doc": "bump when the code changes" },
-      "install": { "type": "string", "enum": ["code", "link"], "doc": "code: the HTML is fetched and stored in the install record and runs from there (srcdoc). link: the record stores only the URL and the page runs from the URL." },
+      "install": { "type": "string", "enum": ["code", "link"], "doc": "code: the HTML is fetched and stored in the install record and runs from there in the runner (appFiles.runner). link: the record stores only the URL and the page runs from the URL." },
       "preinstalled": { "type": "boolean", "doc": "installed automatically on first boot and kept up to date from the catalogue" },
       "launch": { "type": "string", "enum": ["auto", "standalone"], "doc": "auto: sandboxed window (desktop) / sheet (phone). standalone: new browser tab, no frame." },
       "category": { "type": "string" },
@@ -102,7 +103,8 @@
   },
 
   "appFiles": {
-    "codeApps": "Single HTML file. Everything inline. It runs as <iframe srcdoc> with an opaque origin, so it has NO localStorage, cookies, IndexedDB or same-origin fetch of its own - use the bridge. Relative URLs resolve against the shell page (site root).",
+    "codeApps": "Single HTML file. Everything inline. It runs in <iframe sandbox src=\"/run\"> (appFiles.runner) with an opaque origin, so it has NO localStorage, cookies, IndexedDB or same-origin fetch of its own - use the bridge. Relative URLs resolve against /run, i.e. the site root.",
+    "runner": "run.html refuses to run unless self.origin is null (opaque, sandboxed without allow-same-origin) and it has a parent. It posts {airisRun:'ready'} on load to its parent's origin; the shell answers only messages with origin null from a frame it created for code with {airisRun:'code', code, token}. The runner accepts code only from window.parent with the shell's origin, binds capture-phase load (loaded) and ping/pong listeners inside its closure with the per-run token before document.write, and runs document.open/write/close (prefixing <!DOCTYPE html> if absent) so scripts and page events run normally under csp.run. After each subsequent load event on a runner frame, the shell pauses outgoing frame messages and verifies liveness with ping/pong or the capture loaded signal; navigating away to any non-runner document fails verification (or sees a null token) and invalidates frameGen, aborts active streams, and clears published state. Ready also invalidates before starting a fresh run. Bridge callers remain identified by event.source; the handshake grants nothing.",
     "linkApps": "Any page. It runs as <iframe src=url> with an opaque origin (same limits) unless launch:'standalone'.",
     "theme": "The hello reply carries theme:'dark'|'light'. The shell also posts {airis:1, event:'theme', theme} on change."
   },
@@ -114,10 +116,12 @@
   },
 
   "csp": {
-    "shell": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; frame-src 'self' https://xefig.com https://her.xefig.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'",
-    "where": "index.html <meta http-equiv=Content-Security-Policy>. srcdoc code apps inherit it.",
+    "shell": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; frame-src 'self' https://xefig.com https://her.xefig.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'",
+    "run": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data:; frame-src 'self' https://xefig.com https://her.xefig.com; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'",
+    "where": "csp.shell is index.html's <meta http-equiv=Content-Security-Policy>; csp.run is run.html's. Code apps and test-harness files run inside run.html (appFiles.runner) and are governed by csp.run, never by the shell policy.",
     "why": {
-      "script-src 'unsafe-inline'": "code apps are single inline files running under the inherited policy",
+      "run script-src 'unsafe-inline'": "code apps are single inline files. run.html runs them only in an opaque origin (sandbox without allow-same-origin, checked by run.html itself), so inline script there cannot reach the shell's storage or DOM.",
+      "run otherwise equals the former shell policy": "code apps and harness files keep the network, form, image and frame permissions they had under srcdoc (docs/dev-environment.md).",
       "connect-src https: localhost": "the shell performs net.stream for apps: same-origin /api/go, or a user-configured OpenAI-compatible endpoint (OpenRouter over https, LM Studio on localhost)",
       "img-src blob:": "Store export builds a Blob download URL",
       "frame-src xefig.com her.xefig.com": "permits these apps to be framed; Lexfall stays standalone because it sends frame-ancestors 'none'"
@@ -238,7 +242,7 @@
       "code": "full HTML string when entry.install is 'code', else null"
     },
     "rules": [
-      "The record is what runs: code records run as srcdoc=record.code; link records run from record.entry.url.",
+      "The record is what runs: code records run in the runner with record.code posted to it (appFiles.runner); link records run from record.entry.url.",
       "source:'catalogue' records are refreshed when manifest version differs. source:'import' records are never overwritten by the catalogue.",
       "preinstalled catalogue entries are installed on boot if missing (unless the user uninstalled them: id is kept in removed[])."
     ]
@@ -300,7 +304,7 @@
       "sources": ["jaxah-diagnostic", "jaxah-session-strip"],
       "maxBytes": 65536,
       "rate": { "max": 6, "windowSeconds": 60 },
-      "doc": "The token must never reach the client; it is a Worker secret set with `wrangler secret put DEBUG_TAPE_TOKEN`. Origin may be absent, same-origin, or the literal null (the Session app runs in an opaque-origin srcdoc frame); anything else is 403. Rate limiting is per client IP (CF-Connecting-IP, else local), in-isolate and best-effort; the Worker has no storage bindings by design. Responses never echo the token or upstream URL."
+      "doc": "The token must never reach the client; it is a Worker secret set with `wrangler secret put DEBUG_TAPE_TOKEN`. Origin may be absent, same-origin, or the literal null (the Session app runs in an opaque-origin runner frame); anything else is 403. Rate limiting is per client IP (CF-Connecting-IP, else local), in-isolate and best-effort; the Worker has no storage bindings by design. Responses never echo the token or upstream URL."
     },
     "upstreams": {
       "go": {
