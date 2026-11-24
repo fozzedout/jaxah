@@ -280,12 +280,22 @@ $('base').addEventListener('change', function () { saveSettings(); loadModels();
 $('style').addEventListener('change', function () { settings.style[preset().id] = this.value; delete legacyBase[preset().id]; saveSettings(); updateEndpoint(); loadModels(); });
 $('model').addEventListener('change', function () { settings.model[preset().id] = this.value.trim(); saveSettings(); });
 $('act').addEventListener('change', function () { settings.act = this.checked; saveSettings(); });
+function secretOriginForPreset() {
+  var p = preset();
+  if (isProxy(p)) return location.origin;
+  var raw = (settings.base[p.id] || p.baseUrl || '').trim();
+  try { var u = new URL(raw); if (/^https?:$/.test(u.protocol)) return u.origin; } catch (e) {}
+  try { var r = shape().root; var u2 = new URL(r, location.href); if (/^https?:$/.test(u2.protocol)) return u2.origin; } catch (e2) {}
+  return '';
+}
 $('strip').addEventListener('submit', function (e) {
   e.preventDefault();
   var v = $('key').value.trim();
   $('key').value = '';
   if (!v) { $('key').focus(); return; }
-  call('secret.set', { name: keyName(), value: v }).then(refreshKey).then(loadModels, function (err) { showError('Could not store the key: ' + err.message); });
+  var origin = secretOriginForPreset();
+  if (!origin) { showError('Enter a valid Endpoint URL before saving the key so it can be bound to its origin.'); return; }
+  call('secret.set', { name: keyName(), value: v, origin: origin }).then(refreshKey).then(loadModels, function (err) { showError('Could not store the key: ' + err.message); });
 });
 $('forget').addEventListener('click', function () { call('secret.forget', { name: keyName() }).then(refreshKey); });
 $('new').addEventListener('click', function () {

@@ -1348,6 +1348,21 @@ function secretKey(id, k) {
   if (typeof k !== 'string' || !/^[A-Za-z0-9._-]{1,40}$/.test(k)) throw new Error('bad secret name');
   return 'airis.secret.' + id + '.' + k;
 }
+function secretOrigin(v) {
+  try { var u = new URL(String(v).trim()); if (!/^https?:$/.test(u.protocol)) return null; return u.origin; } catch (e) { return null; }
+}
+function secretDecode(raw) {
+  if (raw == null) return null;
+  try {
+    var o = JSON.parse(raw);
+    if (o && typeof o.value === 'string' && typeof o.origin === 'string') {
+      var norm = secretOrigin(o.origin);
+      if (norm) return { value: o.value, origin: norm };
+    }
+  } catch (e) {}
+  if (typeof raw === 'string' && raw) return { value: raw, origin: null, unbound: true };
+  return null;
+}
 function netUrl(u) {
   var url = new URL(String(u), location.href);
   if (!/^https?:$/.test(url.protocol)) throw new Error('only http(s) urls');
@@ -1453,12 +1468,26 @@ var OPS = {
   'secret.has': function (id, a) { return localStorage.getItem(secretKey(id, a.name)) != null; },
   'secret.set': function (id, a) {
     if (typeof a.value !== 'string' || !a.value) throw new Error('empty secret');
-    localStorage.setItem(secretKey(id, a.name), a.value);
-    trailAdd('app:' + id, 'secret.set', a.name + ' stored in this browser (value not shown)');
+    if (typeof a.origin !== 'string' || !a.origin.trim()) throw new Error('origin required');
+    var origin = secretOrigin(a.origin);
+    if (!origin) throw new Error('invalid origin');
+    localStorage.setItem(secretKey(id, a.name), JSON.stringify({ value: a.value, origin: origin }));
+    trailAdd('app:' + id, 'secret.set', a.name + ' bound to ' + origin + ' (value not shown)');
     return true;
+  },
+  'secret.use': function (id, a) {
+    if (typeof a.name !== 'string' || !a.name) throw new Error('bad secret name');
+    var raw = localStorage.getItem(secretKey(id, a.name));
+    if (raw == null) throw new Error('no ' + a.name + ' stored');
+    var rec = secretDecode(raw);
+    if (!rec || !rec.origin) throw new Error("secret '" + a.name + "' is unbound \u2014 re-enter it with an origin");
+    try { localStorage.setItem('airis.secret.grant.' + id + '.' + a.name, rec.origin); } catch (e) {}
+    trailAdd('app:' + id, 'secret.use', "grant '" + a.name + "' for " + rec.origin);
+    return { name: a.name, origin: rec.origin };
   },
   'secret.forget': function (id, a) {
     localStorage.removeItem(secretKey(id, a.name));
+    try { localStorage.removeItem('airis.secret.grant.' + id + '.' + a.name); } catch (e) {}
     trailAdd('app:' + id, 'secret.forget', a.name + ' removed from this browser');
     return true;
   },
@@ -1574,9 +1603,13 @@ function netStream(id, win, re, a) {
     headers[k] = String(a.headers[k]);
   });
   if (a.auth && a.auth.secret) {
-    var v = localStorage.getItem(secretKey(id, a.auth.secret));
-    if (!v) throw new Error('no ' + a.auth.secret + ' stored');
-    headers[authHeader] = /^authorization$/i.test(authHeader) ? (a.auth.scheme || 'Bearer') + ' ' + v : (a.auth.scheme ? a.auth.scheme + ' ' : '') + v;
+    var raw = localStorage.getItem(secretKey(id, a.auth.secret));
+    if (!raw) throw new Error('no ' + a.auth.secret + ' stored');
+    var rec = secretDecode(raw);
+    if (!rec || !rec.origin) throw new Error("secret '" + a.auth.secret + "' is unbound \u2014 re-enter it with an origin");
+    if (rec.origin !== url.origin) throw new Error("secret '" + a.auth.secret + "' is bound to " + rec.origin + ", not " + url.origin);
+    headers[authHeader] = /^authorization$/i.test(authHeader) ? (a.auth.scheme || 'Bearer') + ' ' + rec.value : (a.auth.scheme ? a.auth.scheme + ' ' : '') + rec.value;
+    trailAdd('app:' + id, 'secret.use', "secret '" + a.auth.secret + "' attached to " + url.origin);
   }
   var ctrl = new AbortController();
   streams[id + ':' + re] = ctrl;
