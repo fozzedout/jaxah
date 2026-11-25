@@ -473,6 +473,22 @@
       "size": "window",
       "desktop": { "width": 640, "height": 720 },
       "phone": { "slot": "sheet" }
+    },
+    {
+      "id": "taster",
+      "name": "Free taster",
+      "icon": "💬",
+      "url": "apps/taster.html",
+      "version": "1",
+      "install": "code",
+      "preinstalled": true,
+      "launch": "auto",
+      "category": "AI",
+      "description": "A free chat that runs on our server in a shared queue, never in this browser. It answers what this place is and what you can do here from the live app list.",
+      "size": "window",
+      "capabilities": ["net", "actions"],
+      "desktop": { "width": 620, "height": 680 },
+      "phone": { "slot": "sheet" }
     }
   ]
 }

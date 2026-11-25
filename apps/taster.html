@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free taster — Airis OS</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: start center; padding: 20px;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(120% 100% at 50% 0%, #153b33 0%, #0b1e24 55%, #070d12 100%);
+    color: #e8f1f0;
+  }
+  .card {
+    width: 100%; max-width: 560px; border-radius: 18px; padding: 22px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 20px 60px rgba(0,0,0,.45);
+  }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .sub { margin: 0 0 14px; color: #9fb8b4; font-size: 13px; line-height: 1.45; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chip { padding: 8px 12px; font-size: 13px; min-height: 36px; border-radius: 999px; background: rgba(94,234,212,.1); border-color: rgba(94,234,212,.3); color: #a7f3d0; }
+  .chip:hover { background: rgba(94,234,212,.18); }
+  .row { display: flex; gap: 8px; }
+  input[type="text"] {
+    flex: 1; min-width: 0; padding: 12px 14px; font-size: 16px; border-radius: 12px;
+    border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.35); color: inherit;
+  }
+  input[type="text"]:focus { outline: 2px solid #5eead4; outline-offset: 1px; }
+  button {
+    padding: 12px 16px; font-size: 15px; border-radius: 12px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.16); background: #134e4a; color: #ecfdf5; min-height: 48px;
+    font-family: inherit;
+  }
+  button:hover { background: #0f766e; }
+  button[disabled] { opacity: .5; cursor: default; }
+  .status { margin: 12px 0 0; font-size: 12.5px; color: #9fb8b4; min-height: 18px; }
+  .status.busy { color: #fcd34d; }
+  .status.err { color: #fca5a5; }
+  .log { display: grid; gap: 10px; margin-top: 12px; max-height: min(46vh, 340px); overflow: auto; }
+  .turn { padding: 12px; border-radius: 12px; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.08); }
+  .turn .q { font-size: 13px; color: #9fb8b4; margin: 0 0 6px; overflow-wrap: anywhere; }
+  .turn .a { margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .turn .meta { margin: 8px 0 0; font-size: 11.5px; color: #7d9490; }
+  .turn.err .a { color: #fca5a5; }
+  .consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 12px; color: #9fb8b4; line-height: 1.4; }
+  .consent input { width: 18px; height: 18px; margin-top: 1px; accent-color: #5eead4; flex: none; }
+  .foot { margin: 14px 0 0; font-size: 11.5px; color: #7d9490; line-height: 1.45; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>💬 Free taster</h1>
+    <p class="sub">A small model behind a shared free queue, answering from our server. Nothing is downloaded to this device.</p>
+
+    <div class="chips">
+      <button type="button" class="chip" data-q="What is this place?">What is this place?</button>
+      <button type="button" class="chip" data-q="What can I do here?">What can I do here?</button>
+    </div>
+
+    <div class="row">
+      <input id="q" type="text" placeholder="Ask anything…" autocomplete="off" maxlength="400" aria-label="Your question" disabled>
+      <button id="ask" type="button" disabled>Ask</button>
+    </div>
+
+    <p class="status" id="status">Reading the app list…</p>
+    <section class="log" id="log" aria-live="polite"></section>
+
+    <label class="consent">
+      <input id="consent" type="checkbox">
+      <span>Share anonymous usage metadata with the free queue: the intent, whether it was a miss, and a short scrubbed phrasing. Notes and diaries are never kept.</span>
+    </label>
+
+    <p class="foot">Questions about this place are answered from the live app list, not by the model. Everything else is the free model, which can be wrong about what is installed.</p>
+    <p class="foot">This is the free tier: queued, short, and shared. Want longer chats, faster replies and tools? Session takes your own key, or wait for paid plans.</p>
+  </main>
+
+<script>
+(function () {
+  "use strict";
+
+  var MAX_TURNS = 8;
+  var TIMEOUT_MS = 100000;   // the queue's own upstream timeout is 60 s; allow for queueing
+  var framed = window.parent !== window;
+
+  // ── bridge ────────────────────────────────────────────────────────────────
+  var seq = 0, pending = {};
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'act') { act(d); return; }
+    var p = pending[d.re];
+    if (!p) return;
+    if (typeof d.chunk === 'string') { p.text += d.chunk; return; }
+    delete pending[d.re];
+    clearTimeout(p.timer);
+    if (d.ok) p.resolve({ value: d.value, text: p.text });
+    else p.reject(new Error(d.error));
+  });
+
+  function call(op, args, ms, onTimeout) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () {
+        delete pending[id];
+        if (onTimeout) { try { onTimeout(id); } catch (e) {} }
+        reject(new Error('timed out'));
+      }, ms || 5000);
+      pending[id] = { resolve: resolve, reject: reject, text: '', timer: timer };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+
+  // ── elements ──────────────────────────────────────────────────────────────
+  var input = document.getElementById('q');
+  var askButton = document.getElementById('ask');
+  var statusEl = document.getElementById('status');
+  var logEl = document.getElementById('log');
+  var consentEl = document.getElementById('consent');
+
+  // ── state ─────────────────────────────────────────────────────────────────
+  var catalog = null;     // { apps: [{id, name, description}], notInstalled: [id], theme }
+  var history = [];       // model conversation: [{role, content}], last 12
+  var turns = [];         // what is on screen: [{q, a, kind, model, route, ms}]
+  var busy = false;
+
+  function setStatus(text, kind) {
+    statusEl.textContent = text;
+    statusEl.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  // ── the live app list ─────────────────────────────────────────────────────
+  function loadCatalogue() {
+    if (framed) {
+      return call('os.state', {}, 5000).then(function (r) {
+        var s = (r.value && typeof r.value === 'object') ? r.value : {};
+        catalog = {
+          apps: (Array.isArray(s.apps) ? s.apps : []).map(function (a) {
+            return { id: String(a.id), name: String(a.name || a.id), description: typeof a.description === 'string' ? a.description : '' };
+          }),
+          notInstalled: Array.isArray(s.notInstalled) ? s.notInstalled.slice() : [],
+          theme: s.theme === 'light' ? 'light' : 'dark'
+        };
+        return catalog;
+      });
+    }
+    // Opened outside the OS (a direct visit to /apps/taster.html): the catalogue file is
+    // public and same-origin here, so read it directly. Install state is not visible.
+    return fetch('/manifest.json', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('manifest ' + res.status);
+      return res.json();
+    }).then(function (m) {
+      catalog = {
+        apps: (Array.isArray(m.apps) ? m.apps : []).map(function (e) {
+          return { id: String(e.id), name: String(e.name || e.id), description: typeof e.description === 'string' ? e.description : '' };
+        }),
+        notInstalled: [],
+        theme: 'dark'
+      };
+      return catalog;
+    });
+  }
+
+  function clip(text, max) {
+    var s = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    return s.length > max ? s.slice(0, max - 1) + '…' : s;
+  }
+
+  // ── the two questions the OS has to answer itself ─────────────────────────
+  // Answered from the live app list, never by the model, so they cannot invent apps.
+  function localAnswer(question) {
+    var t = ' ' + question.toLowerCase().replace(/[^a-z0-9'\s]+/g, ' ').replace(/\s+/g, ' ') + ' ';
+    if (/ what(?:'s| is|s)? (?:this|the) (?:place|site|page|os|shell|thing) /.test(t)
+      || / where am i /.test(t)
+      || / what is airis(?: os)? /.test(t)) return 'place';
+    if (/ what can i do (?:here|now|on this page)? /.test(t)
+      || / what (?:is|'s) (?:here|available|installed) /.test(t)
+      || / (?:which|what) apps /.test(t)
+      || / list (?:the )?apps /.test(t)) return 'apps';
+    return null;
+  }
+
+  function placeText() {
+    var n = catalog ? catalog.apps.length : 0;
+    return 'This is Airis OS: a small operating system that runs in a browser tab at jaxah.com. '
+      + 'The shell, the windows and the apps are served by one Cloudflare Worker, and the apps that exist here '
+      + 'are the ones in the live catalogue' + (catalog ? ' (' + n + ' installed right now)' : '') + '. '
+      + 'Everything except this chat panel runs in your browser. This panel is a small model behind a shared free '
+      + 'queue on our server, so it is slower than the rest of the OS and it is a taster, not the whole product.';
+  }
+
+  function appsText() {
+    if (!catalog) return 'The app list has not loaded, so I will not guess at it.';
+    if (!catalog.apps.length) return 'No apps are installed in this browser right now. Open the Store to install some.';
+    var lines = catalog.apps.map(function (a) {
+      return '• ' + a.name + (a.description ? ' — ' + clip(a.description, 90) : '');
+    });
+    var more = catalog.notInstalled.length
+      ? '\n\nThe Store has ' + catalog.notInstalled.length + ' more in the catalogue, not installed yet.'
+      : '';
+    return 'Installed here right now, read from the live app list (not from the model):\n\n' + lines.join('\n') + more
+      + '\n\nOpen them from the desk, the phone sheet, Summon, or by asking the OS to open one.';
+  }
+
+  // ── asking the free queue ─────────────────────────────────────────────────
+  function askModel(question, human) {
+    if (human && framed) call('app.human', { action: 'ask' }).catch(function () {});
+    var local = localAnswer(question);
+    if (local) return Promise.resolve({ kind: 'local', text: local === 'apps' ? appsText() : placeText(), ms: 0 });
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return Promise.resolve({ kind: 'error', text: 'No network. The shell and your apps still work offline; the free queue needs the network.' });
+    }
+
+    var started = Date.now();
+    var messages = history.concat([{ role: 'user', content: question }]).slice(-12);
+    var body = { messages: messages };
+    if (consentEl.checked) body.consent = true;
+
+    return call('net.stream', {
+      url: '/api/free/chat',
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    }, TIMEOUT_MS, function (re) {
+      // Stop the shell streaming a job we have already given up on.
+      call('net.abort', { re: re }, 3000).catch(function () {});
+    }).then(function (r) {
+      var meta = (r.value && typeof r.value === 'object') ? r.value : {};
+      var text = r.text || meta.text || '';
+      if (meta.status !== 200) return { kind: 'error', text: refusal(meta.status, text) };
+      var data;
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!data || typeof data.reply !== 'string' || !data.reply.trim()) {
+        return { kind: 'error', text: 'The queue answered, but not with any text. Try once more.' };
+      }
+      history = history.concat([{ role: 'user', content: question }, { role: 'assistant', content: data.reply }]).slice(-12);
+      return {
+        kind: 'model', text: data.reply, model: String(data.model || ''), route: String(data.route || ''),
+        fallback: !!data.fallback, ms: Date.now() - started
+      };
+    }, function (err) {
+      var msg = String((err && err.message) || err);
+      if (/timed out|aborted/i.test(msg)) {
+        return { kind: 'error', text: 'The free queue did not answer within a minute and a half. It is probably busy; try again in a moment.' };
+      }
+      return { kind: 'error', text: 'Could not reach the free queue (' + msg + '). The rest of the OS still works; try again when the network is back.' };
+    });
+  }
+
+  function refusal(status, text) {
+    var why = '';
+    try { var d = JSON.parse(text); if (d && typeof d.error === 'string') why = d.error; } catch (e) {}
+    var tail = why ? ' (' + clip(why, 120) + ')' : '';
+    if (status === 429) return 'The free queue is busy right now' + tail + '. Wait a moment and ask again.';
+    if (status === 503) return 'The free lane is not open on this server' + tail + '. Nothing is broken on your side.';
+    if (status === 502) return 'The model behind the queue did not answer' + tail + '. Try again.';
+    return 'The free queue refused that (' + status + ')' + tail + '.';
+  }
+
+  // ── rendering ─────────────────────────────────────────────────────────────
+  function metaLine(result) {
+    if (result.kind === 'local') return 'From the live app list of this OS.';
+    if (result.kind !== 'model') return '';
+    var bits = [];
+    if (result.model) bits.push(result.model);
+    if (result.route === 'own-hardware') bits.push('on our own hardware');
+    else if (result.route === 'openrouter') bits.push('via OpenRouter');
+    if (result.fallback) bits.push('OpenRouter was rate-limited, so this job ran on our own hardware');
+    if (typeof result.ms === 'number' && result.ms > 0) bits.push('answered in ' + (result.ms / 1000).toFixed(1) + ' s');
+    return 'Free model' + (bits.length ? ' — ' + bits.join(' · ') : '') + '.';
+  }
+
+  function render() {
+    logEl.textContent = '';
+    turns.forEach(function (t) {
+      var box = document.createElement('div');
+      box.className = 'turn' + (t.kind === 'error' ? ' err' : '');
+      var q = document.createElement('p');
+      q.className = 'q'; q.textContent = t.q;
+      var a = document.createElement('p');
+      a.className = 'a'; a.textContent = t.a;
+      box.appendChild(q); box.appendChild(a);
+      var mine = metaLine(t);
+      if (mine) {
+        var m = document.createElement('p');
+        m.className = 'meta'; m.textContent = mine;
+        box.appendChild(m);
+      }
+      logEl.appendChild(box);
+    });
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function publish() {
+    if (!framed) return;
+    var last = turns.length ? turns[turns.length - 1] : null;
+    call('app.publish', {
+      state: {
+        status: busy ? 'waiting' : 'idle',
+        installed: catalog ? catalog.apps.map(function (a) { return a.name; }) : null,
+        last: last ? {
+          question: clip(last.q, 200), answer: clip(last.a, 1200), source: last.kind,
+          model: last.model || null, route: last.route || null, ms: typeof last.ms === 'number' ? last.ms : null
+        } : null
+      },
+      actions: [
+        { name: 'ask', args: { text: 'string' }, effect: 'external', agent: true },
+        { name: 'list', args: {}, effect: 'read', agent: true },
+        { name: 'clear', args: {}, effect: 'write', agent: true }
+      ]
+    }).catch(function () {});
+  }
+
+  // One question through the panel: render the question, run it, render the answer.
+  function run(question, human) {
+    question = clip(question, 400);
+    if (!question || busy) return Promise.resolve(null);
+    busy = true;
+    askButton.disabled = true;
+    setStatus('Waiting in the free queue…', 'busy');
+    var turn = { q: question, a: '', kind: 'pending' };
+    turns.push(turn);
+    if (turns.length > MAX_TURNS) turns = turns.slice(-MAX_TURNS);
+    render();
+    publish();
+    return askModel(question, human).then(function (result) {
+      turn.a = result.text;
+      turn.kind = result.kind;
+      turn.model = result.model;
+      turn.route = result.route;
+      turn.fallback = result.fallback;
+      turn.ms = result.ms;
+      busy = false;
+      askButton.disabled = false;
+      if (result.kind === 'error') setStatus(result.text, 'err');
+      else setStatus(result.kind === 'local' ? 'Answered from the live app list.' : 'Answered.', '');
+      render();
+      publish();
+      return result;
+    });
+  }
+
+  function clearAll() {
+    turns = [];
+    history = [];
+    setStatus('Cleared.', '');
+    render();
+    publish();
+    return { cleared: true };
+  }
+
+  // ── Airis can drive the panel ─────────────────────────────────────────────
+  function act(msg) {
+    var args = (msg.args && typeof msg.args === 'object') ? msg.args : {};
+    var work;
+    if (msg.action === 'ask') {
+      var text = clip(args.text, 400);
+      if (!text) work = Promise.reject(new Error('text required'));
+      else {
+        var running = run(text, false);
+        // app.act waits 15 s; never leave the caller hanging on a queued job.
+        work = Promise.race([
+          running.then(function (result) {
+            return result
+              ? { answered: true, source: result.kind, answer: clip(result.text, 1500), model: result.model || null, route: result.route || null }
+              : { answered: false, reason: 'busy' };
+          }),
+          new Promise(function (resolve) { setTimeout(function () { resolve({ answered: false, queued: true, note: 'still waiting in the free queue; the answer lands in this app\'s published state' }); }, 8000); })
+        ]);
+      }
+    } else if (msg.action === 'list') {
+      work = Promise.resolve({ installed: catalog ? catalog.apps.map(function (a) { return { id: a.id, name: a.name }; }) : null });
+    } else if (msg.action === 'clear') {
+      work = Promise.resolve(clearAll());
+    } else {
+      work = Promise.reject(new Error('unknown action'));
+    }
+    work.then(function (value) {
+      return call('app.reply', { re: msg.re, ok: true, value: value });
+    }, function (err) {
+      return call('app.reply', { re: msg.re, ok: false, error: String((err && err.message) || err) });
+    }).catch(function () {});
+  }
+
+  // ── wire up ───────────────────────────────────────────────────────────────
+  function submit() {
+    var text = input.value;
+    if (!text.trim()) return;
+    input.value = '';
+    run(text, true);
+  }
+
+  askButton.addEventListener('click', submit);
+  input.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+  Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (chip) {
+    chip.addEventListener('click', function () { run(chip.getAttribute('data-q'), true); });
+  });
+  window.addEventListener('offline', function () {
+    setStatus('No network. The shell and your apps still work; the free queue needs the network.', 'err');
+  });
+  window.addEventListener('online', function () {
+    setStatus(catalog ? 'Ready.' : 'Reading the app list…', '');
+  });
+
+  loadCatalogue().then(function () {
+    input.disabled = false;
+    askButton.disabled = false;
+    setStatus(framed
+      ? 'Ready. ' + catalog.apps.length + ' apps installed; ask about anything else and it goes to the free queue.'
+      : 'Ready. Outside the OS: showing the whole catalogue, not the installed apps.', '');
+    publish();
+  }, function (err) {
+    input.disabled = false;
+    askButton.disabled = false;
+    setStatus('Could not read the app list (' + String((err && err.message) || err) + '). The free model still works.', 'err');
+    publish();
+  });
+})();
+</script>
+</body>
+</html>

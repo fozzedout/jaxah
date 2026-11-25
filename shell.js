@@ -1179,7 +1179,7 @@ function state() {
     view: osEl.hidden ? 'terminal' : 'os',
     apps: APPS.map(function (a) {
       var w = openWins[a.id];
-      return { id: a.id, name: a.name, version: a.version, source: a.source, launch: a.launch, hidden: !!a.hidden,
+      return { id: a.id, name: a.name, description: a.description || '', version: a.version, source: a.source, launch: a.launch, hidden: !!a.hidden,
         capabilities: a.capabilities || [], open: !!w, minimised: !!(w && w.classList.contains('min')),
         secrets: secretNames(a.id) };
     }),
