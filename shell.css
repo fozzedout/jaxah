@@ -91,6 +91,36 @@ button { font: inherit; color: inherit; }
 .window.min { display: none; }
 .window.max { inset: 10px !important; width: auto !important; height: auto !important; }
 .window.max .rz { display: none; }
+/* Focus slope (wide desktop, stages >= 1400px): geometry only. */
+.window[data-slope] {
+  inset: 0 auto auto 0; transform-origin: 0 0;
+  min-width: 0; min-height: 0;
+  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.window[data-slope][data-lifted],
+#windows[data-resizing] > .window[data-slope] { transition: none; }
+#windows[data-carrying] iframe { pointer-events: none; }
+.window[data-slope="slope"] > .rz,
+.window[data-slope="dock"] > .rz { display: none; }
+.window[data-slope="dock"] > .w-title { height: 100%; flex: 1 1 auto; }
+.window[data-slope="dock"] > iframe,
+.window[data-slope="dock"] > .harness,
+.window[data-slope="dock"] > .rz,
+.window[data-slope="dock"] .w-btns > :not(.w-close) { display: none; }
+.slope-ghost {
+  position: absolute;
+  top: 0;
+  left: calc(25% + 12px);
+  width: calc(50% - 24px);
+  height: calc(50% - 18px);
+  margin-top: 9px;
+  border: 2px dashed var(--teal);
+  border-radius: var(--radius);
+  background: transparent;
+  pointer-events: none;
+  z-index: 100;
+}
+.slope-ghost[hidden] { display: none; }
 /* User resize: edge/corner drag handles. Hidden when maximised or on phone. */
 .rz { position: absolute; z-index: 5; touch-action: none; }
 .rz-n { top: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }

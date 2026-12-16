@@ -30,8 +30,10 @@ var esc = function (s) {
 var APPS = [];          // normalised manifest entries
 var byId = {};          // id -> entry
 var openWins = {};      // id -> .window element
+var winControls = {};   // id -> legacy window controls (setMaximised)
 var zTop = 10, cascade = 0;
 var booted = false;
+var S = window.AirisSlope;
 
 /* The shell enforces a default layout per app, so an app can't forget a
    mode: whatever the manifest omits, normaliseApp() fills in. */
@@ -58,13 +60,16 @@ function normaliseApp(a) {
 
 /* ── Window geometry persistence ────────────────────────────────────────
    Positions AND sizes survive refresh/relaunch. One localStorage entry:
-   { open: [ids in focus order], geo: { id: {l,t,w,h,max} } }.
+   { open: [ids in focus order], geo: { id: {l,t,w,h,max} }, slope: slopeState }.
    Geometry is kept when a window closes, so reopening restores it. */
 var WIN_STORE = 'airis-os.windows.v1';
-var savedWins = { open: [], geo: {} };
+var savedWins = { open: [], geo: {}, slope: S.emptySlope() };
 /* Focus order (most-recent-last) drives restore z-order; it is tracked
    live in focusWin/closeApp so the foremost window survives refresh. */
 var focusOrder = [];
+var slope = S.emptySlope();
+var slopeMode = false;
+var restoring = false;
 function validGeoRec(g) {
   return !!g && typeof g === 'object' && !Array.isArray(g) &&
     Number.isFinite(+g.l) && Number.isFinite(+g.t) &&
@@ -90,21 +95,23 @@ try {
           };
         }
       });
-      savedWins = { open: cleanOpen, geo: cleanGeo };
+      savedWins = { open: cleanOpen, geo: cleanGeo, slope: S.validSlope(parsed.slope) };
     }
   }
 } catch (e) {}
 focusOrder = savedWins.open.slice();
+slope = savedWins.slope || S.emptySlope();
 function saveWins() {
   try {
     if (!savedWins.geo || typeof savedWins.geo !== 'object' || Array.isArray(savedWins.geo)) savedWins.geo = {};
     savedWins.open = focusOrder.filter(function (id) { return !!openWins[id]; });
+    savedWins.slope = slope;
     localStorage.setItem(WIN_STORE, JSON.stringify(savedWins));
   } catch (e) {}
 }
 function recordWinGeo(id) {
   var el = openWins[id];
-  if (!el || isPhone()) return;
+  if (!el || isPhone() || slopeOn()) return;
   if (!savedWins.geo || typeof savedWins.geo !== 'object' || Array.isArray(savedWins.geo)) savedWins.geo = {};
   savedWins.geo[id] = {
     l: parseFloat(el.style.left) || WINDOW_MARGIN,
@@ -236,11 +243,176 @@ function clampWin(el) {
   el.style.top = Math.max(WINDOW_MARGIN, Math.min(top, wins.clientHeight - h - WINDOW_MARGIN)) + 'px';
 }
 
+/* ── Focus slope (wide desktop, stages >= 1400px) ─────────────────────── */
+function slopeOn() {
+  return !isPhone() && wins.clientWidth >= S.SLOPE_MIN_WIDTH;
+}
+function slopeDims() {
+  return { width: wins.clientWidth, height: wins.clientHeight };
+}
+function focusedWinId() {
+  var id = null;
+  Object.keys(openWins).forEach(function (k) {
+    if (openWins[k].classList.contains('focused')) id = k;
+  });
+  return id;
+}
+function setMaxButton(el, restore) {
+  var btn = el.querySelector('.w-max');
+  if (!btn) return;
+  btn.textContent = restore ? '❐' : '☐';
+  btn.title = restore ? 'restore' : 'maximise';
+  btn.setAttribute('aria-label', restore ? 'restore' : 'maximise');
+}
+function addSlopeWin(id, app, applyFull) {
+  if (!app) app = byId[id];
+  if (!app || slope.wins[id]) return false;
+  var dims = slopeDims();
+  var s = sizeFor(app);
+  var fw = Math.max(1, dims.width / 2 - S.GAP);
+  var fh = Math.max(1, dims.height - S.GAP);
+  var share = { w: Math.min(1, s.w / fw), h: Math.min(1, s.h / fh) };
+  slope = S.addWindow(slope, id, S.openingSize(share, dims), 'flat');
+  if (applyFull && app.size === 'full') slope = S.toggleMax(slope, id);
+  return true;
+}
+function ensureSlopeWinOnOpen(id, app) {
+  if (isPhone()) return;
+  if (!slope.wins[id]) addSlopeWin(id, app, !restoring);
+  else if (!restoring) slope = S.bringWindow(slope, id);
+}
+function putSlope(el, p, lifted) {
+  var dock = p.mode === 'dock';
+  var w = dock ? S.DOCK_WIDTH : p.width;
+  var h = dock ? S.DOCK_HEIGHT : p.height;
+  var sc = dock ? 1 : p.scale;
+  el.style.left = '0px';
+  el.style.top = '0px';
+  el.style.width = w + 'px';
+  el.style.height = h + 'px';
+  el.style.setProperty('--room-w', p.width + 'px');
+  el.style.setProperty('--room-h', p.height + 'px');
+  el.style.transform = 'translate(' + (p.x - (w * sc) / 2) + 'px, ' + (p.y - (h * sc) / 2) + 'px) scale(' + sc + ')';
+  el.style.zIndex = String(10 + p.z + (lifted ? 18 : 0));
+  el.dataset.slope = p.mode;
+  if (lifted) el.setAttribute('data-lifted', '');
+  else el.removeAttribute('data-lifted');
+}
+function paintSlope(state, held) {
+  if (!slopeOn()) return;
+  held = held || null;
+  var dims = slopeDims();
+  var places = S.layoutSlope(state, dims, held ? held.id : null);
+  Object.keys(places).forEach(function (id) {
+    if (held && id === held.id) return;
+    if (!openWins[id]) return;
+    putSlope(openWins[id], places[id], false);
+  });
+  if (held && openWins[held.id]) putSlope(openWins[held.id], held.at, true);
+}
+function commitSlope(next, activeId) {
+  slope = next;
+  var dims = slopeDims();
+  if (slopeOn()) paintSlope(slope, null);
+  var active = activeId && slope.wins[activeId] && openWins[activeId] ? activeId : null;
+  if (active && slopeOn()) {
+    var placed = S.layoutSlope(slope, dims)[active];
+    if (!placed || placed.mode === 'dock') active = null;
+  }
+  if (!active) active = S.nextActive(slope, dims);
+  if (active && !openWins[active]) active = null;
+  if (active) {
+    focusOrder = focusOrder.filter(function (k) { return k !== active && !!openWins[k]; });
+    focusOrder.push(active);
+  }
+  Object.keys(openWins).forEach(function (k) {
+    openWins[k].classList.toggle('focused', k === active);
+  });
+  refreshTasks();
+  saveWins();
+  if (active && location.hash !== '#app/' + active) history.replaceState(null, '', '#app/' + active);
+  return active;
+}
+function enterSlopeMode() {
+  Object.keys(openWins).forEach(function (id) {
+    var el = openWins[id];
+    el.classList.remove('min', 'max');
+    setMaxButton(el, false);
+    if (!slope.wins[id]) addSlopeWin(id, byId[id], false);
+  });
+  paintSlope(slope, null);
+  refreshTasks();
+  saveWins();
+}
+function leaveSlopeMode() {
+  cancelSlopeGesture();
+  Object.keys(openWins).forEach(function (id) {
+    var el = openWins[id];
+    var app = byId[id];
+    el.removeAttribute('data-slope');
+    el.removeAttribute('data-lifted');
+    el.classList.remove('min');
+    ['transform', '--room-w', '--room-h', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
+      el.style.removeProperty(prop);
+    });
+    var saved = savedWins.geo && savedWins.geo[id];
+    if (app && app.size === 'full') {
+      el.classList.add('max');
+      delete el.dataset.prel;
+      setMaxButton(el, false);
+    } else if (validGeoRec(saved) && saved.w >= 300 && saved.h >= 220) {
+      el.style.left = saved.l + 'px';
+      el.style.top = saved.t + 'px';
+      el.style.width = saved.w + 'px';
+      el.style.height = saved.h + 'px';
+      if (saved.max) {
+        el.dataset.prel = saved.l + 'px|' + saved.t + 'px|' + saved.w + 'px|' + saved.h + 'px';
+        el.classList.add('max');
+        setMaxButton(el, true);
+      } else {
+        el.classList.remove('max');
+        delete el.dataset.prel;
+        setMaxButton(el, false);
+        clampWin(el);
+      }
+    } else {
+      el.classList.remove('max');
+      delete el.dataset.prel;
+      setMaxButton(el, false);
+      if (app && app.size !== 'full') fitWin(el, app);
+    }
+  });
+  zTop = 10;
+  var ordered = focusOrder.filter(function (id) { return !!openWins[id]; });
+  Object.keys(openWins).forEach(function (id) {
+    if (ordered.indexOf(id) === -1) ordered.push(id);
+  });
+  ordered.forEach(function (id) { openWins[id].style.zIndex = ++zTop; });
+  refreshTasks();
+  saveWins();
+}
+function syncSlopeMode() {
+  if (!wins.clientWidth || !wins.clientHeight) return;
+  var on = slopeOn();
+  if (on) {
+    if (!slopeMode) {
+      slopeMode = true;
+      enterSlopeMode();
+    } else paintSlope(slope, null);
+  } else if (slopeMode) {
+    slopeMode = false;
+    leaveSlopeMode();
+  }
+}
+
 // Also refit after returning from the hidden terminal, and include minimised
 // windows so restoring one after a resize cannot bring back stale geometry.
 new ResizeObserver(function () {
   if (!wins.clientWidth || !wins.clientHeight) return;
-  Object.keys(openWins).forEach(function (id) { clampWin(openWins[id]); });
+  syncSlopeMode();
+  if (!slopeOn()) {
+    Object.keys(openWins).forEach(function (id) { clampWin(openWins[id]); });
+  }
 }).observe(wins);
 
 /* Phone sheets: html[data-app-open] tells shell.css to paint #status-tint in the band colour
@@ -253,6 +425,15 @@ function syncAppOpen() {
 }
 
 function focusWin(id) {
+  if (restoring && slopeOn()) return;
+  if (slopeOn()) {
+    if (!openWins[id]) return;
+    if (!slope.wins[id]) addSlopeWin(id, byId[id], false);
+    if (!slope.wins[id]) return;
+    commitSlope(S.bringWindow(slope, id), id);
+    return;
+  }
+  if (!isPhone() && slope.wins[id]) slope = S.bringWindow(slope, id);
   focusOrder = focusOrder.filter(function (k) { return k !== id && !!openWins[k]; });
   if (openWins[id]) focusOrder.push(id);
   Object.keys(openWins).forEach(function (k) {
@@ -263,6 +444,290 @@ function focusWin(id) {
   saveWins(); // focus order is the restore order
   if (openWins[id] && location.hash !== '#app/' + id) history.replaceState(null, '', '#app/' + id);
 }
+
+/* ── Focus slope pointer, resize and keyboard ─────────────────────────── */
+var slopeGesture = null;
+var slopeGhost = null;
+var lastTap = { key: '', at: 0 };
+
+function twice(key) {
+  var t = performance.now();
+  var second = lastTap.key === key && t - lastTap.at < 420;
+  lastTap = { key: second ? '' : key, at: t };
+  return second;
+}
+function slopePoint(ev) {
+  var r = wins.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+function ensureSlopeGhost() {
+  if (!slopeGhost || !slopeGhost.parentNode) {
+    slopeGhost = document.createElement('div');
+    slopeGhost.className = 'slope-ghost';
+    slopeGhost.hidden = true;
+    wins.appendChild(slopeGhost);
+  }
+  return slopeGhost;
+}
+function hideSlopeGhost() {
+  if (slopeGhost) slopeGhost.hidden = true;
+}
+
+/** Press or focus in a window on the slope: icons wait for the tap, slopes only focus, flats come forward. */
+function slopePointerFocus(id) {
+  if (!slopeOn()) { focusWin(id); return; }
+  if (!openWins[id]) return;
+  var placed = S.layoutSlope(slope, slopeDims())[id];
+  var mode = placed ? placed.mode : 'dock';
+  if (mode === 'dock') return;
+  var win = slope.wins[id];
+  if (!win) { focusWin(id); return; }
+  if (win.where === 'flat' || slope.full) commitSlope(S.bringWindow(slope, id), id);
+  else commitSlope(slope, id);
+}
+
+function cancelSlopeGesture() {
+  var g = slopeGesture;
+  if (!g) return;
+  slopeGesture = null;
+  if (g.cleanup) g.cleanup();
+  if (g.kind === 'edge') {
+    wins.removeAttribute('data-resizing');
+    return;
+  }
+  wins.removeAttribute('data-carrying');
+  hideSlopeGhost();
+  if (openWins[g.id]) openWins[g.id].removeAttribute('data-lifted');
+}
+
+function isShake(g, p) {
+  var t = performance.now();
+  ['x', 'y'].forEach(function (axis) {
+    var k = g.track[axis], d = p[axis] - k.mark;
+    if (Math.abs(d) > 18) {
+      if (k.dir && Math.sign(d) !== k.dir) g.turns.push({ axis: axis, at: t });
+      k.dir = Math.sign(d);
+      k.mark = p[axis];
+    } else if (d * k.dir > 0) k.mark = p[axis];
+  });
+  return ['x', 'y'].some(function (axis) {
+    return g.turns.filter(function (n) { return n.axis === axis && t - n.at < 900; }).length >= 3;
+  });
+}
+
+function paintCarryPreview(g, p) {
+  var d = slopeDims();
+  var r = g.preview.wins[g.id].r;
+  var x = g.at ? g.at.x : p.x;
+  for (var i = 0; i < 80; i++) x = (x + p.x - g.grip.x * S.carriedScale(x, r, d)) / 2;
+  var icon = Math.min(p.x, d.width - p.x) < S.DOCK_WIDTH * 0.8;
+  var scale = icon ? 1 : S.carriedScale(x, r, d);
+  var mode = icon ? 'dock' : scale === 1 ? 'flat' : 'slope';
+  var sized = S.sizeOf(r, d);
+  var at = {
+    mode: mode, scale: scale, width: sized.width, height: sized.height, z: 0,
+    x: icon ? Math.max(S.DOCK_WIDTH / 2, Math.min(d.width - S.DOCK_WIDTH / 2, p.x)) : Math.max(0, Math.min(d.width, x)),
+    y: icon ? p.y : p.y - g.grip.y * scale
+  };
+  g.at = at;
+  g.last = p;
+  paintSlope(g.preview, { id: g.id, at: at });
+  var overFlat = !icon && p.x > d.width / 4 && p.x < (d.width * 3) / 4;
+  g.snap = !overFlat ? null : p.y < d.height * 0.03 ? 'top' : p.y > d.height * 0.97 ? 'bottom' : null;
+  var ghost = ensureSlopeGhost();
+  ghost.hidden = !g.snap;
+  ghost.style.top = g.snap === 'bottom' ? '50%' : '0';
+}
+
+function startSlopeCarry(ev, id, title) {
+  if (slopeGesture || !openWins[id] || !slope.wins[id]) return;
+  if (ev.button !== 0) return;
+  var target = ev.target;
+  if (target && target.closest && (target.closest('button') || target.closest('a'))) return;
+  var dims = slopeDims();
+  var at = S.layoutSlope(slope, dims)[id];
+  if (!at) return;
+  var from = slopePoint(ev);
+  var g = {
+    kind: 'carry', id: id, from: from,
+    grip: at.mode === 'dock'
+      ? { x: 0, y: -at.height / 2 + S.SLOPE_HEAD / 2 }
+      : { x: (from.x - at.x) / at.scale, y: (from.y - at.y) / at.scale },
+    moved: false, shaken: false, snap: null,
+    turns: [], track: { x: { mark: from.x, dir: 0 }, y: { mark: from.y, dir: 0 } },
+    preview: null, at: null, last: from,
+    target: title, pointerId: ev.pointerId, cleanup: null
+  };
+  var move = function (me) { onSlopeGestureMove(me, g); };
+  var up = function (me) { onSlopeGestureUp(me, g); };
+  g.cleanup = function () {
+    title.removeEventListener('pointermove', move);
+    title.removeEventListener('pointerup', up);
+    title.removeEventListener('pointercancel', up);
+    title.removeEventListener('lostpointercapture', up);
+    if (title.hasPointerCapture && ev.pointerId != null && title.hasPointerCapture(ev.pointerId)) {
+      try { title.releasePointerCapture(ev.pointerId); } catch (e) {}
+    }
+  };
+  title.addEventListener('pointermove', move);
+  title.addEventListener('pointerup', up);
+  title.addEventListener('pointercancel', up);
+  title.addEventListener('lostpointercapture', up);
+  slopeGesture = g;
+  ev.preventDefault();
+  wins.setAttribute('data-carrying', '');
+  if (title.setPointerCapture) {
+    try { title.setPointerCapture(ev.pointerId); } catch (e) {}
+  }
+}
+
+function startSlopeResize(ev, id, edge, handle) {
+  if (slopeGesture || !slope.wins[id]) return;
+  var placed = S.layoutSlope(slope, slopeDims())[id];
+  if (!placed || placed.mode !== 'flat' || slope.full === id) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  var g = {
+    kind: 'edge', id: id, edge: edge, from: slopePoint(ev), base: slope,
+    moved: false, dx: 0, dy: 0, target: handle, pointerId: ev.pointerId, cleanup: null
+  };
+  var move = function (me) { onSlopeGestureMove(me, g); };
+  var up = function (me) { onSlopeGestureUp(me, g); };
+  g.cleanup = function () {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    handle.removeEventListener('pointercancel', up);
+    handle.removeEventListener('lostpointercapture', up);
+    if (handle.hasPointerCapture && ev.pointerId != null && handle.hasPointerCapture(ev.pointerId)) {
+      try { handle.releasePointerCapture(ev.pointerId); } catch (e) {}
+    }
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+  handle.addEventListener('pointercancel', up);
+  handle.addEventListener('lostpointercapture', up);
+  slopeGesture = g;
+  if (handle.setPointerCapture) {
+    try { handle.setPointerCapture(ev.pointerId); } catch (e) {}
+  }
+}
+
+function onSlopeGestureMove(ev, g) {
+  if (slopeGesture !== g) return;
+  if (!openWins[g.id]) return;
+  if (g.kind === 'carry' && !slope.wins[g.id]) return;
+  var p = slopePoint(ev);
+  if (!g.moved && Math.hypot(p.x - g.from.x, p.y - g.from.y) < 6) return;
+  if (g.kind === 'edge') {
+    g.moved = true;
+    g.dx = p.x - g.from.x;
+    g.dy = p.y - g.from.y;
+    wins.setAttribute('data-resizing', '');
+    paintSlope(S.resizeWindow(g.base, g.id, g.edge, g.dx, g.dy, slopeDims()), null);
+    return;
+  }
+  if (!g.moved) {
+    g.moved = true;
+    var d = slopeDims();
+    var before = S.sizeNow(slope, g.id, d);
+    g.preview = S.liftWindow(slope, g.id);
+    var after = S.sizeOf(g.preview.wins[g.id].r, d);
+    g.grip.x *= after.width / before.width;
+    g.grip.y += (before.height - after.height) / 2;
+  }
+  if (!g.shaken && isShake(g, p)) {
+    g.shaken = true;
+    var gRef = g;
+    act('shunt', { id: g.id }, 'human').then(function () {
+      if (slopeGesture !== gRef || !openWins[gRef.id] || !slope.wins[gRef.id]) return;
+      gRef.preview = S.liftWindow(slope, gRef.id);
+      paintCarryPreview(gRef, gRef.last || p);
+    }, function () {
+      if (slopeGesture !== gRef || !gRef.preview || !gRef.preview.wins[gRef.id]) return;
+      paintCarryPreview(gRef, gRef.last || p);
+    });
+  }
+  if (!g.preview || !g.preview.wins[g.id]) return;
+  paintCarryPreview(g, p);
+}
+
+function onSlopeGestureUp(ev, g) {
+  if (slopeGesture !== g) return;
+  slopeGesture = null;
+  if (g.cleanup) g.cleanup();
+  if (g.kind === 'edge') {
+    wins.removeAttribute('data-resizing');
+    if (!openWins[g.id]) {
+      if (slopeOn()) paintSlope(slope, null);
+      return;
+    }
+    if (g.moved) {
+      act('resize', { id: g.id, edge: g.edge, dx: g.dx, dy: g.dy }, 'human').catch(function () {
+        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+      });
+    } else if (g.edge.length === 1 && twice(g.id + ':' + g.edge)) {
+      act('stretch', { id: g.id, edge: g.edge }, 'human').catch(function () {
+        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+      });
+    }
+    return;
+  }
+  wins.removeAttribute('data-carrying');
+  hideSlopeGhost();
+  if (openWins[g.id]) openWins[g.id].removeAttribute('data-lifted');
+  if (!openWins[g.id] || !slope.wins[g.id]) {
+    if (slopeOn()) paintSlope(slope, null);
+    return;
+  }
+  if (!g.moved || !g.at) {
+    if (g.preview && slopeOn()) paintSlope(slope, null);
+    var win = slope.wins[g.id];
+    if (win.where !== 'flat') {
+      act('focus', { id: g.id }, 'human').catch(function () {
+        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+      });
+    } else if (twice(g.id)) {
+      act('maximise', { id: g.id }, 'human').catch(function () {
+        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+      });
+    }
+    return;
+  }
+  if (g.snap) {
+    act('half', { id: g.id, half: g.snap }, 'human').catch(function () {
+      if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+    });
+    return;
+  }
+  var dims = slopeDims();
+  var at = g.at;
+  act('place', {
+    id: g.id,
+    x: at.x / dims.width,
+    y: at.y / dims.height,
+    icon: at.mode === 'dock'
+  }, 'human').catch(function () {
+    if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+  });
+}
+
+window.addEventListener('keydown', function (e) {
+  if (!slopeOn() || osEl.hidden) return;
+  if (e.shiftKey || e.metaKey || e.repeat) return;
+  if (!e.ctrlKey || !e.altKey) return;
+  var id = focusedWinId();
+  if (!id || !openWins[id]) return;
+  var handled = true;
+  if (e.key === 'ArrowUp') act('half', { id: id, half: 'top' }, 'human');
+  else if (e.key === 'ArrowDown') act('half', { id: id, half: 'bottom' }, 'human');
+  else if (e.key === 'ArrowLeft') act('send', { id: id, side: 'L' }, 'human');
+  else if (e.key === 'ArrowRight') act('send', { id: id, side: 'R' }, 'human');
+  else if (e.key === 'Enter') act('maximise', { id: id }, 'human');
+  else handled = false;
+  if (!handled) return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
 
 // Code frames run in /run (run.html), so the shell CSP needs no 'unsafe-inline'.
 // frame -> { code, started, token, loadedUsed, verifying, verifySeq, verifyTimer, verifyQueue, onNewDocument };
@@ -372,7 +837,7 @@ function openApp(id) {
   }
 
   var el = document.createElement('div');
-  el.className = 'window' + (app.size === 'full' ? ' max' : '');
+  el.className = 'window' + (app.size === 'full' && !slopeOn() ? ' max' : '');
   el.dataset.appId = id;
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', app.name);
@@ -426,7 +891,9 @@ function openApp(id) {
   });
 
   function startResize(ev, dir, handle) {
-    if (isPhone() || ev.button !== 0 || el.classList.contains('max')) return;
+    if (isPhone() || ev.button !== 0) return;
+    if (slopeOn()) { startSlopeResize(ev, id, dir, handle); return; }
+    if (el.classList.contains('max')) return;
     ev.preventDefault();
     ev.stopPropagation();
     focusWin(id);
@@ -521,8 +988,9 @@ function openApp(id) {
     }
     recordWinGeo(id);
   }
+  winControls[id] = { setMaximised: setMaximised };
 
-  if (app.size !== 'full' && !isPhone()) {
+  if (app.size !== 'full' && !isPhone() && !slopeOn()) {
     var saved = savedWins.geo[id];
     if (validGeoRec(saved) && saved.w >= 300 && saved.h >= 220) {
       el.style.left = saved.l + 'px';
@@ -547,6 +1015,7 @@ function openApp(id) {
 
   title.addEventListener('pointerdown', function (ev) {
     if (isPhone() || ev.button !== 0) return;
+    if (slopeOn()) { startSlopeCarry(ev, id, title); return; }
     if (ev.target.closest('button') || ev.target.closest('a')) return;
     if (el.classList.contains('max')) return; // maximised windows don't drag
     ev.preventDefault();
@@ -571,26 +1040,26 @@ function openApp(id) {
     title.addEventListener('pointercancel', up);
     focusWin(id);
   });
-  el.addEventListener('pointerdown', function () { focusWin(id); }, true);
+  el.addEventListener('pointerdown', function () { slopePointerFocus(id); }, true);
   title.querySelector('.w-close').addEventListener('click', function () { act('close', { id: id }, 'human'); });
   title.querySelector('.w-max').addEventListener('click', function () {
-    if (isPhone() || app.size === 'full') return;
-    setMaximised(!el.classList.contains('max'));
-    focusWin(id);
+    if (isPhone() || (!slopeOn() && app.size === 'full')) return;
+    act('maximise', { id: id }, 'human');
   });
   title.addEventListener('dblclick', function (ev) {
-    if (isPhone() || app.size === 'full') return;
+    if (slopeOn() || isPhone() || app.size === 'full') return;
     if (ev.target.closest('button') || ev.target.closest('a')) return;
-    setMaximised(!el.classList.contains('max'));
+    act('maximise', { id: id }, 'human');
   });
   title.querySelector('.w-min').addEventListener('click', function () {
     if (isPhone()) closeApp(id); // ⌄ closes on phone
-    else { el.classList.add('min'); refreshTasks(); saveWins(); }
+    else act('minimise', { id: id }, 'human');
   });
 
   wins.appendChild(el);
   openWins[id] = el;
   el.addEventListener('pointerenter', perkBob);
+  ensureSlopeWinOnOpen(id, app);
   focusWin(id);
   recordWinGeo(id);
   setHalo('calm');
@@ -601,6 +1070,8 @@ function closeApp(id) {
   var el = openWins[id];
   harnessClose(id);
   if (!el) return;
+  cancelSlopeGesture();
+  var wasFocused = el.classList.contains('focused');
   abortStreamsFor(id);
   frameGen[id] = (frameGen[id] || 0) + 1;
   clearPublished(id);
@@ -611,9 +1082,15 @@ function closeApp(id) {
   clearRunFrame(el.querySelector('iframe'));
   el.remove();
   delete openWins[id];
+  delete winControls[id];
   focusOrder = focusOrder.filter(function (k) { return k !== id; });
-  refreshTasks();
-  saveWins();
+  if (slope.wins[id]) slope = S.closeWindow(slope, id);
+  if (slopeOn()) {
+    commitSlope(slope, wasFocused ? null : focusedWinId());
+  } else {
+    refreshTasks();
+    saveWins();
+  }
   if (location.hash === '#app/' + id) history.replaceState(null, '', location.pathname + location.search);
   // Whisper demo: closing Lexfall is the one proactive line in v1,
   // with its reason visible. Nothing else nags.
@@ -650,12 +1127,25 @@ function refreshTasks() {
     b.className = 'task-btn open' + (openWins[id].classList.contains('focused') ? ' focused' : '');
     b.textContent = app.icon + ' ' + app.name;
     b.addEventListener('click', function () {
-      if (openWins[id].classList.contains('min') || !openWins[id].classList.contains('focused')) {
-        openWins[id].classList.remove('min');
-        focusWin(id);
+      if (isPhone()) {
+        if (openWins[id].classList.contains('min') || !openWins[id].classList.contains('focused')) {
+          openWins[id].classList.remove('min');
+          focusWin(id);
+        } else {
+          openWins[id].classList.add('min');
+          refreshTasks();
+        }
+        return;
+      }
+      if (slopeOn()) {
+        var pl = S.layoutSlope(slope, slopeDims())[id];
+        var mode = pl ? pl.mode : 'dock';
+        if (openWins[id].classList.contains('focused') && mode !== 'dock') act('minimise', { id: id }, 'human');
+        else act('focus', { id: id }, 'human');
+      } else if (openWins[id].classList.contains('min') || !openWins[id].classList.contains('focused')) {
+        act('focus', { id: id }, 'human');
       } else {
-        openWins[id].classList.add('min');
-        refreshTasks();
+        act('minimise', { id: id }, 'human');
       }
     });
     taskApps.appendChild(b);
@@ -1172,6 +1662,19 @@ function secretNames(id) {
 function state() {
   var focused = null;
   Object.keys(openWins).forEach(function (id) { if (openWins[id].classList.contains('focused')) focused = id; });
+  var on = slopeOn();
+  var dims = slopeDims();
+  var placed = dims.width && dims.height ? S.layoutSlope(slope, dims) : {};
+  var slopeWins = {};
+  Object.keys(slope.wins).forEach(function (id) {
+    var w = slope.wins[id], p = placed[id];
+    slopeWins[id] = {
+      where: w.where,
+      r: { x: w.r.x, y: w.r.y, w: w.r.w, h: w.r.h },
+      want: w.want,
+      mode: p ? p.mode : (w.want === 0 ? 'dock' : w.where === 'flat' ? 'flat' : 'slope')
+    };
+  });
   return {
     contract: CONTRACT ? CONTRACT.contract : null,
     theme: document.documentElement.getAttribute('data-theme'),
@@ -1179,12 +1682,23 @@ function state() {
     view: osEl.hidden ? 'terminal' : 'os',
     apps: APPS.map(function (a) {
       var w = openWins[a.id];
+      var minimised = false;
+      if (w) minimised = on ? !!(placed[a.id] && placed[a.id].mode === 'dock') : w.classList.contains('min');
       return { id: a.id, name: a.name, description: a.description || '', version: a.version, source: a.source, launch: a.launch, hidden: !!a.hidden,
-        capabilities: a.capabilities || [], open: !!w, minimised: !!(w && w.classList.contains('min')),
+        capabilities: a.capabilities || [], open: !!w, minimised: minimised,
         secrets: secretNames(a.id) };
     }),
     notInstalled: CATALOGUE.filter(function (e) { return !installs.records[e.id]; }).map(function (e) { return e.id; }),
-    windows: { open: focusOrder.filter(function (id) { return !!openWins[id]; }), focused: focused },
+    windows: {
+      open: focusOrder.filter(function (id) { return !!openWins[id]; }),
+      focused: focused,
+      slope: {
+        on: on,
+        full: slope.full,
+        sides: { L: slope.sides.L.slice(), R: slope.sides.R.slice() },
+        wins: slopeWins
+      }
+    },
     actions: Object.keys(CONTRACT.actions.list),
     agentActions: Object.keys(CONTRACT.actions.list).filter(function (k) { return CONTRACT.actions.list[k].agent; }),
     trail: trail.slice(-40)
@@ -1192,10 +1706,82 @@ function state() {
 }
 
 /* ── the action registry ─────────────────────────────────────────────── */
+var RESIZE_EDGES = { n: true, s: true, e: true, w: true, ne: true, nw: true, se: true, sw: true };
+var STRETCH_EDGES = { n: true, s: true, e: true, w: true };
 var ACTIONS = {
   open: function (a) { need(a.id); return openApp(a.id) || 'open'; },
   close: function (a) { need(a.id); closeApp(a.id); return 'closed'; },
-  focus: function (a) { need(a.id); if (!openWins[a.id]) return openApp(a.id) || 'opened'; openWins[a.id].classList.remove('min'); focusWin(a.id); return 'focused'; },
+  focus: function (a) { need(a.id); if (!openWins[a.id]) return openApp(a.id) || 'opened'; if (!slopeOn()) openWins[a.id].classList.remove('min'); focusWin(a.id); return 'focused'; },
+  minimise: function (a) {
+    needWin(a.id);
+    if (slopeOn()) { commitSlope(S.minimise(slope, a.id), a.id); return 'minimised'; }
+    openWins[a.id].classList.add('min');
+    refreshTasks();
+    saveWins();
+    return 'minimised';
+  },
+  maximise: function (a) {
+    needWin(a.id);
+    if (slopeOn()) { commitSlope(S.toggleMax(slope, a.id), a.id); return 'maximised'; }
+    var app = byId[a.id];
+    if (isPhone() || app.size === 'full') return 'maximised';
+    var ctl = winControls[a.id];
+    if (ctl) ctl.setMaximised(!openWins[a.id].classList.contains('max'));
+    focusWin(a.id);
+    return 'maximised';
+  },
+  send: function (a) {
+    requireSlope();
+    needWin(a.id);
+    if (a.side !== undefined && a.side !== null && a.side !== 'L' && a.side !== 'R') throw new Error("side must be 'L' or 'R'");
+    var next = S.sendWindow(slope, a.id, a.side == null ? undefined : a.side, a.icon ? 0 : 1);
+    commitSlope(next, a.id);
+    return 'sent';
+  },
+  half: function (a) {
+    requireSlope();
+    needWin(a.id);
+    if (a.half !== 'top' && a.half !== 'bottom') throw new Error('half must be top or bottom');
+    commitSlope(S.takeHalf(slope, a.id, a.half), a.id);
+    return 'halved';
+  },
+  tile: function () {
+    requireSlope();
+    commitSlope(S.tileFlat(slope), focusedWinId());
+    return 'tiled';
+  },
+  shunt: function (a) {
+    requireSlope();
+    needWin(a.id);
+    commitSlope(S.shuntOthers(slope, a.id), a.id);
+    return 'shunted';
+  },
+  place: function (a) {
+    requireSlope();
+    needWin(a.id);
+    if (typeof a.x !== 'number' || !Number.isFinite(a.x)) throw new Error('x must be a finite number');
+    if (typeof a.y !== 'number' || !Number.isFinite(a.y)) throw new Error('y must be a finite number');
+    var dims = slopeDims();
+    var next = S.dropWindow(S.liftWindow(slope, a.id), a.id, a.x * dims.width, a.y * dims.height, dims, !!a.icon);
+    commitSlope(next, a.id);
+    return 'placed';
+  },
+  resize: function (a) {
+    requireSlope();
+    needWin(a.id);
+    if (!RESIZE_EDGES[a.edge]) throw new Error('edge must be n, s, e, w, ne, nw, se or sw');
+    if (typeof a.dx !== 'number' || !Number.isFinite(a.dx)) throw new Error('dx must be a finite number');
+    if (typeof a.dy !== 'number' || !Number.isFinite(a.dy)) throw new Error('dy must be a finite number');
+    commitSlope(S.resizeWindow(slope, a.id, a.edge, a.dx, a.dy, slopeDims()), a.id);
+    return 'resized';
+  },
+  stretch: function (a) {
+    requireSlope();
+    needWin(a.id);
+    if (!STRETCH_EDGES[a.edge]) throw new Error('edge must be n, s, e or w');
+    commitSlope(S.stretchWindow(slope, a.id, a.edge, slopeDims()), a.id);
+    return 'stretched';
+  },
   theme: function (a) { if (a.value !== 'dark' && a.value !== 'light') throw new Error('value must be dark or light'); setTheme(a.value); return a.value; },
   note: function (a) { return String(a.text || '').slice(0, 240); },
   install: function (a) { return installFromCatalogue(a.id, null); },
@@ -1209,6 +1795,13 @@ var ACTIONS = {
   diagnostic: function () { if (!window.airisDiagnostic) throw new Error('Diagnostic is unavailable'); window.airisDiagnostic.open(); return 'shown'; }
 };
 function need(id) { if (!byId[id]) throw new Error('no such installed app: ' + id); }
+function needWin(id) {
+  need(id);
+  if (!openWins[id]) throw new Error('window is not open: ' + id);
+}
+function requireSlope() {
+  if (!slopeOn()) throw new Error('needs the wide desktop');
+}
 function summarise(name, args) {
   if (!args) return '';
   if (name === 'import') return (String(args.text || '').length) + ' bytes';
@@ -1880,9 +2473,27 @@ function restoreSession() {
     toOpen.push(deepId);
   }
   if (isPhone()) toOpen = toOpen.slice(-1);
-  toOpen.forEach(function (id) {
-    try { openApp(id); } catch (e) {}
+  restoring = true;
+  try {
+    toOpen.forEach(function (id) {
+      try { openApp(id); } catch (e) {}
+    });
+  } finally {
+    restoring = false;
+  }
+  var droppedSlope = false;
+  Object.keys(slope.wins).forEach(function (id) {
+    if (!openWins[id]) { slope = S.closeWindow(slope, id); droppedSlope = true; }
   });
+  if (slopeOn()) {
+    if (deepId && slope.wins[deepId] && openWins[deepId]) {
+      commitSlope(S.bringWindow(slope, deepId), deepId);
+    } else {
+      commitSlope(slope, S.nextActive(slope, slopeDims()));
+    }
+  } else if (droppedSlope) {
+    saveWins();
+  }
   if (!toOpen.length) {
     try {
       var last = localStorage.getItem('airis-os.last');

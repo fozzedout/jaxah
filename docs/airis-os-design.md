@@ -128,7 +128,7 @@ No separate builds or user-agent sniffing.
 
 | | Desktop (≥768px) | Phone (<768px) |
 |---|---|---|
-| Metaphor | Overlapping draggable app windows | Home grid, one full-height app sheet at a time |
+| Metaphor | Overlapping draggable app windows; on stages ≥1400px wide, a focus slope with a flat middle half and scaled windows on the outer slopes | Home grid, one full-height app sheet at a time |
 | App area | Stage ends above the taskbar; full-size windows stay in this area | App sheet covers the home status bar and dock; close reveals them |
 | Prompt marker | Small dot inside taskbar Summon button | Small dot inside dock Summon button, behind an open app |
 | Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Dock button or shortcut, bottom-sheet palette, 5 app results |

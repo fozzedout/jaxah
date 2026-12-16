@@ -47,6 +47,7 @@
     "run.html": "code-app runner, served at /run. See appFiles.runner.",
     "terminal.js / terminal.css": "the floor. No dependency on shell, manifest, contract, storage or network. Must keep working if everything else fails.",
     "shell.js / shell.css": "window manager, bridge host, action registry, event trail, install records. Reads manifest.json and this file.",
+    "lib/slope.js": "DOM-free focus-slope window geometry used by shell.js on wide desktops",
     "diagnostic.js": "shared measurements and report for the /diagnostic route and the in-page overlay.",
     "manifest.json": "the app catalogue, never the PWA manifest. What exists. Not what runs - an install record is what runs.",
     "site.webmanifest": "the PWA manifest for the shell and home screen.",
@@ -205,7 +206,16 @@
       "import":    { "args": { "text": "bundle JSON" }, "agent": false },
       "terminal":  { "args": {}, "agent": false },
       "trail":     { "args": {}, "agent": true, "doc": "toggle the trail panel" },
-      "diagnostic": { "args": {}, "agent": true, "doc": "open the in-page diagnostic overlay; no URL change" }
+      "diagnostic": { "args": {}, "agent": true, "doc": "open the in-page diagnostic overlay; no URL change" },
+      "minimise":  { "args": { "id": "app id" }, "agent": true, "doc": "send the window down to its edge icon (or hide it in the legacy layout)" },
+      "maximise":  { "args": { "id": "app id" }, "agent": true, "doc": "maximise the window in the flat, or restore it" },
+      "send":      { "args": { "id": "app id", "side": "L|R (optional)", "icon": "boolean (optional)" }, "agent": true, "doc": "send the window to a slope, or to its icon when icon is true" },
+      "half":      { "args": { "id": "app id", "half": "top|bottom" }, "agent": true, "doc": "put the window in the top or bottom half of the flat" },
+      "tile":      { "args": {}, "agent": true, "doc": "share the flat out between the windows on it" },
+      "shunt":     { "args": { "id": "app id" }, "agent": true, "doc": "send the other flat windows down the slopes, or bring them back" },
+      "place":     { "args": { "id": "app id", "x": "number 0..1", "y": "number 0..1", "icon": "boolean (optional)" }, "agent": true, "doc": "put the window with its middle at x,y fractions of the stage" },
+      "resize":    { "args": { "id": "app id", "edge": "n|s|e|w|ne|nw|se|sw", "dx": "number (px)", "dy": "number (px)" }, "agent": true, "doc": "resize the window edge by pixels" },
+      "stretch":   { "args": { "id": "app id", "edge": "n|s|e|w" }, "agent": true, "doc": "stretch the window edge to the flat's edge, or back to the middle" }
     },
     "actors": ["human", "agent:<app id>", "app:<app id>", "system", "console"]
   },
@@ -220,7 +230,7 @@
       "airis.secret.<id>.<name>": "app secret (bridge secret.*) stored as JSON {value, origin}. Never exported, never shown in state or trail. A value stored without an origin (legacy) is treated as unbound and net.stream refuses it until re-entered with an origin.",
       "airis.secret.grant.<id>.<name>": "grant recorded by secret.use, origin for audit; additive to per-app secret storage", 
       "airis-os.theme": "'dark' | 'light'",
-      "airis-os.windows.v1": "{ open: [ids], geo: { id: {l,t,w,h,max} } }",
+      "airis-os.windows.v1": "{ open: [ids], geo: { id: {l,t,w,h,max} }, slope: slopeState }",
       "airis-os.presence / airis-os.roomy / airis-os.last": "shell UI hints"
     }
   },
