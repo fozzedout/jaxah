@@ -45,7 +45,7 @@ fallback. The orb is only a prompt marker, never her body.**
    when the shell script is missing, invalid, or throws, or the manifest
    cannot load. Its replies are a tiny scripted rule set, not live AI.
 3. **Orb / Halo (prompt marker only).** An eight-pixel breathing dot sits
-   inside the taskbar or dock's Summon button. It identifies an invitation
+   inside the desktop corner's or the dock's Summon button. It identifies an invitation
    to type; it does not represent Airis's body or float above apps. Colour
    can reflect local state (teal calm, amber attentive). The terminal has
    its own independent prompt dot. Reduced-motion settings stop breathing.
@@ -75,7 +75,7 @@ index.html — terminal visible by default; OS chrome hidden until ready
   functions or fetch the manifest. Its CSS is separate from shell styling.
   It owns `window.AirisTerminal`; the shell only signals `ready(apps)`,
   `show(reason)`, or `fail(reason)` through that small interface.
-- **Shell.** Owns OS chrome, focus, theming, desktop dragging, taskbar/dock,
+- **Shell.** Owns OS chrome, focus, theming, the desktop focus slope and Program Manager, the phone dock,
   app routing (`#app/<id>`), and sandbox creation. It reveals the OS only
   after the manifest and initial rendering succeed. It ships no app code.
 - **Manifest (`manifest.json`).** The install database includes
@@ -128,9 +128,9 @@ No separate builds or user-agent sniffing.
 
 | | Desktop (≥768px) | Phone (<768px) |
 |---|---|---|
-| Metaphor | Overlapping draggable app windows; on stages ≥1400px wide, a focus slope with a flat middle half and scaled windows on the outer slopes | Home grid, one full-height app sheet at a time |
-| App area | Stage ends above the taskbar; full-size windows stay in this area | App sheet covers the home status bar and dock; close reveals them |
-| Prompt marker | Small dot inside taskbar Summon button | Small dot inside dock Summon button, behind an open app |
+| Metaphor | The pet desktop's focus slope: a flat middle half, windows drawn smaller on the outer slopes, edge icons; Program Manager is the launcher | Home grid, one full-height app sheet at a time |
+| App area | The whole viewport; the shell's own buttons sit in the top-right corner, below which only edge icons go | App sheet covers the home status bar and dock; close reveals them |
+| Prompt marker | Small dot inside the corner Summon button | Small dot inside dock Summon button, behind an open app |
 | Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Dock button or shortcut, bottom-sheet palette, 5 app results |
 | Terminal | Independent full-pane text input and replies | Same terminal, touch Send control |
 
@@ -138,10 +138,9 @@ The windows container has one fixed stacking context above home-screen
 chrome (including the dock, markers, and Whisper Strip). Individual window
 focus changes only the order inside that container. Summon is above it in
 its own fixed layer, so repeated window focus cannot cover the palette.
-Desktop windows stay within the stage's 10px margins on cascade, drag, and
-resize, keeping them above the taskbar and clear of its Halo. Window heights
-shrink below the usual 220px minimum when the stage is too short to fit it.
-Desktop taskbar controls remain outside the app work area. Phone sheets
+Desktop window geometry is the pet's focus slope (lib/slope.js, a port of
+the pet desktop's lib/slope.ts); its look and chrome are the pet's
+PetSlope.css and SlopeChrome, and Program Manager is its PetPrograms. Phone sheets
 fill their area even after resizing from desktop, and the dock cannot
 intercept taps in an app. Sandboxed app code cannot alter these layers.
 

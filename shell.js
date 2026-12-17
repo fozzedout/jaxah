@@ -13,7 +13,8 @@
 var $ = function (id) { return document.getElementById(id); };
 var osEl = $('os'), floor = window.AirisTerminal,
     grid = $('icon-grid'), wins = $('windows'),
-    taskApps = $('task-apps'), dockApps = $('dock-apps'),
+    programsWin = $('programs-win'),
+    dockApps = $('dock-apps'),
     halo = $('halo'), whisper = $('whisper'),
     wWhy = $('whisper-why'), wText = $('whisper-text'),
     summon = $('summon'), summonIn = $('summon-in'), summonOut = $('summon-out');
@@ -30,10 +31,12 @@ var esc = function (s) {
 var APPS = [];          // normalised manifest entries
 var byId = {};          // id -> entry
 var openWins = {};      // id -> .window element
-var winControls = {};   // id -> legacy window controls (setMaximised)
-var zTop = 10, cascade = 0;
 var booted = false;
 var S = window.AirisSlope;
+var PROGRAMS = window.AirisPrograms;
+var programsSetup = PROGRAMS ? PROGRAMS.loadPrograms() : { folders: [], shortcuts: [], order: [] };
+var programsFolderId = null, programsArranging = false, programsNaming = null;
+var programsOver = null, programsDropped = false, programsDrag = null, programsRoot = null;
 
 /* The shell enforces a default layout per app, so an app can't forget a
    mode: whatever the manifest omits, normaliseApp() fills in. */
@@ -58,23 +61,17 @@ function normaliseApp(a) {
   return a;
 }
 
-/* ── Window geometry persistence ────────────────────────────────────────
-   Positions AND sizes survive refresh/relaunch. One localStorage entry:
-   { open: [ids in focus order], geo: { id: {l,t,w,h,max} }, slope: slopeState }.
-   Geometry is kept when a window closes, so reopening restores it. */
+/* ── Window session persistence ─────────────────────────────────────────
+   Open windows (focus order) and the focus-slope state survive refresh/relaunch.
+   One localStorage entry: { open: [ids in focus order], slope: slopeState }. */
 var WIN_STORE = 'airis-os.windows.v1';
-var savedWins = { open: [], geo: {}, slope: S.emptySlope() };
-/* Focus order (most-recent-last) drives restore z-order; it is tracked
-   live in focusWin/closeApp so the foremost window survives refresh. */
+var savedWins = { open: [], slope: S.emptySlope() };
+/* Focus order (most-recent-last); it is tracked live in focusWin/closeApp so
+   the foremost window survives refresh. */
 var focusOrder = [];
 var slope = S.emptySlope();
 var slopeMode = false;
 var restoring = false;
-function validGeoRec(g) {
-  return !!g && typeof g === 'object' && !Array.isArray(g) &&
-    Number.isFinite(+g.l) && Number.isFinite(+g.t) &&
-    Number.isFinite(+g.w) && Number.isFinite(+g.h);
-}
 try {
   var rawWins = localStorage.getItem(WIN_STORE);
   if (rawWins) {
@@ -83,53 +80,29 @@ try {
       var cleanOpen = Array.isArray(parsed.open)
         ? parsed.open.filter(function (id) { return typeof id === 'string'; })
         : [];
-      var geoSrc = (parsed.geo && typeof parsed.geo === 'object' && !Array.isArray(parsed.geo))
-        ? parsed.geo : {};
-      var cleanGeo = {};
-      Object.keys(geoSrc).forEach(function (k) {
-        if (validGeoRec(geoSrc[k])) {
-          cleanGeo[k] = {
-            l: +geoSrc[k].l, t: +geoSrc[k].t,
-            w: +geoSrc[k].w, h: +geoSrc[k].h,
-            max: !!geoSrc[k].max
-          };
-        }
-      });
-      savedWins = { open: cleanOpen, geo: cleanGeo, slope: S.validSlope(parsed.slope) };
+      savedWins = { open: cleanOpen, slope: S.validSlope(parsed.slope) };
     }
   }
 } catch (e) {}
 focusOrder = savedWins.open.slice();
 slope = savedWins.slope || S.emptySlope();
+if (slope.full === 'programs') slope.full = null;
 function saveWins() {
   try {
-    if (!savedWins.geo || typeof savedWins.geo !== 'object' || Array.isArray(savedWins.geo)) savedWins.geo = {};
-    savedWins.open = focusOrder.filter(function (id) { return !!openWins[id]; });
-    savedWins.slope = slope;
+    savedWins = {
+      open: focusOrder.filter(function (id) { return !!openWins[id]; }),
+      slope: slope
+    };
     localStorage.setItem(WIN_STORE, JSON.stringify(savedWins));
   } catch (e) {}
-}
-function recordWinGeo(id) {
-  var el = openWins[id];
-  if (!el || isPhone() || slopeOn()) return;
-  if (!savedWins.geo || typeof savedWins.geo !== 'object' || Array.isArray(savedWins.geo)) savedWins.geo = {};
-  savedWins.geo[id] = {
-    l: parseFloat(el.style.left) || WINDOW_MARGIN,
-    t: parseFloat(el.style.top) || WINDOW_MARGIN,
-    w: parseFloat(el.style.width) || el.getBoundingClientRect().width,
-    h: parseFloat(el.style.height) || el.getBoundingClientRect().height,
-    max: el.classList.contains('max')
-  };
-  saveWins();
 }
 
 /* ── clock ────────────────────────────────────────────────────────────── */
 function tickClock() {
   var d = new Date();
   var s = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-  var a = $('sb-time'), b = $('tb-clock');
+  var a = $('sb-time');
   if (a) a.textContent = s;
-  if (b) b.textContent = s;
 }
 setInterval(tickClock, 10000); tickClock();
 
@@ -148,7 +121,8 @@ function toggleTheme() {
   act('theme', { value: document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light' }, 'human');
 }
 $('sb-theme').addEventListener('click', toggleTheme);
-$('tb-clock').addEventListener('click', toggleTheme);
+var tbClock = $('tb-clock');
+if (tbClock) tbClock.addEventListener('click', toggleTheme);
 
 /* ── Halo: a single breathing glyph. It carries no state colour — presence
    lives in the three switchable treatments (bob / portrait / orb). This
@@ -190,13 +164,11 @@ document.addEventListener('keydown', function (e) {
   if (e.key === 'Escape' && !summon.hidden) closeSummon();
 });
 
-/* ── window manager (desktop) / sheet (phone) ─────────────────────────── */
-var WINDOW_MARGIN = 10; // Matches .window.max's inset; keeps apps clear of the taskbar/Halo.
-
+/* ── window manager: the focus slope (desktop) / sheet (phone) ────────── */
 function sizeFor(app) {
   var vw = wins.clientWidth, vh = wins.clientHeight;
-  var maxW = Math.max(0, vw - WINDOW_MARGIN * 2);
-  var maxH = Math.max(0, vh - WINDOW_MARGIN * 2);
+  var maxW = Math.max(0, vw - 20);
+  var maxH = Math.max(0, vh - 20);
   var w, h;
   if (app.size === 'small') { w = 480; h = 560; }
   else if (app.size === 'full') { w = maxW; h = maxH; }
@@ -208,70 +180,72 @@ function sizeFor(app) {
   return { w: Math.min(maxW, Math.max(300, w)), h: Math.min(maxH, Math.max(220, h)) };
 }
 
-function fitWin(el, app) {
-  if (isPhone() || app.size === 'full') return;
-  // #windows ends at the taskbar's top edge. Fit the whole window, not
-  // just its title bar, so the prompt marker below it remains clear.
-  var s = sizeFor(app);
-  var left = parseFloat(el.style.left) || WINDOW_MARGIN;
-  var top = parseFloat(el.style.top) || WINDOW_MARGIN;
-  el.style.width = s.w + 'px';
-  el.style.height = s.h + 'px';
-  el.style.left = Math.max(WINDOW_MARGIN, Math.min(left, wins.clientWidth - s.w - WINDOW_MARGIN)) + 'px';
-  el.style.top = Math.max(WINDOW_MARGIN, Math.min(top, wins.clientHeight - s.h - WINDOW_MARGIN)) + 'px';
-}
-
-/* A window with no remembered geometry: default size, centred, cascaded. */
-function cascadeWin(el, app) {
-  var s = sizeFor(app);
-  var n = cascade++ % 6;
-  el.style.left = (wins.clientWidth - s.w) / 2 + (n - 2) * 28 + 'px';
-  el.style.top = (wins.clientHeight - s.h) / 3 + (n - 2) * 24 + 'px';
-  fitWin(el, app);
-}
-
-/* Clamp the window's current geometry into the stage without forcing the
-   default size — user resizes survive viewport changes. Windows created
-   on phone sheets carry no desktop geometry (phone CSS forces fullscreen
-   via !important), so the first desktop clamp gives them a real default
-   size instead of preserving their tiny intrinsic box. */
-function clampWin(el) {
-  if (isPhone() || el.classList.contains('max')) return;
-  var appForEl = el.dataset && el.dataset.appId ? byId[el.dataset.appId] : null;
-  if (appForEl && appForEl.size !== 'full' && !el.style.width && !el.style.height) {
-    fitWin(el, appForEl);
-    return;
-  }
-  var w = parseFloat(el.style.width) || el.getBoundingClientRect().width;
-  var h = parseFloat(el.style.height) || el.getBoundingClientRect().height;
-  var left = parseFloat(el.style.left) || WINDOW_MARGIN;
-  var top = parseFloat(el.style.top) || WINDOW_MARGIN;
-  el.style.width = Math.min(wins.clientWidth - WINDOW_MARGIN * 2, Math.max(300, w)) + 'px';
-  el.style.height = Math.min(wins.clientHeight - WINDOW_MARGIN * 2, Math.max(220, h)) + 'px';
-  el.style.left = Math.max(WINDOW_MARGIN, Math.min(left, wins.clientWidth - w - WINDOW_MARGIN)) + 'px';
-  el.style.top = Math.max(WINDOW_MARGIN, Math.min(top, wins.clientHeight - h - WINDOW_MARGIN)) + 'px';
-}
-
-/* ── Focus slope (wide desktop, stages >= 1400px) ─────────────────────── */
+/* ── Focus slope (every desktop width) ────────────────────────────────── */
 function slopeOn() {
-  return !isPhone() && wins.clientWidth >= S.SLOPE_MIN_WIDTH;
+  return !isPhone();
 }
 function slopeDims() {
   return { width: wins.clientWidth, height: wins.clientHeight };
+}
+/** An app window by id, or the shell-owned Program Manager by its slope id. */
+function winEl(id) {
+  if (id === 'programs') return programsWin || (programsWin = $('programs-win'));
+  return openWins[id] || null;
 }
 function focusedWinId() {
   var id = null;
   Object.keys(openWins).forEach(function (k) {
     if (openWins[k].classList.contains('focused')) id = k;
   });
+  if (programsWin && programsWin.classList.contains('focused')) id = 'programs';
   return id;
 }
-function setMaxButton(el, restore) {
-  var btn = el.querySelector('.w-max');
-  if (!btn) return;
-  btn.textContent = restore ? '❐' : '☐';
-  btn.title = restore ? 'restore' : 'maximise';
-  btn.setAttribute('aria-label', restore ? 'restore' : 'maximise');
+
+/* ── Slope ground (PetSlope.tsx SlopeGround) ──────────────────────────── */
+var slopeGround = null, slopeGroundKey = '';
+function drawSlopeGround() {
+  if (!slopeOn()) return;
+  var dims = slopeDims();
+  var width = dims.width, height = dims.height;
+  if (!width || !height) return;
+  var key = width + 'x' + height;
+  if (!slopeGround || !slopeGround.parentNode) {
+    slopeGround = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    slopeGround.setAttribute('class', 'slope-ground');
+    slopeGround.setAttribute('aria-hidden', 'true');
+    var stage = $('stage');
+    if (stage) stage.insertBefore(slopeGround, wins);
+    slopeGroundKey = '';
+  }
+  if (slopeGroundKey === key) return;
+  slopeGroundKey = key;
+  slopeGround.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+  var q = width / 4, step = height / 9;
+  var xs = [];
+  for (var x = q; x > 6 && xs.length < 60; x -= Math.max(5, step * S.slopeScale(x, q))) xs.push(x);
+  xs.push(0);
+  var fall = [], level = [];
+  for (var i = -4; i <= 13; i++) {
+    (function (row) {
+      var y = function (d) { return (height / 2 + (row * step - height / 2) * (0.35 + 0.65 * S.slopeScale(d, q))).toFixed(1); };
+      var left = xs.slice().reverse().map(function (d) { return d.toFixed(1) + ' ' + y(d); });
+      var right = xs.map(function (d) { return (width - d).toFixed(1) + ' ' + y(d); });
+      fall.push('M' + left.concat(right).join('L'));
+    })(i);
+  }
+  xs.forEach(function (d) {
+    fall.push('M' + d.toFixed(1) + ' 0V' + height, 'M' + (width - d).toFixed(1) + ' 0V' + height);
+  });
+  for (var lx = q + step; lx < width - q; lx += step) level.push('M' + lx.toFixed(1) + ' 0V' + height);
+  slopeGround.innerHTML =
+    '<defs><linearGradient id="slope-fall">' +
+      '<stop offset="0" class="slope-deep"></stop>' +
+      '<stop offset="1" class="slope-deep" stop-opacity="0"></stop>' +
+    '</linearGradient></defs>' +
+    '<rect width="' + q + '" height="' + height + '" fill="url(#slope-fall)"></rect>' +
+    '<rect width="' + q + '" height="' + height + '" fill="url(#slope-fall)" transform="translate(' + width + ') scale(-1 1)"></rect>' +
+    '<path d="' + fall.join('') + '"></path>' +
+    '<path d="' + level.join('') + '" opacity="0.45"></path>';
 }
 function addSlopeWin(id, app, applyFull) {
   if (!app) app = byId[id];
@@ -307,48 +281,237 @@ function putSlope(el, p, lifted) {
   if (lifted) el.setAttribute('data-lifted', '');
   else el.removeAttribute('data-lifted');
 }
+
+/* ── Window chrome (PetSlope.tsx SlopeChrome) ─────────────────────────── */
+var GROUP_ICON_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.6"></rect><path d="M3 8.25h18"></path><path d="M6.5 11h2.5v2.5H6.5zM10.75 11h2.5v2.5h-2.5zM15 11h2.5v2.5H15zM6.5 15.25h2.5v2H6.5zM10.75 15.25h2.5v2h-2.5z" fill="currentColor" stroke="none"></path></svg>';
+function hudIcon(paths) {
+  return '<svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + paths + '</svg>';
+}
+var HUD_CLOSE = hudIcon('<path d="M6 6 18 18"></path><path d="M18 6 6 18"></path>');
+var HUD_FULL = hudIcon('<path d="M4 9V4h5"></path><path d="M20 9V4h-5"></path><path d="M4 15v5h5"></path><path d="M20 15v5h-5"></path>');
+var HUD_EXIT_FULL = hudIcon('<path d="M9 4v5H4"></path><path d="M15 4v5h5"></path><path d="M9 20v-5H4"></path><path d="M15 20v-5h5"></path>');
+var SLOPE_EDGES = [
+  { edge: 'n', say: 'top' },
+  { edge: 's', say: 'bottom' },
+  { edge: 'w', say: 'left side' },
+  { edge: 'e', say: 'right side' },
+  { edge: 'nw' },
+  { edge: 'ne' },
+  { edge: 'sw' },
+  { edge: 'se' }
+];
+function chromeNode(html) {
+  var t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+function programFolder() {
+  if (!programsFolderId) return null;
+  for (var i = 0; i < programsSetup.folders.length; i++) {
+    if (programsSetup.folders[i].id === programsFolderId) return programsSetup.folders[i];
+  }
+  return null;
+}
+function chromeMeta(id) {
+  if (id === 'programs') {
+    var folder = programFolder();
+    return { text: 'Program Manager', mark: GROUP_ICON_SVG, place: folder ? folder.name : '' };
+  }
+  var app = byId[id] || {};
+  return { text: app.name || id, mark: esc(app.icon || '▢'), place: '' };
+}
+function clearSlopeChrome(el) {
+  for (var i = el.children.length - 1; i >= 0; i--) {
+    var c = el.children[i];
+    if (c.classList.contains('slope-head') || c.classList.contains('slope-edge') ||
+        c.classList.contains('slope-icon') || c.classList.contains('slope-icon-close')) {
+      el.removeChild(c);
+    }
+  }
+  el._slopeChromeSig = null;
+}
+function renderSlopeChrome(id, el, mode) {
+  var win = slope.wins[id];
+  var active = el.classList.contains('focused');
+  var full = slope.full === id;
+  var maxed = !!(win && win.was);
+  var meta = chromeMeta(id);
+  var text = meta.text, place = meta.place, mark = meta.mark;
+  var isPrograms = id === 'programs';
+  var sig = [id, mode, maxed, full, text, mark, place, isPrograms].join('\u0001');
+  if (el._slopeChromeSig === sig) {
+    for (var i = 0; i < el.children.length; i++) {
+      var child = el.children[i];
+      if (child.classList.contains('slope-head')) child.classList.toggle('active', active);
+    }
+    return;
+  }
+  clearSlopeChrome(el);
+  el._slopeChromeSig = sig;
+  var closing = isPrograms ? null : 'Close the ' + text + ' window';
+  if (mode === 'dock') {
+    var iconBtn = document.createElement('button');
+    iconBtn.type = 'button';
+    iconBtn.className = 'slope-icon';
+    iconBtn.setAttribute('data-slope-grip', '');
+    iconBtn.setAttribute('aria-label', 'Bring ' + text + ' to the centre');
+    iconBtn.title = place ? text + ' \u00b7 ' + place : text;
+    iconBtn.innerHTML = '<span class="slope-mark" aria-hidden="true">' + mark + '</span>' +
+      '<span class="slope-icon-words"><b>' + esc(text) + '</b></span>';
+    iconBtn.addEventListener('click', function (ev) {
+      if (ev.detail === 0) act('focus', { id: id }, 'human');
+    });
+    el.insertBefore(iconBtn, el.firstChild);
+    if (closing) {
+      var iconClose = document.createElement('button');
+      iconClose.type = 'button';
+      iconClose.className = 'slope-btn slope-icon-close';
+      iconClose.setAttribute('aria-label', closing);
+      iconClose.title = 'Close ' + text;
+      iconClose.innerHTML = HUD_CLOSE;
+      iconClose.addEventListener('click', function () { act('close', { id: id }, 'human'); });
+      el.insertBefore(iconClose, iconBtn.nextSibling);
+    }
+    return;
+  }
+  var buttons = [
+    ['top', 'Put ' + text + ' in the top half', 'M3 4h10v4H3z'],
+    ['bottom', 'Put ' + text + ' in the bottom half', 'M3 8h10v4H3z'],
+    ['max', 'Maximise ' + text, 'M5 4h6v8H5z'],
+    ['aside', 'Send ' + text + ' down the slope', 'M10 5.5h3v5h-3z'],
+    ['icon', 'Make ' + text + ' an icon', 'M11.5 7h2v2h-2z']
+  ];
+  var btnHtml = '';
+  buttons.forEach(function (b) {
+    var key = b[0];
+    if (key === 'aside' && mode !== 'flat') return;
+    var label = esc(b[1]);
+    var pressed = key === 'max' ? ' aria-pressed="' + (maxed && !full ? 'true' : 'false') + '"' : '';
+    btnHtml += '<button type="button" class="slope-btn" data-act="' + key + '" aria-label="' + label + '" title="' + label + '"' + pressed + '>' +
+      '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">' +
+      '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor"></rect>' +
+      '<path fill="currentColor" d="' + b[2] + '"></path></svg></button>';
+  });
+  if (!isPrograms) {
+    var filling = 'Full screen ' + text;
+    var fullTitle = full ? 'Leave full screen (F11)' : filling + ' (F11)';
+    btnHtml += '<button type="button" class="slope-btn" data-act="full" aria-label="' + esc(filling) + '" title="' + esc(fullTitle) + '" aria-pressed="' + (full ? 'true' : 'false') + '">' +
+      (full ? HUD_EXIT_FULL : HUD_FULL) + '</button>';
+    btnHtml += '<button type="button" class="slope-btn slope-close" data-act="close" aria-label="' + esc(closing) + '" title="' + esc('Close ' + text) + '">' +
+      HUD_CLOSE + '</button>';
+  }
+  var headTitle = mode === 'flat' && !full ? ' title="Shake to shunt the others"' : '';
+  var head = chromeNode('<div class="slope-head' + (active ? ' active' : '') + '" data-slope-grip' + headTitle + '>' +
+    '<span class="slope-mark" aria-hidden="true">' + mark + '</span>' +
+    '<b>' + esc(text) + '</b>' +
+    '<span class="slope-place">' + esc(place) + '</span>' +
+    '<span class="slope-btns">' + btnHtml + '</span></div>');
+  head.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+  head.querySelectorAll('button[data-act]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var key = btn.getAttribute('data-act');
+      if (key === 'top') act('half', { id: id, half: 'top' }, 'human');
+      else if (key === 'bottom') act('half', { id: id, half: 'bottom' }, 'human');
+      else if (key === 'max') act('maximise', { id: id }, 'human');
+      else if (key === 'aside') act('send', { id: id }, 'human');
+      else if (key === 'icon') act('send', { id: id, icon: true }, 'human');
+      else if (key === 'full') act('full', { id: id }, 'human');
+      else if (key === 'close') act('close', { id: id }, 'human');
+    });
+  });
+  el.insertBefore(head, el.firstChild);
+  if (mode === 'flat' && !full) {
+    SLOPE_EDGES.forEach(function (e) {
+      var handle = document.createElement('div');
+      handle.className = 'slope-edge';
+      handle.setAttribute('data-edge', e.edge);
+      if (e.say) {
+        handle.setAttribute('role', 'button');
+        handle.tabIndex = -1;
+        handle.setAttribute('aria-label', 'Stretch the ' + e.say + ' of ' + text);
+        handle.addEventListener('click', function (ev) {
+          if (ev.detail === 0) act('stretch', { id: id, edge: e.edge }, 'human');
+        });
+      } else {
+        handle.className = 'slope-edge slope-corner-edge';
+        handle.setAttribute('aria-hidden', 'true');
+      }
+      el.appendChild(handle);
+    });
+  }
+}
+
 function paintSlope(state, held) {
   if (!slopeOn()) return;
   held = held || null;
+  drawSlopeGround();
   var dims = slopeDims();
   var places = S.layoutSlope(state, dims, held ? held.id : null);
-  Object.keys(places).forEach(function (id) {
-    if (held && id === held.id) return;
-    if (!openWins[id]) return;
-    putSlope(openWins[id], places[id], false);
+  var seen = {};
+  Object.keys(state.wins).forEach(function (id) { seen[id] = true; });
+  Object.keys(openWins).forEach(function (id) { seen[id] = true; });
+  if (programsWin) seen.programs = true;
+  Object.keys(seen).forEach(function (id) {
+    var el = winEl(id);
+    if (!el) return;
+    var p = held && id === held.id ? held.at : places[id];
+    if (!p) { el.style.visibility = ''; return; }
+    putSlope(el, p, !!(held && id === held.id));
+    el.style.visibility = state.full && state.full !== id ? 'hidden' : '';
+    if (state.full === id) el.setAttribute('data-full', '');
+    else el.removeAttribute('data-full');
+    renderSlopeChrome(id, el, p.mode);
   });
-  if (held && openWins[held.id]) putSlope(openWins[held.id], held.at, true);
 }
 function commitSlope(next, activeId) {
   slope = next;
   var dims = slopeDims();
-  if (slopeOn()) paintSlope(slope, null);
-  var active = activeId && slope.wins[activeId] && openWins[activeId] ? activeId : null;
+  var active = activeId && slope.wins[activeId] && winEl(activeId) ? activeId : null;
   if (active && slopeOn()) {
     var placed = S.layoutSlope(slope, dims)[active];
     if (!placed || placed.mode === 'dock') active = null;
   }
   if (!active) active = S.nextActive(slope, dims);
-  if (active && !openWins[active]) active = null;
-  if (active) {
+  if (active && !winEl(active)) active = null;
+  if (active && openWins[active]) {
     focusOrder = focusOrder.filter(function (k) { return k !== active && !!openWins[k]; });
     focusOrder.push(active);
+  } else {
+    focusOrder = focusOrder.filter(function (k) { return k !== active && !!openWins[k]; });
   }
   Object.keys(openWins).forEach(function (k) {
     openWins[k].classList.toggle('focused', k === active);
   });
+  if (programsWin) programsWin.classList.toggle('focused', active === 'programs');
+  if (slopeOn()) paintSlope(slope, null);
   refreshTasks();
   saveWins();
-  if (active && location.hash !== '#app/' + active) history.replaceState(null, '', '#app/' + active);
+  if (active && openWins[active] && location.hash !== '#app/' + active) history.replaceState(null, '', '#app/' + active);
   return active;
 }
+function resetSlopeWindowStyles(el) {
+  el.removeAttribute('data-slope');
+  el.removeAttribute('data-lifted');
+  el.removeAttribute('data-full');
+  el.style.removeProperty('visibility');
+  ['transform', '--room-w', '--room-h', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
+    el.style.removeProperty(prop);
+  });
+  clearSlopeChrome(el);
+}
 function enterSlopeMode() {
+  if (programsWin) programsWin.hidden = false;
   Object.keys(openWins).forEach(function (id) {
     var el = openWins[id];
     el.classList.remove('min', 'max');
-    setMaxButton(el, false);
+    delete el.dataset.prel;
     if (!slope.wins[id]) addSlopeWin(id, byId[id], false);
   });
+  if (!slope.wins.programs) {
+    var dims = slopeDims();
+    slope = S.addWindow(slope, 'programs', S.openingSize({ w: 0.46, h: 0.46 }, dims),
+      Object.keys(openWins).length ? 'slope' : 'flat', true);
+  }
   paintSlope(slope, null);
   refreshTasks();
   saveWins();
@@ -358,45 +521,19 @@ function leaveSlopeMode() {
   Object.keys(openWins).forEach(function (id) {
     var el = openWins[id];
     var app = byId[id];
-    el.removeAttribute('data-slope');
-    el.removeAttribute('data-lifted');
+    resetSlopeWindowStyles(el);
+    if (app && app.size === 'full') el.classList.add('max');
+    else el.classList.remove('max');
     el.classList.remove('min');
-    ['transform', '--room-w', '--room-h', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
-      el.style.removeProperty(prop);
-    });
-    var saved = savedWins.geo && savedWins.geo[id];
-    if (app && app.size === 'full') {
-      el.classList.add('max');
-      delete el.dataset.prel;
-      setMaxButton(el, false);
-    } else if (validGeoRec(saved) && saved.w >= 300 && saved.h >= 220) {
-      el.style.left = saved.l + 'px';
-      el.style.top = saved.t + 'px';
-      el.style.width = saved.w + 'px';
-      el.style.height = saved.h + 'px';
-      if (saved.max) {
-        el.dataset.prel = saved.l + 'px|' + saved.t + 'px|' + saved.w + 'px|' + saved.h + 'px';
-        el.classList.add('max');
-        setMaxButton(el, true);
-      } else {
-        el.classList.remove('max');
-        delete el.dataset.prel;
-        setMaxButton(el, false);
-        clampWin(el);
-      }
-    } else {
-      el.classList.remove('max');
-      delete el.dataset.prel;
-      setMaxButton(el, false);
-      if (app && app.size !== 'full') cascadeWin(el, app);
-    }
   });
-  zTop = 10;
-  var ordered = focusOrder.filter(function (id) { return !!openWins[id]; });
-  Object.keys(openWins).forEach(function (id) {
-    if (ordered.indexOf(id) === -1) ordered.push(id);
-  });
-  ordered.forEach(function (id) { openWins[id].style.zIndex = ++zTop; });
+  if (programsWin) {
+    resetSlopeWindowStyles(programsWin);
+    programsWin.hidden = true;
+    programsWin.classList.remove('focused');
+  }
+  if (slopeGround && slopeGround.parentNode) slopeGround.parentNode.removeChild(slopeGround);
+  slopeGround = null;
+  slopeGroundKey = '';
   refreshTasks();
   saveWins();
 }
@@ -414,14 +551,10 @@ function syncSlopeMode() {
   }
 }
 
-// Also refit after returning from the hidden terminal, and include minimised
-// windows so restoring one after a resize cannot bring back stale geometry.
+// Repaint after returning from the hidden terminal or resizing the stage.
 new ResizeObserver(function () {
   if (!wins.clientWidth || !wins.clientHeight) return;
   syncSlopeMode();
-  if (!slopeOn()) {
-    Object.keys(openWins).forEach(function (id) { clampWin(openWins[id]); });
-  }
 }).observe(wins);
 
 /* Phone sheets: html[data-app-open] tells shell.css to paint #status-tint in the band colour
@@ -436,17 +569,21 @@ function syncAppOpen() {
 function focusWin(id) {
   if (restoring && slopeOn()) return;
   if (slopeOn()) {
+    if (id === 'programs') {
+      if (!slope.wins.programs) return;
+      commitSlope(S.bringWindow(slope, 'programs'), 'programs');
+      return;
+    }
     if (!openWins[id]) return;
     if (!slope.wins[id]) addSlopeWin(id, byId[id], false);
     if (!slope.wins[id]) return;
     commitSlope(S.bringWindow(slope, id), id);
     return;
   }
-  if (!restoring && !isPhone() && slope.wins[id]) slope = S.bringWindow(slope, id);
+  if (id === 'programs') return;
   focusOrder = focusOrder.filter(function (k) { return k !== id && !!openWins[k]; });
   if (openWins[id]) focusOrder.push(id);
   Object.keys(openWins).forEach(function (k) {
-    openWins[k].style.zIndex = k === id ? ++zTop : openWins[k].style.zIndex;
     openWins[k].classList.toggle('focused', k === id);
   });
   refreshTasks();
@@ -485,12 +622,13 @@ function hideSlopeGhost() {
 /** Press or focus in a window on the slope: icons wait for the tap, slopes only focus, flats come forward. */
 function slopePointerFocus(id) {
   if (!slopeOn()) { focusWin(id); return; }
-  if (!openWins[id]) return;
+  if (!winEl(id)) return;
   var placed = S.layoutSlope(slope, slopeDims())[id];
   var mode = placed ? placed.mode : 'dock';
   if (mode === 'dock') return;
   var win = slope.wins[id];
   if (!win) { focusWin(id); return; }
+  if (focusedWinId() === id) return;
   if (win.where === 'flat' || slope.full) commitSlope(S.bringWindow(slope, id), id);
   else commitSlope(slope, id);
 }
@@ -506,7 +644,7 @@ function cancelSlopeGesture() {
   }
   wins.removeAttribute('data-carrying');
   hideSlopeGhost();
-  if (openWins[g.id]) openWins[g.id].removeAttribute('data-lifted');
+  if (winEl(g.id)) winEl(g.id).removeAttribute('data-lifted');
 }
 
 function isShake(g, p) {
@@ -548,11 +686,11 @@ function paintCarryPreview(g, p) {
   ghost.style.top = g.snap === 'bottom' ? '50%' : '0';
 }
 
-function startSlopeCarry(ev, id, title) {
-  if (slopeGesture || !openWins[id] || !slope.wins[id]) return;
+function startSlopeCarry(ev, id, grip) {
+  if (slopeGesture || !winEl(id) || !slope.wins[id]) return;
   if (ev.button !== 0) return;
   var target = ev.target;
-  if (target && target.closest && (target.closest('button') || target.closest('a'))) return;
+  if (target && target.closest && target.closest('button:not([data-slope-grip]), a')) return;
   var dims = slopeDims();
   var at = S.layoutSlope(slope, dims)[id];
   if (!at) return;
@@ -565,28 +703,28 @@ function startSlopeCarry(ev, id, title) {
     moved: false, shaken: false, snap: null,
     turns: [], track: { x: { mark: from.x, dir: 0 }, y: { mark: from.y, dir: 0 } },
     preview: null, at: null, last: from,
-    target: title, pointerId: ev.pointerId, cleanup: null
+    target: grip, pointerId: ev.pointerId, cleanup: null
   };
   var move = function (me) { onSlopeGestureMove(me, g); };
   var up = function (me) { onSlopeGestureUp(me, g); };
   g.cleanup = function () {
-    title.removeEventListener('pointermove', move);
-    title.removeEventListener('pointerup', up);
-    title.removeEventListener('pointercancel', up);
-    title.removeEventListener('lostpointercapture', up);
-    if (title.hasPointerCapture && ev.pointerId != null && title.hasPointerCapture(ev.pointerId)) {
-      try { title.releasePointerCapture(ev.pointerId); } catch (e) {}
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    window.removeEventListener('lostpointercapture', up);
+    if (wins.hasPointerCapture && ev.pointerId != null && wins.hasPointerCapture(ev.pointerId)) {
+      try { wins.releasePointerCapture(ev.pointerId); } catch (e) {}
     }
   };
-  title.addEventListener('pointermove', move);
-  title.addEventListener('pointerup', up);
-  title.addEventListener('pointercancel', up);
-  title.addEventListener('lostpointercapture', up);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+  window.addEventListener('lostpointercapture', up);
   slopeGesture = g;
   ev.preventDefault();
   wins.setAttribute('data-carrying', '');
-  if (title.setPointerCapture) {
-    try { title.setPointerCapture(ev.pointerId); } catch (e) {}
+  if (wins.setPointerCapture) {
+    try { wins.setPointerCapture(ev.pointerId); } catch (e) {}
   }
 }
 
@@ -603,27 +741,27 @@ function startSlopeResize(ev, id, edge, handle) {
   var move = function (me) { onSlopeGestureMove(me, g); };
   var up = function (me) { onSlopeGestureUp(me, g); };
   g.cleanup = function () {
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-    handle.removeEventListener('pointercancel', up);
-    handle.removeEventListener('lostpointercapture', up);
-    if (handle.hasPointerCapture && ev.pointerId != null && handle.hasPointerCapture(ev.pointerId)) {
-      try { handle.releasePointerCapture(ev.pointerId); } catch (e) {}
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    window.removeEventListener('lostpointercapture', up);
+    if (wins.hasPointerCapture && ev.pointerId != null && wins.hasPointerCapture(ev.pointerId)) {
+      try { wins.releasePointerCapture(ev.pointerId); } catch (e) {}
     }
   };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
-  handle.addEventListener('pointercancel', up);
-  handle.addEventListener('lostpointercapture', up);
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+  window.addEventListener('lostpointercapture', up);
   slopeGesture = g;
-  if (handle.setPointerCapture) {
-    try { handle.setPointerCapture(ev.pointerId); } catch (e) {}
+  if (wins.setPointerCapture) {
+    try { wins.setPointerCapture(ev.pointerId); } catch (e) {}
   }
 }
 
 function onSlopeGestureMove(ev, g) {
   if (slopeGesture !== g) return;
-  if (!openWins[g.id]) return;
+  if (!winEl(g.id)) return;
   if (g.kind === 'carry' && !slope.wins[g.id]) return;
   var p = slopePoint(ev);
   if (!g.moved && Math.hypot(p.x - g.from.x, p.y - g.from.y) < 6) return;
@@ -648,7 +786,7 @@ function onSlopeGestureMove(ev, g) {
     g.shaken = true;
     var gRef = g;
     act('shunt', { id: g.id }, 'human').then(function () {
-      if (slopeGesture !== gRef || !openWins[gRef.id] || !slope.wins[gRef.id]) return;
+      if (slopeGesture !== gRef || !winEl(gRef.id) || !slope.wins[gRef.id]) return;
       gRef.preview = S.liftWindow(slope, gRef.id);
       paintCarryPreview(gRef, gRef.last || p);
     }, function () {
@@ -666,25 +804,25 @@ function onSlopeGestureUp(ev, g) {
   if (g.cleanup) g.cleanup();
   if (g.kind === 'edge') {
     wins.removeAttribute('data-resizing');
-    if (!openWins[g.id]) {
+    if (!winEl(g.id)) {
       if (slopeOn()) paintSlope(slope, null);
       return;
     }
     if (g.moved) {
       act('resize', { id: g.id, edge: g.edge, dx: g.dx, dy: g.dy }, 'human').catch(function () {
-        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+        if (winEl(g.id) && slopeOn()) paintSlope(slope, null);
       });
     } else if (g.edge.length === 1 && twice(g.id + ':' + g.edge)) {
       act('stretch', { id: g.id, edge: g.edge }, 'human').catch(function () {
-        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+        if (winEl(g.id) && slopeOn()) paintSlope(slope, null);
       });
     }
     return;
   }
   wins.removeAttribute('data-carrying');
   hideSlopeGhost();
-  if (openWins[g.id]) openWins[g.id].removeAttribute('data-lifted');
-  if (!openWins[g.id] || !slope.wins[g.id]) {
+  if (winEl(g.id)) winEl(g.id).removeAttribute('data-lifted');
+  if (!winEl(g.id) || !slope.wins[g.id]) {
     if (slopeOn()) paintSlope(slope, null);
     return;
   }
@@ -693,18 +831,18 @@ function onSlopeGestureUp(ev, g) {
     var win = slope.wins[g.id];
     if (win.where !== 'flat') {
       act('focus', { id: g.id }, 'human').catch(function () {
-        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+        if (winEl(g.id) && slopeOn()) paintSlope(slope, null);
       });
     } else if (twice(g.id)) {
       act('maximise', { id: g.id }, 'human').catch(function () {
-        if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+        if (winEl(g.id) && slopeOn()) paintSlope(slope, null);
       });
     }
     return;
   }
   if (g.snap) {
     act('half', { id: g.id, half: g.snap }, 'human').catch(function () {
-      if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+      if (winEl(g.id) && slopeOn()) paintSlope(slope, null);
     });
     return;
   }
@@ -716,26 +854,34 @@ function onSlopeGestureUp(ev, g) {
     y: at.y / dims.height,
     icon: at.mode === 'dock'
   }, 'human').catch(function () {
-    if (openWins[g.id] && slopeOn()) paintSlope(slope, null);
+    if (winEl(g.id) && slopeOn()) paintSlope(slope, null);
   });
 }
 
 window.addEventListener('keydown', function (e) {
   if (!slopeOn() || osEl.hidden) return;
-  if (e.shiftKey || e.metaKey || e.repeat) return;
-  if (!e.ctrlKey || !e.altKey) return;
+  if (e.shiftKey || e.metaKey) return;
   var id = focusedWinId();
-  if (!id || !openWins[id]) return;
-  var handled = true;
-  if (e.key === 'ArrowUp') act('half', { id: id, half: 'top' }, 'human');
-  else if (e.key === 'ArrowDown') act('half', { id: id, half: 'bottom' }, 'human');
-  else if (e.key === 'ArrowLeft') act('send', { id: id, side: 'L' }, 'human');
-  else if (e.key === 'ArrowRight') act('send', { id: id, side: 'R' }, 'human');
-  else if (e.key === 'Enter') act('maximise', { id: id }, 'human');
-  else handled = false;
-  if (!handled) return;
+  var run = null;
+  if (!e.ctrlKey && !e.altKey) {
+    if (e.code === 'F11' && id && winEl(id) && id !== 'programs') {
+      run = function () { act('full', { id: id }, 'human'); };
+    }
+  } else if (e.ctrlKey && e.altKey) {
+    if (e.code === 'Home' && slope.wins.programs) {
+      run = function () { act('focus', { id: 'programs' }, 'human'); };
+    } else if (id && winEl(id)) {
+      if (e.code === 'ArrowUp') run = function () { act('half', { id: id, half: 'top' }, 'human'); };
+      else if (e.code === 'ArrowDown') run = function () { act('half', { id: id, half: 'bottom' }, 'human'); };
+      else if (e.code === 'ArrowLeft') run = function () { act('send', { id: id, side: 'L' }, 'human'); };
+      else if (e.code === 'ArrowRight') run = function () { act('send', { id: id, side: 'R' }, 'human'); };
+      else if (e.code === 'Enter') run = function () { act('maximise', { id: id }, 'human'); };
+    }
+  }
+  if (!run) return;
   e.preventDefault();
   e.stopPropagation();
+  if (!e.repeat) run();
 }, true);
 
 // Code frames run in /run (run.html), so the shell CSP needs no 'unsafe-inline'.
@@ -890,168 +1036,25 @@ function openApp(id) {
     });
   }
 
-  // Edge/corner resize handles (desktop only; hidden on phone sheets).
-  ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].forEach(function (dir) {
-    var h = document.createElement('div');
-    h.className = 'rz rz-' + dir;
-    h.setAttribute('aria-hidden', 'true');
-    el.appendChild(h);
-    h.addEventListener('pointerdown', function (ev) { startResize(ev, dir, h); });
-  });
-
-  function startResize(ev, dir, handle) {
+  // Desktop: carry by a grip and resize by an edge handle. Delegated so
+  // rebuilding the chrome while a window is in hand cannot lose the gesture.
+  el.addEventListener('pointerdown', function (ev) {
     if (isPhone() || ev.button !== 0) return;
-    if (slopeOn()) { startSlopeResize(ev, id, dir, handle); return; }
-    if (el.classList.contains('max')) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    focusWin(id);
-    var r = el.getBoundingClientRect();
-    var wr = wins.getBoundingClientRect();
-    var sx = ev.clientX, sy = ev.clientY;
-    var sl = r.left - wr.left, st = r.top - wr.top, sw = r.width, sh = r.height;
-    handle.setPointerCapture && handle.setPointerCapture(ev.pointerId);
-    var move = function (me) {
-      var dx = me.clientX - sx, dy = me.clientY - sy;
-      var w = sw, hh = sh;
-      if (dir.indexOf('e') !== -1) w = sw + dx;
-      if (dir.indexOf('s') !== -1) hh = sh + dy;
-      if (dir.indexOf('w') !== -1) w = sw - dx;
-      if (dir.indexOf('n') !== -1) hh = sh - dy;
-      w = Math.max(300, Math.min(w, wins.clientWidth - WINDOW_MARGIN));
-      var maxH = wins.clientHeight - WINDOW_MARGIN;
-      // A north resize keeps the bottom fixed, including at the stage's
-      // top margin, so the position clamp on release cannot move it.
-      if (dir.indexOf('n') !== -1) maxH = Math.min(maxH, st + sh - WINDOW_MARGIN);
-      hh = Math.max(220, Math.min(hh, maxH));
-      // Anchor the opposite edge: derive the position from the clamped
-      // size so dragging past the minimum cannot shift the far edge.
-      var l = dir.indexOf('w') !== -1 ? sl + sw - w : sl;
-      var t = dir.indexOf('n') !== -1 ? st + sh - hh : st;
-      l = Math.max(WINDOW_MARGIN - w + 60, Math.min(l, wins.clientWidth - 60));
-      t = Math.max(0, Math.min(t, wins.clientHeight - 60));
-      el.style.left = l + 'px';
-      el.style.top = t + 'px';
-      el.style.width = w + 'px';
-      el.style.height = hh + 'px';
-    };
-    var up = function () {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      handle.removeEventListener('pointercancel', up);
-      fitWinKeepSize(el);
-      recordWinGeo(id);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-    handle.addEventListener('pointercancel', up);
-  }
-
-  // Clamp position without forcing the default size (used after resize).
-  function fitWinKeepSize(el) {
-    var w = parseFloat(el.style.width) || el.getBoundingClientRect().width;
-    var h = parseFloat(el.style.height) || el.getBoundingClientRect().height;
-    var left = parseFloat(el.style.left) || WINDOW_MARGIN;
-    var top = parseFloat(el.style.top) || WINDOW_MARGIN;
-    el.style.width = Math.min(wins.clientWidth - WINDOW_MARGIN * 2, Math.max(300, w)) + 'px';
-    el.style.height = Math.min(wins.clientHeight - WINDOW_MARGIN * 2, Math.max(220, h)) + 'px';
-    el.style.left = Math.max(WINDOW_MARGIN, Math.min(left, wins.clientWidth - w - WINDOW_MARGIN)) + 'px';
-    el.style.top = Math.max(WINDOW_MARGIN, Math.min(top, wins.clientHeight - h - WINDOW_MARGIN)) + 'px';
-  }
-
-  // Active title-drag handlers, so maximising mid-drag can cancel them.
-  // Without this the stale pointermove listener keeps moving the window
-  // on hover after the restore/maximise path.
-  var dragMove = null, dragUp = null;
-  function cancelTitleDrag() {
-    if (dragMove) {
-      title.removeEventListener('pointermove', dragMove);
-      title.removeEventListener('pointerup', dragUp);
-      title.removeEventListener('pointercancel', dragUp);
-      dragMove = dragUp = null;
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    var edgeEl = target.closest('.slope-edge');
+    if (edgeEl) {
+      var edge = edgeEl.getAttribute('data-edge');
+      if (edge) startSlopeResize(ev, id, edge, edgeEl);
+      return;
     }
-  }
-
-  function setMaximised(on) {
-    var btn = title.querySelector('.w-max');
-    if (on) {
-      cancelTitleDrag();
-      if (el.classList.contains('max')) return;
-      el.dataset.prel = el.style.left + '|' + el.style.top + '|' + el.style.width + '|' + el.style.height;
-      el.classList.add('max');
-      btn.textContent = '❐';
-      btn.title = 'restore';
-      btn.setAttribute('aria-label', 'restore');
-    } else {
-      if (!el.classList.contains('max')) return;
-      el.classList.remove('max');
-      var p = (el.dataset.prel || '').split('|');
-      if (p.length === 4 && p[2]) {
-        el.style.left = p[0]; el.style.top = p[1];
-        el.style.width = p[2]; el.style.height = p[3];
-        fitWinKeepSize(el);
-      } else fitWin(el, app);
-      btn.textContent = '☐';
-      btn.title = 'maximise';
-      btn.setAttribute('aria-label', 'maximise');
-    }
-    recordWinGeo(id);
-  }
-  winControls[id] = { setMaximised: setMaximised };
-
-  if (app.size !== 'full' && !isPhone() && !slopeOn()) {
-    var saved = savedWins.geo[id];
-    if (validGeoRec(saved) && saved.w >= 300 && saved.h >= 220) {
-      el.style.left = saved.l + 'px';
-      el.style.top = saved.t + 'px';
-      el.style.width = saved.w + 'px';
-      el.style.height = saved.h + 'px';
-      if (saved.max) {
-        el.dataset.prel = saved.l + 'px|' + saved.t + 'px|' + saved.w + 'px|' + saved.h + 'px';
-        el.classList.add('max');
-        var mb = title.querySelector('.w-max');
-        mb.textContent = '❐'; mb.title = 'restore'; mb.setAttribute('aria-label', 'restore');
-      } else fitWinKeepSize(el);
-    } else cascadeWin(el, app);
-  }
-  el.style.zIndex = ++zTop;
-
-  title.addEventListener('pointerdown', function (ev) {
-    if (isPhone() || ev.button !== 0) return;
-    if (slopeOn()) { startSlopeCarry(ev, id, title); return; }
-    if (ev.target.closest('button') || ev.target.closest('a')) return;
-    if (el.classList.contains('max')) return; // maximised windows don't drag
-    ev.preventDefault();
-    var r = el.getBoundingClientRect();
-    var dx = ev.clientX - r.left, dy = ev.clientY - r.top;
-    title.setPointerCapture && title.setPointerCapture(ev.pointerId);
-    var move = function (me) {
-      el.style.left = me.clientX - dx + 'px';
-      el.style.top = me.clientY - dy + 'px';
-      clampWin(el); // position only — the user's size is left alone
-    };
-    var up = function () {
-      title.removeEventListener('pointermove', move);
-      title.removeEventListener('pointerup', up);
-      title.removeEventListener('pointercancel', up);
-      dragMove = dragUp = null;
-      recordWinGeo(id);
-    };
-    dragMove = move; dragUp = up;
-    title.addEventListener('pointermove', move);
-    title.addEventListener('pointerup', up);
-    title.addEventListener('pointercancel', up);
-    focusWin(id);
+    var grip = target.closest('[data-slope-grip]');
+    if (grip && !target.closest('.slope-btn')) startSlopeCarry(ev, id, grip);
   });
   el.addEventListener('pointerdown', function () { slopePointerFocus(id); }, true);
   title.querySelector('.w-close').addEventListener('click', function () { act('close', { id: id }, 'human'); });
   title.querySelector('.w-max').addEventListener('click', function () {
-    if (isPhone() || (!slopeOn() && app.size === 'full')) return;
-    act('maximise', { id: id }, 'human');
-  });
-  title.addEventListener('dblclick', function (ev) {
-    if (slopeOn() || isPhone() || app.size === 'full') return;
-    if (ev.target.closest('button') || ev.target.closest('a')) return;
+    if (isPhone()) return;
     act('maximise', { id: id }, 'human');
   });
   title.querySelector('.w-min').addEventListener('click', function () {
@@ -1064,7 +1067,7 @@ function openApp(id) {
   el.addEventListener('pointerenter', perkBob);
   ensureSlopeWinOnOpen(id, app);
   focusWin(id);
-  recordWinGeo(id);
+  renderPrograms();
   setHalo('calm');
   try { localStorage.setItem('airis-os.last', id); } catch (e) {}
 }
@@ -1075,6 +1078,7 @@ function closeApp(id) {
   if (!el) return;
   cancelSlopeGesture();
   var wasFocused = el.classList.contains('focused');
+  var central = !!(slopeOn() && slope.wins[id] && slope.wins[id].where === 'flat');
   abortStreamsFor(id);
   frameGen[id] = (frameGen[id] || 0) + 1;
   clearPublished(id);
@@ -1085,15 +1089,26 @@ function closeApp(id) {
   clearRunFrame(el.querySelector('iframe'));
   el.remove();
   delete openWins[id];
-  delete winControls[id];
   focusOrder = focusOrder.filter(function (k) { return k !== id; });
   if (slope.wins[id]) slope = S.closeWindow(slope, id);
   if (slopeOn()) {
-    commitSlope(slope, wasFocused ? null : focusedWinId());
+    var flat = S.flatIds(slope);
+    var front = flat.length ? flat[flat.length - 1] : null;
+    if (wasFocused) {
+      if (front) commitSlope(slope, front);
+      else if (slope.wins.programs) commitSlope(S.bringWindow(slope, 'programs'), 'programs');
+      else commitSlope(slope, null);
+    } else if (central && !front) {
+      if (slope.wins.programs) commitSlope(S.bringWindow(slope, 'programs'), focusedWinId());
+      else commitSlope(slope, focusedWinId());
+    } else {
+      commitSlope(slope, focusedWinId());
+    }
   } else {
     refreshTasks();
     saveWins();
   }
+  renderPrograms();
   if (location.hash === '#app/' + id) history.replaceState(null, '', location.pathname + location.search);
   // Whisper demo: closing Lexfall is the one proactive line in v1,
   // with its reason visible. Nothing else nags.
@@ -1103,7 +1118,7 @@ function closeApp(id) {
   setHalo('calm');
 }
 
-/* ── tiles, taskbar, dock — all rendered from the same manifest ───────── */
+/* ── tiles, dock — all rendered from the same manifest ────────────────── */
 function visibleApps() { return APPS.filter(function (a) { return !a.hidden; }); }
 
 function renderGrid() {
@@ -1123,36 +1138,6 @@ function renderGrid() {
 
 function refreshTasks() {
   syncAppOpen();
-  taskApps.innerHTML = '';
-  Object.keys(openWins).forEach(function (id) {
-    var app = byId[id];
-    var b = document.createElement('button');
-    b.className = 'task-btn open' + (openWins[id].classList.contains('focused') ? ' focused' : '');
-    b.textContent = app.icon + ' ' + app.name;
-    b.addEventListener('click', function () {
-      if (isPhone()) {
-        if (openWins[id].classList.contains('min') || !openWins[id].classList.contains('focused')) {
-          openWins[id].classList.remove('min');
-          focusWin(id);
-        } else {
-          openWins[id].classList.add('min');
-          refreshTasks();
-        }
-        return;
-      }
-      if (slopeOn()) {
-        var pl = S.layoutSlope(slope, slopeDims())[id];
-        var mode = pl ? pl.mode : 'dock';
-        if (openWins[id].classList.contains('focused') && mode !== 'dock') act('minimise', { id: id }, 'human');
-        else act('focus', { id: id }, 'human');
-      } else if (openWins[id].classList.contains('min') || !openWins[id].classList.contains('focused')) {
-        act('focus', { id: id }, 'human');
-      } else {
-        act('minimise', { id: id }, 'human');
-      }
-    });
-    taskApps.appendChild(b);
-  });
 }
 
 function renderDock() {
@@ -1166,6 +1151,263 @@ function renderDock() {
     b.addEventListener('click', function () { act('open', { id: app.id }, 'human'); });
     dockApps.appendChild(b);
   });
+}
+
+/* ── Program Manager (PetPrograms.tsx) ────────────────────────────────── */
+function programItems() {
+  return visibleApps().map(function (a) { return { key: a.id, app: a }; });
+}
+function updatePrograms(next) {
+  programsSetup = next;
+  if (PROGRAMS) PROGRAMS.savePrograms(next);
+  renderPrograms();
+}
+function drillPrograms(id) {
+  programsFolderId = id;
+  programsNaming = null;
+  renderPrograms();
+}
+function launchProgram(id) {
+  act('open', { id: id }, 'human').then(function () {
+    return act('minimise', { id: 'programs' }, 'human');
+  }).catch(function () {});
+}
+function programFrameScale(el) {
+  var room = el && el.closest ? el.closest('.window[data-slope]') : null;
+  if (!room || !room.offsetWidth) return 1;
+  var box = room.getBoundingClientRect();
+  return box.width / room.offsetWidth || 1;
+}
+function setProgramsOver(drop) {
+  programsOver = drop;
+  if (!programsRoot) return;
+  programsRoot.querySelectorAll('[data-drop]').forEach(function (el) {
+    el.classList.toggle('over', el.getAttribute('data-drop') === drop);
+  });
+}
+function programsDropAt(x, y) {
+  var el = document.elementFromPoint(x, y);
+  var hit = el && el.closest ? el.closest('[data-drop]') : null;
+  return hit ? hit.getAttribute('data-drop') : null;
+}
+function programLift(e) {
+  if (e.button !== 0) return;
+  var target = e.target;
+  if (!target || !target.closest) return;
+  if (target.closest('select, input, .program-tool')) return;
+  var cell = target.closest('.program-cell');
+  if (!cell) return;
+  var btn = cell.querySelector('button');
+  if (btn && btn.setPointerCapture && e.pointerId != null) {
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  programsDrag = { key: cell.getAttribute('data-key'), x: e.clientX, y: e.clientY, scale: programFrameScale(cell), el: cell, moved: false };
+}
+function programCarry(e) {
+  var d = programsDrag;
+  if (!d) return;
+  var dx = e.clientX - d.x, dy = e.clientY - d.y;
+  if (!d.moved) {
+    if (Math.hypot(dx, dy) < 6) return;
+    d.moved = true;
+    d.el.classList.add('lifted');
+  }
+  d.el.style.transform = 'translate(' + (dx / d.scale) + 'px, ' + (dy / d.scale) + 'px)';
+  setProgramsOver(programsDropAt(e.clientX, e.clientY));
+}
+function programDrop(e) {
+  var d = programsDrag;
+  programsDrag = null;
+  if (!d || !d.moved) return;
+  var at = e.type === 'pointerup' ? programsDropAt(e.clientX, e.clientY) : null;
+  d.el.classList.remove('lifted');
+  d.el.style.transform = '';
+  programsDropped = true;
+  setTimeout(function () { programsDropped = false; }, 0);
+  setProgramsOver(null);
+  var all = programItems();
+  if (at && at.indexOf('folder:') === 0) {
+    updatePrograms(PROGRAMS.moveProgram(programsSetup, all, d.key, at.slice(7) || null));
+  } else if (at && at.indexOf('before:') === 0) {
+    var folder = programFolder();
+    updatePrograms(PROGRAMS.moveProgram(programsSetup, all, d.key, folder ? folder.id : null, at.slice(7)));
+  }
+}
+function ensureProgramsBody() {
+  if (!programsWin) return null;
+  if (!programsRoot || programsRoot.parentNode !== programsWin) {
+    programsRoot = document.createElement('div');
+    programsRoot.className = 'programs';
+    programsRoot.addEventListener('pointerdown', programLift);
+    programsRoot.addEventListener('pointermove', programCarry);
+    programsRoot.addEventListener('pointerup', programDrop);
+    programsRoot.addEventListener('pointercancel', programDrop);
+    programsRoot.addEventListener('lostpointercapture', programDrop);
+    programsWin.appendChild(programsRoot);
+  }
+  return programsRoot;
+}
+function syncProgramsChrome() {
+  if (!slopeOn() || !programsWin || !slope.wins.programs) return;
+  var dims = slopeDims();
+  if (!dims.width || !dims.height) return;
+  var placed = S.layoutSlope(slope, dims).programs;
+  if (placed) renderSlopeChrome('programs', programsWin, placed.mode);
+}
+function renameProgramFolder(value) {
+  var folder = programFolder();
+  if (folder && value != null && String(value).trim() && value !== folder.name) {
+    programsNaming = null;
+    updatePrograms(PROGRAMS.renameFolder(programsSetup, folder.id, value));
+    return;
+  }
+  programsNaming = null;
+  if (programsRoot) {
+    var input = programsRoot.querySelector('.programs-path input');
+    if (input) input.value = folder ? folder.name : '';
+  }
+}
+function renderPrograms() {
+  if (!programsWin || !PROGRAMS) return;
+  var root = ensureProgramsBody();
+  if (!root) return;
+  var all = programItems();
+  var folder = programFolder();
+  var shown = PROGRAMS.programsIn(programsSetup, all, folder ? folder.id : null);
+  var folders = folder ? [] : programsSetup.folders;
+  var html = [];
+  html.push('<div class="programs-menu">' +
+    '<button type="button" data-pact="arrange" aria-label="Arrange programs" aria-pressed="' + (programsArranging ? 'true' : 'false') + '" title="Folders, and what goes in them">Arrange</button>' +
+    '<button type="button" data-pact="tile" aria-label="Tile the centre" title="Share the centre out between its windows">Tile</button>' +
+    '<button type="button" data-pact="shunt" aria-label="Shunt the others" title="Clear the centre around the window in front. Again puts them back">Shunt</button>' +
+    '</div>');
+  if (folder) {
+    html.push('<div class="programs-path' + (programsOver === 'folder:' ? ' over' : '') + '" data-drop="folder:">');
+    html.push('<button type="button" data-pact="up" aria-label="Up to all programs" title="Up to all programs. Drop an icon here to take it out">◂ All programs</button>');
+    if (programsArranging) {
+      var value = programsNaming !== null ? programsNaming : folder.name;
+      html.push('<input aria-label="Folder name" value="' + esc(value) + '" maxlength="40">');
+      html.push('<button type="button" data-pact="delete-folder" aria-label="Delete folder ' + esc(folder.name) + '" title="What is in it goes back to all programs">Delete folder</button>');
+    } else {
+      html.push('<b>' + esc(folder.name) + '</b>');
+    }
+    html.push('</div>');
+  }
+  html.push('<div class="programs-icons">');
+  folders.forEach(function (f) {
+    var inside = PROGRAMS.programsIn(programsSetup, all, f.id);
+    html.push('<button type="button" class="program program-folder' + (programsOver === 'folder:' + f.id ? ' over' : '') + '" data-drop="folder:' + esc(f.id) + '" data-folder="' + esc(f.id) + '" aria-label="Open folder ' + esc(f.name) + '">' +
+      '<span class="program-icon" aria-hidden="true">' + GROUP_ICON_SVG + '</span>' +
+      '<span class="program-name">' + esc(f.name) + '</span>' +
+      '<span class="program-place">' + (inside.length || 'empty') + '</span></button>');
+  });
+  shown.forEach(function (item, i) {
+    var app = item.app;
+    var running = !!openWins[item.key];
+    html.push('<div class="program-cell' + (programsOver === 'before:' + item.key ? ' over' : '') + '" data-drop="before:' + esc(item.key) + '" data-key="' + esc(item.key) + '">' +
+      '<button type="button" class="program' + (running ? ' open' : '') + '" data-program="' + esc(item.key) + '" aria-label="' + esc(app.name) + '" title="' + esc(app.name) + '">' +
+      '<span class="program-icon" aria-hidden="true">' + esc(app.icon) + '</span>' +
+      '<span class="program-name">' + esc(app.name) + '</span>' +
+      '<span class="program-place">' + (running ? 'open' : '') + '</span>' +
+      '</button>');
+    if (programsArranging) {
+      html.push('<span class="program-tool">');
+      html.push('<select aria-label="Folder for ' + esc(app.name) + '" data-foldersel="' + esc(item.key) + '">' +
+        '<option value=""' + (!folder ? ' selected' : '') + '>All programs</option>');
+      programsSetup.folders.forEach(function (f) {
+        html.push('<option value="' + esc(f.id) + '"' + (folder && folder.id === f.id ? ' selected' : '') + '>' + esc(f.name) + '</option>');
+      });
+      html.push('</select>');
+      html.push('<button type="button" data-earlier="' + esc(item.key) + '"' + (i === 0 ? ' disabled' : '') + ' aria-label="Move ' + esc(app.name) + ' earlier" title="Earlier">◂</button>');
+      html.push('</span>');
+    }
+    html.push('</div>');
+  });
+  if (folder && !shown.length) html.push('<p class="programs-note">Nothing in here yet. Drag an icon onto the folder, or choose it under Arrange.</p>');
+  html.push('</div>');
+  if (programsArranging) {
+    html.push('<div class="programs-more">');
+    if (!folder) html.push('<button type="button" data-pact="new-folder" aria-label="New folder">New folder</button>');
+    html.push('</div>');
+  }
+  root.innerHTML = html.join('');
+
+  root.querySelectorAll('[data-pact]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var kind = btn.getAttribute('data-pact');
+      if (kind === 'arrange') {
+        programsArranging = !programsArranging;
+        renderPrograms();
+      } else if (kind === 'tile') {
+        act('tile', {}, 'human').catch(function () {});
+      } else if (kind === 'shunt') {
+        act('clear', {}, 'human').catch(function () {});
+      } else if (kind === 'up') {
+        drillPrograms(null);
+      } else if (kind === 'delete-folder') {
+        if (!folder) return;
+        programsFolderId = null;
+        programsNaming = null;
+        updatePrograms(PROGRAMS.removeFolder(programsSetup, folder.id));
+      } else if (kind === 'new-folder') {
+        var made = PROGRAMS.addFolder(programsSetup);
+        programsSetup = made.setup;
+        PROGRAMS.savePrograms(programsSetup);
+        programsFolderId = made.id;
+        programsNaming = null;
+        renderPrograms();
+      }
+    });
+  });
+  if (folder && programsArranging) {
+    var input = root.querySelector('.programs-path input');
+    if (input) {
+      input.addEventListener('input', function () { programsNaming = input.value; });
+      input.addEventListener('blur', function () { renameProgramFolder(input.value); });
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter') input.blur(); });
+    }
+  }
+  root.querySelectorAll('[data-folder]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (!programsDropped) drillPrograms(btn.getAttribute('data-folder'));
+    });
+  });
+  root.querySelectorAll('[data-program]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (!programsDropped) launchProgram(btn.getAttribute('data-program'));
+    });
+  });
+  root.querySelectorAll('[data-foldersel]').forEach(function (sel) {
+    sel.addEventListener('change', function () {
+      updatePrograms(PROGRAMS.moveProgram(programsSetup, all, sel.getAttribute('data-foldersel'), sel.value || null));
+    });
+  });
+  root.querySelectorAll('[data-earlier]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var key = btn.getAttribute('data-earlier'), idx = -1;
+      for (var n = 0; n < shown.length; n++) if (shown[n].key === key) { idx = n; break; }
+      if (idx <= 0) return;
+      updatePrograms(PROGRAMS.moveProgram(programsSetup, all, key, folder ? folder.id : null, shown[idx - 1].key));
+    });
+  });
+  syncProgramsChrome();
+}
+function initProgramsWin() {
+  if (!programsWin) return;
+  programsWin.addEventListener('pointerdown', function (ev) {
+    if (isPhone() || ev.button !== 0) return;
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    var edgeEl = target.closest('.slope-edge');
+    if (edgeEl) {
+      var edge = edgeEl.getAttribute('data-edge');
+      if (edge) startSlopeResize(ev, 'programs', edge, edgeEl);
+      return;
+    }
+    var grip = target.closest('[data-slope-grip]');
+    if (grip && !target.closest('.slope-btn')) startSlopeCarry(ev, 'programs', grip);
+  });
+  programsWin.addEventListener('pointerdown', function () { slopePointerFocus('programs'); }, true);
 }
 
 /* ── Summon: app/command palette. Never auto-opens. ───────────── */
@@ -1596,7 +1838,7 @@ function rebuildApps() {
   byId = {};
   APPS.forEach(function (a) { byId[a.id] = a; });
   Object.keys(openWins).forEach(function (id) { if (!byId[id]) closeApp(id); });
-  renderGrid(); renderDock(); refreshTasks();
+  renderGrid(); renderDock(); refreshTasks(); renderPrograms();
   if (floor && floor.update) floor.update(APPS);
 }
 function storeList() {
@@ -1663,8 +1905,7 @@ function secretNames(id) {
   return out;
 }
 function state() {
-  var focused = null;
-  Object.keys(openWins).forEach(function (id) { if (openWins[id].classList.contains('focused')) focused = id; });
+  var focused = focusedWinId();
   var on = slopeOn();
   var dims = slopeDims();
   var placed = dims.width && dims.height ? S.layoutSlope(slope, dims) : {};
@@ -1712,9 +1953,30 @@ function state() {
 var RESIZE_EDGES = { n: true, s: true, e: true, w: true, ne: true, nw: true, se: true, sw: true };
 var STRETCH_EDGES = { n: true, s: true, e: true, w: true };
 var ACTIONS = {
-  open: function (a) { need(a.id); return openApp(a.id) || 'open'; },
-  close: function (a) { need(a.id); closeApp(a.id); return 'closed'; },
-  focus: function (a) { need(a.id); if (!openWins[a.id]) return openApp(a.id) || 'opened'; if (!slopeOn()) openWins[a.id].classList.remove('min'); focusWin(a.id); return 'focused'; },
+  open: function (a) {
+    if (a.id === 'programs') throw new Error('Program Manager is always on the desktop');
+    need(a.id);
+    return openApp(a.id) || 'open';
+  },
+  close: function (a) {
+    if (a.id === 'programs') throw new Error('Program Manager is not closed');
+    need(a.id);
+    closeApp(a.id);
+    return 'closed';
+  },
+  focus: function (a) {
+    if (a.id === 'programs') {
+      requireSlope();
+      if (!slope.wins.programs) throw new Error('Program Manager is not on the slope');
+      focusWin('programs');
+      return 'focused';
+    }
+    need(a.id);
+    if (!openWins[a.id]) return openApp(a.id) || 'opened';
+    if (!slopeOn()) openWins[a.id].classList.remove('min');
+    focusWin(a.id);
+    return 'focused';
+  },
   minimise: function (a) {
     needWin(a.id);
     if (slopeOn()) { commitSlope(S.minimise(slope, a.id), a.id); return 'minimised'; }
@@ -1726,11 +1988,6 @@ var ACTIONS = {
   maximise: function (a) {
     needWin(a.id);
     if (slopeOn()) { commitSlope(S.toggleMax(slope, a.id), a.id); return 'maximised'; }
-    var app = byId[a.id];
-    if (isPhone() || app.size === 'full') return 'maximised';
-    var ctl = winControls[a.id];
-    if (ctl) ctl.setMaximised(!openWins[a.id].classList.contains('max'));
-    focusWin(a.id);
     return 'maximised';
   },
   send: function (a) {
@@ -1750,8 +2007,35 @@ var ACTIONS = {
   },
   tile: function () {
     requireSlope();
-    commitSlope(S.tileFlat(slope), focusedWinId());
+    var others = S.flatIds(slope).some(function (id) { return id !== 'programs'; });
+    var next = others && slope.wins.programs && slope.wins.programs.where === 'flat'
+      ? S.minimise(slope, 'programs') : slope;
+    next = S.tileFlat(next);
+    var flat = S.flatIds(next);
+    var front = flat.length ? flat[flat.length - 1] : focusedWinId();
+    commitSlope(next, front);
     return 'tiled';
+  },
+  clear: function () {
+    requireSlope();
+    var flat = S.flatIds(slope);
+    var front = null;
+    for (var i = flat.length - 1; i >= 0; i--) {
+      if (flat[i] !== 'programs') { front = flat[i]; break; }
+    }
+    if (!front) return 'cleared';
+    var next = slope;
+    if (slope.wins.programs && slope.wins.programs.where === 'flat') next = S.minimise(next, 'programs');
+    next = S.shuntOthers(next, front);
+    commitSlope(next, front);
+    return 'cleared';
+  },
+  full: function (a) {
+    requireSlope();
+    if (a.id === 'programs') throw new Error('Program Manager is not full screen');
+    needWin(a.id);
+    commitSlope(S.toggleFull(slope, a.id), a.id);
+    return slope.full === a.id ? 'full' : 'restored';
   },
   shunt: function (a) {
     requireSlope();
@@ -1799,6 +2083,11 @@ var ACTIONS = {
 };
 function need(id) { if (!byId[id]) throw new Error('no such installed app: ' + id); }
 function needWin(id) {
+  if (id === 'programs') {
+    requireSlope();
+    if (!slope.wins.programs) throw new Error('Program Manager is not on the slope');
+    return;
+  }
   need(id);
   if (!openWins[id]) throw new Error('window is not open: ' + id);
 }
@@ -2486,15 +2775,25 @@ function restoreSession() {
   }
   var droppedSlope = false;
   Object.keys(slope.wins).forEach(function (id) {
-    if (!openWins[id]) { slope = S.closeWindow(slope, id); droppedSlope = true; }
+    if (id !== 'programs' && !openWins[id]) { slope = S.closeWindow(slope, id); droppedSlope = true; }
   });
+  var addedPrograms = false;
+  if (!slope.wins.programs) {
+    slope = S.addWindow(slope, 'programs', S.openingSize({ w: 0.46, h: 0.46 }, slopeDims()),
+      Object.keys(openWins).length ? 'slope' : 'flat', true);
+    addedPrograms = true;
+  }
+  if (programsWin) {
+    if (slopeOn()) programsWin.hidden = false;
+    else programsWin.hidden = true;
+  }
   if (slopeOn()) {
     if (deepId && slope.wins[deepId] && openWins[deepId]) {
       commitSlope(S.bringWindow(slope, deepId), deepId);
     } else {
       commitSlope(slope, S.nextActive(slope, slopeDims()));
     }
-  } else if (droppedSlope) {
+  } else if (droppedSlope || addedPrograms) {
     saveWins();
   }
   if (!toOpen.length) {
@@ -2521,6 +2820,7 @@ function getJSON(u) {
     return r.json();
   });
 }
+initProgramsWin();
 Promise.all([getJSON('./airis.contract.json'), getJSON('./manifest.json')])
   .then(function (both) { CONTRACT = both[0]; return boot(both[1]); })
   .catch(function (err) {

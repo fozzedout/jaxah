@@ -45,7 +45,7 @@ body {
   overflow: hidden;
 }
 button { font: inherit; color: inherit; }
-#taskbar, #dock, #statusbar, .w-title, .w-btns button, .tile, #whisper, #summon-box { touch-action: manipulation; }
+#dock, #statusbar, .w-title, .w-btns button, .tile, #whisper, #summon-box { touch-action: manipulation; }
 :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 
 /* ── Stage ──────────────────────────────────────────────────────────── */
@@ -90,55 +90,6 @@ button { font: inherit; color: inherit; }
 }
 .window.min { display: none; }
 .window.max { inset: 10px !important; width: auto !important; height: auto !important; }
-.window.max .rz { display: none; }
-/* Focus slope (wide desktop, stages >= 1400px): geometry only. */
-.window[data-slope] {
-  inset: 0 auto auto 0; transform-origin: 0 0;
-  min-width: 0; min-height: 0;
-  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.window[data-slope][data-lifted],
-#windows[data-resizing] > .window[data-slope] { transition: none; }
-#windows[data-carrying] iframe { pointer-events: none; }
-/* Title bars carry windows on the slope: a finger drag must not become a pan (pointercancel). */
-.window[data-slope] > .w-title { touch-action: none; }
-.window[data-slope="slope"] > .rz,
-.window[data-slope="dock"] > .rz { display: none; }
-.window[data-slope="dock"] > .w-title { height: 100%; flex: 1 1 auto; }
-.window[data-slope="dock"] > iframe,
-.window[data-slope="dock"] > .harness,
-.window[data-slope="dock"] > .rz,
-.window[data-slope="dock"] .w-btns > :not(.w-close) { display: none; }
-.slope-ghost {
-  position: absolute;
-  top: 0;
-  left: calc(25% + 12px);
-  width: calc(50% - 24px);
-  height: calc(50% - 18px);
-  margin-top: 9px;
-  border: 2px dashed var(--teal);
-  border-radius: var(--radius);
-  background: transparent;
-  pointer-events: none;
-  z-index: 100;
-}
-.slope-ghost[hidden] { display: none; }
-/* User resize: edge/corner drag handles. Hidden when maximised or on phone. */
-.rz { position: absolute; z-index: 5; touch-action: none; }
-.rz-n { top: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
-.rz-s { bottom: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
-.rz-e { right: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
-.rz-w { left: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
-.rz-ne { top: -6px; right: -6px; width: 16px; height: 16px; cursor: nesw-resize; }
-.rz-sw { bottom: -6px; left: -6px; width: 16px; height: 16px; cursor: nesw-resize; }
-.rz-nw { top: -6px; left: -6px; width: 16px; height: 16px; cursor: nwse-resize; }
-.rz-se { bottom: -6px; right: -6px; width: 16px; height: 16px; cursor: nwse-resize; }
-.rz-se::after {
-  content: ""; position: absolute; right: 3px; bottom: 3px; width: 9px; height: 9px;
-  border-right: 2px solid var(--faint); border-bottom: 2px solid var(--faint);
-  border-bottom-right-radius: 4px; opacity: .7;
-}
-.window:focus-within .rz-se::after { border-color: var(--teal); opacity: 1; }
 .w-title {
   display: flex; align-items: center; gap: 8px; flex: none; height: 46px; padding: 0 6px 0 12px;
   cursor: grab; user-select: none; -webkit-user-select: none;
@@ -162,29 +113,11 @@ button { font: inherit; color: inherit; }
 .harness button { flex: none; cursor: pointer; }
 .harness iframe { flex: 1 1 0; min-height: 0; }
 
-/* Taskbar (desktop) */
-#taskbar {
-  z-index: 30;
-  position: absolute; left: 0; right: 0; bottom: 0; height: var(--taskbar-h);
-  display: flex; align-items: center; gap: 8px; padding: 0 12px;
-  background: var(--glass); border-top: 1px solid var(--tile-border);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-}
+/* Taskbar buttons moved to the pet's corner; the taskbar itself is gone. */
 #tb-summon {
   width: 38px; height: 38px; border-radius: 11px; border: 1px solid var(--tile-border);
   background: var(--tile); cursor: pointer; display: grid; place-items: center;
 }
-#task-apps { display: flex; gap: 6px; flex: 1; overflow-x: auto; }
-.task-btn {
-  border: 1px solid transparent; background: transparent; border-radius: 10px;
-  padding: 7px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; color: var(--dim);
-  max-width: 170px; overflow: hidden; text-overflow: ellipsis;
-}
-.task-btn:hover { background: var(--tile); color: var(--ink); }
-.task-btn.open { background: var(--tile); border-color: var(--tile-border); color: var(--ink); }
-.task-btn.focused { box-shadow: inset 0 -2px 0 var(--teal); }
-#tb-clock { border: none; background: transparent; font-size: 13px; color: var(--dim);
-  cursor: pointer; padding: 8px 6px; font-variant-numeric: tabular-nums; }
 
 /* Whisper strip: one line, fades if ignored, never demands anything */
 #whisper {
@@ -242,6 +175,349 @@ button { font: inherit; color: inherit; }
 .sr small { display: block; color: var(--faint); font-size: 11px; }
 .sr .say { font-size: 13px; color: var(--dim); }
 
+/* ── Desktop (>=768px): the pet desktop look (PetSlope.css) ─────────── */
+@media (min-width: 768px) {
+  :root {
+    --bg-canvas: #120c14;
+    --bg-surface: #1c1218;
+    --bg-elevated: #261922;
+    --bg-subtle: rgba(255, 236, 228, 0.08);
+    --fg-primary: #fff4ee;
+    --fg-secondary: #d6c2bc;
+    --fg-muted: #b8a09a;
+    --fg-on-accent: #ffffff;
+    --border-subtle: rgba(255, 200, 180, 0.14);
+    --border-strong: rgba(255, 200, 180, 0.28);
+    --border-control: rgba(255, 200, 180, 0.46);
+    --border-focus: var(--accent-warm);
+    --focus-ring: 2px solid var(--border-focus);
+    --accent-primary: #ff6b5a;
+    --accent-warm: #ff9b7a;
+    --accent-gold: #f0c27a;
+    --status-danger: #ff6b6b;
+    --shadow-elev: 0 12px 36px rgba(0, 0, 0, 0.28);
+    --font-display: "Fraunces", Georgia, serif;
+    --font-ui: "Manrope", system-ui, sans-serif;
+    --text-sm: 0.8125rem;
+    --text-lg: 1.125rem;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --z-canvas: 0;
+    --z-room: 1;
+    --z-room-top: 19;
+    --z-fabric: 20;
+    --taskbar-h: 0px;
+  }
+  html[data-theme="light"] {
+    --bg-canvas: #f3ebe4;
+    --bg-surface: #faf3ec;
+    --bg-elevated: #fffaf6;
+    --bg-subtle: rgba(40, 24, 28, 0.06);
+    --fg-primary: #1a1216;
+    --fg-secondary: #4e3b36;
+    --fg-muted: #6e5650;
+    --border-subtle: rgba(80, 40, 30, 0.16);
+    --border-strong: rgba(80, 40, 30, 0.30);
+    --border-control: rgba(80, 40, 30, 0.57);
+    --border-focus: var(--accent-primary);
+    --focus-ring: 2px solid var(--border-focus);
+    --accent-primary: #b3382a;
+    --accent-warm: #a14a1b;
+    --accent-gold: #7d5316;
+    --status-danger: #b3261e;
+    --shadow-elev: 0 10px 28px rgba(82, 61, 56, 0.14);
+  }
+  html, body { background: var(--bg-canvas); }
+  body { font-family: var(--font-ui); }
+  #icon-grid, .w-title { display: none; }
+
+  .slope-ground {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: var(--z-canvas);
+  }
+  .slope-ground path { fill: none; stroke: var(--border-subtle); stroke-width: 1.5; }
+  .slope-deep { stop-color: color-mix(in srgb, black 60%, var(--bg-canvas)); }
+  html[data-theme="light"] .slope-deep { stop-color: color-mix(in srgb, black 22%, var(--bg-canvas)); }
+
+  /* Where a window let go at the very top or bottom of the centre will land. */
+  .slope-ghost {
+    position: absolute;
+    left: calc(25% + 12px);
+    width: calc(50% - 24px);
+    height: calc(50% - 18px);
+    margin-top: 9px;
+    border: 2px dashed var(--accent-primary);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+    pointer-events: none;
+    z-index: var(--z-room-top);
+  }
+
+  .window[data-slope] {
+    display: block;
+    inset: 0 auto auto 0;
+    transform-origin: 0 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-elev);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .window[data-slope][data-lifted],
+  #windows[data-resizing] > .window[data-slope] { transition: none; }
+  #windows[data-carrying] iframe { pointer-events: none; }
+  .window[data-slope].focused,
+  .window[data-slope]:has(> .slope-head.active) {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 1px var(--accent-primary), var(--shadow-elev);
+  }
+  /* The contents keep their own size whatever is drawn round the window, its icon included. */
+  .window[data-slope] > iframe,
+  .window[data-slope] > .programs {
+    position: absolute;
+    inset: 34px auto auto 0;
+    width: calc(var(--room-w) - 2px);
+    height: calc(var(--room-h) - 36px);
+    flex: none;
+  }
+  .window[data-slope].has-harness > iframe { height: calc((var(--room-h) - 36px) / 2); }
+  .window[data-slope] > .harness {
+    position: absolute;
+    inset: calc(34px + (var(--room-h) - 36px) / 2) auto auto 0;
+    width: calc(var(--room-w) - 2px);
+    height: calc((var(--room-h) - 36px) / 2);
+    overflow: hidden;
+  }
+
+  .slope-mark { display: inline-flex; flex: none; color: var(--accent-gold); }
+  .slope-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 6px 0 10px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--fg-secondary);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+  .slope-head.active { color: var(--fg-primary); }
+  .slope-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slope-place {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg-muted);
+  }
+  .slope-place.hot,
+  .slope-icon.hot .slope-icon-words > span { color: var(--accent-primary); font-weight: 700; }
+  .slope-btn {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fg-secondary);
+    cursor: pointer;
+  }
+  .slope-btns { display: flex; flex: none; margin-right: -2px; }
+  .slope-btn .hud-icon { width: 14px; height: 14px; }
+  .slope-btn:hover { background: var(--bg-subtle); color: var(--fg-primary); }
+  .slope-btn[aria-pressed="true"] { color: var(--accent-primary); }
+  .slope-btn.slope-close:hover,
+  .slope-btn.slope-icon-close:hover { background: var(--status-danger); color: var(--fg-on-accent); }
+
+  .slope-edge { position: absolute; touch-action: none; z-index: var(--z-room-top); }
+  .slope-edge[data-edge="n"],
+  .slope-edge[data-edge="s"] { left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+  .slope-edge[data-edge="w"],
+  .slope-edge[data-edge="e"] { top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+  .slope-corner-edge { width: 12px; height: 12px; }
+  .slope-edge[data-edge="nw"],
+  .slope-edge[data-edge="se"] { cursor: nwse-resize; }
+  .slope-edge[data-edge="ne"],
+  .slope-edge[data-edge="sw"] { cursor: nesw-resize; }
+  .slope-edge[data-edge^="n"] { top: 0; }
+  .slope-edge[data-edge^="s"] { bottom: 0; }
+  .slope-edge[data-edge$="w"] { left: 0; }
+  .slope-edge[data-edge$="e"] { right: 0; }
+
+  .slope-icon {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-room);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    border: 0;
+    background: var(--bg-elevated);
+    color: var(--fg-primary);
+    text-align: left;
+    cursor: grab;
+    touch-action: none;
+  }
+  /* Something in it wants him. */
+  .slope-icon.hot { box-shadow: inset 0 0 0 2px var(--accent-primary); border-radius: inherit; }
+  .slope-icon:hover { background: color-mix(in srgb, var(--fg-primary) 6%, var(--bg-elevated)); }
+  .slope-icon .slope-mark svg { width: 24px; height: 24px; }
+  /* jaxah app icons are text: the same 24px the pet draws its icon svg at. */
+  .slope-icon .slope-mark { font-size: 24px; line-height: 1; }
+  .slope-icon-words { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+  .slope-icon-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slope-icon-words > b:only-child { white-space: normal; }
+  .slope-icon-words > span { color: var(--fg-muted); }
+  /* An icon's ✕, over its corner while he is on it. */
+  .slope-icon-close {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    z-index: var(--z-room-top);
+    background: var(--bg-elevated);
+    opacity: 0;
+  }
+  .window:hover > .slope-icon-close,
+  .slope-icon:focus-visible + .slope-icon-close,
+  .slope-icon-close:focus-visible { opacity: 1; }
+  @media (hover: none) { .slope-icon-close { opacity: 1; } }
+  .slope-icon:focus-visible,
+  .slope-btn:focus-visible,
+  .programs :is(button, input, select):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+  /* The pet's own window buttons, with no bar to sit in: the far corner, below which only icons go. */
+  .slope-corner { position: absolute; top: 0; right: 0; height: 32px; display: flex; z-index: var(--z-fabric); }
+  /* Full screen is the room's alone: the pet's buttons wait with the slope underneath. */
+  .window[data-full],
+  .window[data-slope][data-full].focused,
+  .window[data-full]:has(> .slope-head.active) { border-color: transparent; border-radius: 0; box-shadow: none; }
+  #os:has(.window[data-full]) .slope-corner { visibility: hidden; }
+
+  /* Program Manager (PetPrograms.tsx): icons, and folders he drills into. */
+  .programs { display: flex; flex-direction: column; height: 100%; background: var(--bg-surface); color: var(--fg-primary); }
+  .programs-menu,
+  .programs-path,
+  .programs-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; }
+  .programs-menu,
+  .programs-path { border-bottom: 1px solid var(--border-subtle); }
+  .programs-more { border-top: 1px solid var(--border-subtle); }
+  .programs-menu button,
+  .programs-path button,
+  .programs-more button {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 28px;
+    padding: 0 10px;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fg-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .programs-more button { border: 1px solid var(--border-strong); }
+  .programs-menu button:hover,
+  .programs-path button:hover,
+  .programs-more button:hover { background: var(--bg-subtle); }
+  .programs-menu button[aria-pressed="true"] { background: var(--bg-subtle); color: var(--accent-gold); }
+  .programs-path { background: var(--bg-elevated); }
+  .programs-path b { font: 600 var(--text-lg) / 1.4 var(--font-display); }
+  .programs-path input,
+  .program-tool select {
+    min-width: 0;
+    min-height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-sm);
+    background: var(--bg-canvas);
+    color: var(--fg-primary);
+  }
+  .programs-icons {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    align-content: start;
+    gap: 8px;
+    padding: 14px;
+  }
+  .programs-note { grid-column: 1 / -1; margin: 12px; color: var(--fg-muted); }
+  .program-cell { position: relative; display: flex; flex-direction: column; min-width: 0; touch-action: none; }
+  .program-cell.lifted { z-index: calc(var(--z-room) + 1); opacity: 0.85; pointer-events: none; }
+  .program-cell.over::before {
+    content: "";
+    position: absolute;
+    inset: 6px auto 6px -5px;
+    width: 2px;
+    background: var(--accent-primary);
+  }
+  .program {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+    padding: 12px 6px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--fg-primary);
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .program:hover { background: var(--bg-subtle); border-color: var(--border-subtle); }
+  .program.over,
+  .programs-path.over { background: color-mix(in srgb, var(--accent-primary) 16%, transparent); }
+  .program.over { border-color: var(--accent-primary); }
+  .program-icon { position: relative; display: inline-flex; margin-bottom: 4px; color: var(--fg-secondary); }
+  .program-icon svg { width: 40px; height: 40px; }
+  /* jaxah app icons are text: the same 40px the pet draws its icon svg at. */
+  .program-icon { font-size: 40px; line-height: 1; }
+  .program-folder .program-icon,
+  .program.open .program-icon { color: var(--accent-gold); }
+  .program-icon .tab-dot { position: absolute; top: 0; right: -4px; width: 10px; height: 10px; }
+  .program-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    max-width: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+    text-align: center;
+  }
+  .program-place { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); }
+  .program-tool { display: flex; gap: 4px; }
+  .program-tool select { flex: 1; }
+  .program-tool button { width: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-secondary); cursor: pointer; }
+  .program-tool button:hover { background: var(--bg-subtle); }
+  .program-tool button:disabled { opacity: 0.4; cursor: default; }
+}
+@media (min-width: 768px) and (prefers-reduced-motion: reduce) {
+  .window[data-slope] { transition: none; }
+}
+
 /* ── Phone (<768px): home-screen grid, one app at a time ─────────────── */
 @media (max-width: 767.98px) {
   /* The home header is transparent over the image; sheet titles remain opaque. */
@@ -263,6 +539,7 @@ button { font: inherit; color: inherit; }
   #sb-time { font-variant-numeric: tabular-nums; min-width: 44px; }
   #sb-theme { border: none; background: none; font-size: 15px; min-width: 44px; min-height: 44px; }
   #taskbar { display: none; }
+  .slope-head, .slope-corner, .slope-ground, .slope-ghost, #programs-win { display: none; }
 
   #icon-grid {
     top: 0; left: 0; right: 0; bottom: 0; max-height: none;
@@ -330,12 +607,6 @@ button { font: inherit; color: inherit; }
     #stage {
       inset: max(20px, env(safe-area-inset-top)) env(safe-area-inset-right)
         calc(var(--taskbar-h) + env(safe-area-inset-bottom)) env(safe-area-inset-left);
-    }
-    #taskbar {
-      height: calc(var(--taskbar-h) + env(safe-area-inset-bottom));
-      padding-left: calc(12px + env(safe-area-inset-left));
-      padding-right: calc(12px + env(safe-area-inset-right));
-      padding-bottom: env(safe-area-inset-bottom);
     }
     #whisper { bottom: calc(var(--taskbar-h) + 12px + env(safe-area-inset-bottom)); }
   }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rendered wallpaper, transparent home edge and phone-sheet paint check.
+// Rendered phone wallpaper, transparent home edge, phone-sheet paint, and desktop canvas check.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -82,9 +82,25 @@ async function homeTop(page, label, phone) {
   console.log(`  info: ${label}: top row luminance std-dev ${rows.map((r) => r.sd.toFixed(1)).join(', ')}`);
 }
 
+// Desktop is the pet focus slope: no wallpaper, no taskbar, no icon tiles. The top strip
+// (#status-tint) paints the same flat --bg-canvas as the page, and the slope ground is drawn.
+async function desktopTop(page, label) {
+  const r = await page.evaluate(() => {
+    const tint = getComputedStyle(document.getElementById('status-tint'));
+    const vis = (el) => !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+    return { html: getComputedStyle(document.documentElement).backgroundColor, htmlImage: getComputedStyle(document.documentElement).backgroundImage,
+      tint: tint.backgroundColor, tintImage: tint.backgroundImage, taskbar: !!document.getElementById('taskbar'),
+      tiles: [...document.querySelectorAll('.tile')].filter(vis).length, ground: vis(document.querySelector('.slope-ground')),
+      programs: vis(document.querySelector('[data-slope-id="programs"]')) };
+  });
+  ok(r.htmlImage === 'none' && r.tintImage === 'none' && r.tint === r.html, `${label}: top strip and page are the same flat canvas: ${JSON.stringify(r)}`);
+  ok(!r.taskbar && r.tiles === 0, `${label}: no taskbar and no icon tiles`);
+  ok(r.ground && r.programs, `${label}: slope ground and Program Manager are drawn`);
+}
+
 async function sheetHeader(page, label, colour, y = 4) {
   const result = await page.evaluate(({ y }) => {
-    const e = document.elementFromPoint(195, y), w = document.querySelector('.window'), title = w.querySelector('.w-title');
+    const e = document.elementFromPoint(195, y), w = document.querySelector('.window[data-app-id]'), title = w.querySelector('.w-title');
     const c = getComputedStyle(title), wc = getComputedStyle(w), r = title.getBoundingClientRect();
     return { hit: e?.classList.contains('w-title'), bg: c.backgroundColor, position: c.position, backdrop: c.backdropFilter,
       top: r.top, left: r.left, right: r.right, width: innerWidth, title: r.bottom,
@@ -131,8 +147,8 @@ try {
     await openTile(page, 'stale inset sheet');
     await sheetHeader(page, 'stale inset sheet', 'rgb(14, 31, 38)', 40);
   });
-  await scenario('dark', 0, { viewport: { width: 1280, height: 800 } }, (page) => homeTop(page, 'desktop', false));
-  await scenario('dark', 0, { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true }, (page) => homeTop(page, 'landscape touch', false));
+  await scenario('dark', 0, { viewport: { width: 1280, height: 800 } }, (page) => desktopTop(page, 'desktop'));
+  await scenario('dark', 0, { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true }, (page) => desktopTop(page, 'landscape touch'));
   await scenario('dark', 0, { viewport: { width: 700, height: 390 }, hasTouch: true, isMobile: true }, async (page) => {
     await homeTop(page, 'phone landscape home', true);
     await openTile(page, 'phone landscape sheet');

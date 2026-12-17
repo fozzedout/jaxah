@@ -35,6 +35,7 @@
 <style>:root { --sai-top: 6px; --sai-bottom: 0px; --sai-left: 0px; --sai-right: 0px; }
 #status-tint { position: fixed; top: 0; left: 0; right: 0; width: 100%; height: var(--sai-top, 6px); background: radial-gradient(90% 60% at 15% 0%, rgba(94, 234, 212, .14) 0%, transparent 60%) center top / 100% 100vh no-repeat, radial-gradient(80% 60% at 90% 10%, rgba(129, 140, 248, .16) 0%, transparent 55%) center top / 100% 100vh no-repeat, radial-gradient(120% 90% at 50% 110%, rgba(15, 118, 110, .35) 0%, transparent 60%) center top / 100% 100vh no-repeat, url(/assets/wallpaper.webp) center top / max(100%, calc(100vh * 1376 / 1600)) auto no-repeat #4a2f2c; pointer-events: none; z-index: 21; margin: 0; padding: 0; border: 0; }
 @media (max-width: 767.98px) { html[data-app-open] #status-tint { background: var(--band); } }
+@media (min-width: 768px) { #status-tint { background: var(--bg-canvas); } }
 </style>
 </head>
 <body class="term"><div id="status-tint" aria-hidden="true"></div>
@@ -96,7 +97,9 @@
 
     <main id="stage">
       <div id="icon-grid" role="list" aria-label="apps"></div>
-      <div id="windows"></div>
+      <div id="windows">
+        <div id="programs-win" class="window" data-slope-id="programs"></div>
+      </div>
       <!-- Wandering companion (desktop presence). CSS/JS only, no assets. -->
       <div id="presence-bob" hidden>
         <button id="bob-hit" aria-label="Summon Airis">
@@ -117,15 +120,8 @@
       </div>
     </main>
 
-    <div id="whisper" hidden>
-      <span id="whisper-why"></span>
-      <span id="whisper-text"></span>
-      <button id="whisper-x" aria-label="dismiss">×</button>
-    </div>
-
-    <footer id="taskbar">
+    <div class="slope-corner" role="group" aria-label="Airis">
       <button id="tb-summon" aria-label="Summon Airis"><span id="halo" class="prompt-dot" aria-hidden="true"></span></button>
-      <div id="task-apps" role="group" aria-label="open apps"></div>
       <span class="presence-switch" role="group" aria-label="Presence">
         <button data-p="bob" title="Wandering companion" aria-label="Wandering companion">✦</button>
         <button data-p="portrait" title="Portrait presence" aria-label="Portrait presence">◍</button>
@@ -133,8 +129,13 @@
         <button class="room-toggle" title="Give me room" aria-label="Give me room" aria-pressed="false">⛶</button>
       </span>
       <button id="tb-trail" title="Trail — every action, by whom" aria-label="Trail" aria-pressed="false">≡</button>
-      <button id="tb-clock" title="time">--:--</button>
-    </footer>
+    </div>
+
+    <div id="whisper" hidden>
+      <span id="whisper-why"></span>
+      <span id="whisper-text"></span>
+      <button id="whisper-x" aria-label="dismiss">×</button>
+    </div>
 
     <nav id="dock" aria-label="dock">
       <div id="dock-apps"></div>
@@ -164,10 +165,10 @@
       <span aria-hidden="true"></span>
     </button>
 
-    <!-- Presence switcher lives in the taskbar (desktop) and the statusbar
-         (phone) — one control per layout, synced, never floating over windows.
-         Defaults follow context (wide→wanderer, narrow→portrait, room→orb)
-         until touched. -->
+    <!-- Presence switcher lives in the slope corner (desktop) and the
+         statusbar (phone) — one control per layout, synced, never floating
+         over windows. Defaults follow context (wide→wanderer, narrow→portrait,
+         room→orb) until touched. -->
 
     <!-- Trail: the shared record. Every action — by the human, an agent, an
          app or the system — is one row. Same data as airis.state().trail. -->
@@ -190,6 +191,7 @@
 <script src="/diagnostic.js" defer></script>
 <script src="./terminal.js"></script>
 <script src="./lib/slope.js" defer></script>
+<script src="./lib/programs.js" defer></script>
 <script src="./shell.js" defer></script>
 </body>
 </html>
