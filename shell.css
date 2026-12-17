@@ -100,6 +100,8 @@ button { font: inherit; color: inherit; }
 .window[data-slope][data-lifted],
 #windows[data-resizing] > .window[data-slope] { transition: none; }
 #windows[data-carrying] iframe { pointer-events: none; }
+/* Title bars carry windows on the slope: a finger drag must not become a pan (pointercancel). */
+.window[data-slope] > .w-title { touch-action: none; }
 .window[data-slope="slope"] > .rz,
 .window[data-slope="dock"] > .rz { display: none; }
 .window[data-slope="dock"] > .w-title { height: 100%; flex: 1 1 auto; }

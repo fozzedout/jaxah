@@ -221,6 +221,15 @@ function fitWin(el, app) {
   el.style.top = Math.max(WINDOW_MARGIN, Math.min(top, wins.clientHeight - s.h - WINDOW_MARGIN)) + 'px';
 }
 
+/* A window with no remembered geometry: default size, centred, cascaded. */
+function cascadeWin(el, app) {
+  var s = sizeFor(app);
+  var n = cascade++ % 6;
+  el.style.left = (wins.clientWidth - s.w) / 2 + (n - 2) * 28 + 'px';
+  el.style.top = (wins.clientHeight - s.h) / 3 + (n - 2) * 24 + 'px';
+  fitWin(el, app);
+}
+
 /* Clamp the window's current geometry into the stage without forcing the
    default size — user resizes survive viewport changes. Windows created
    on phone sheets carry no desktop geometry (phone CSS forces fullscreen
@@ -379,7 +388,7 @@ function leaveSlopeMode() {
       el.classList.remove('max');
       delete el.dataset.prel;
       setMaxButton(el, false);
-      if (app && app.size !== 'full') fitWin(el, app);
+      if (app && app.size !== 'full') cascadeWin(el, app);
     }
   });
   zTop = 10;
@@ -433,7 +442,7 @@ function focusWin(id) {
     commitSlope(S.bringWindow(slope, id), id);
     return;
   }
-  if (!isPhone() && slope.wins[id]) slope = S.bringWindow(slope, id);
+  if (!restoring && !isPhone() && slope.wins[id]) slope = S.bringWindow(slope, id);
   focusOrder = focusOrder.filter(function (k) { return k !== id && !!openWins[k]; });
   if (openWins[id]) focusOrder.push(id);
   Object.keys(openWins).forEach(function (k) {
@@ -1003,13 +1012,7 @@ function openApp(id) {
         var mb = title.querySelector('.w-max');
         mb.textContent = '❐'; mb.title = 'restore'; mb.setAttribute('aria-label', 'restore');
       } else fitWinKeepSize(el);
-    } else {
-      var s = sizeFor(app);
-      var n = cascade++ % 6;
-      el.style.left = (wins.clientWidth - s.w) / 2 + (n - 2) * 28 + 'px';
-      el.style.top = (wins.clientHeight - s.h) / 3 + (n - 2) * 24 + 'px';
-      fitWin(el, app);
-    }
+    } else cascadeWin(el, app);
   }
   el.style.zIndex = ++zTop;
 
