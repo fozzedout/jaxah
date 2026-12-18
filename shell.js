@@ -336,9 +336,14 @@ function renderSlopeChrome(id, el, mode) {
   var full = slope.full === id;
   var maxed = !!(win && win.was);
   var meta = chromeMeta(id);
-  var text = meta.text, place = meta.place, mark = meta.mark;
+  var text = meta.text, place = meta.place || '', mark = meta.mark;
+  var note = meta.note || '', hot = !!meta.hot;
+  var tone = meta.tone === 'live' || meta.tone === 'error' ? meta.tone : null;
+  var detail = meta.detail || '';
+  var words = hot ? note : place || note;
+  var toned = !hot && !place && note && tone ? ' tone-' + tone : '';
   var isPrograms = id === 'programs';
-  var sig = [id, mode, maxed, full, text, mark, place, isPrograms].join('\u0001');
+  var sig = [id, mode, maxed, full, text, mark, place, note, hot, tone, detail, isPrograms].join('\u0001');
   if (el._slopeChromeSig === sig) {
     for (var i = 0; i < el.children.length; i++) {
       var child = el.children[i];
@@ -352,12 +357,13 @@ function renderSlopeChrome(id, el, mode) {
   if (mode === 'dock') {
     var iconBtn = document.createElement('button');
     iconBtn.type = 'button';
-    iconBtn.className = 'slope-icon';
+    iconBtn.className = 'slope-icon' + (hot ? ' hot' : '');
     iconBtn.setAttribute('data-slope-grip', '');
     iconBtn.setAttribute('aria-label', 'Bring ' + text + ' to the centre');
-    iconBtn.title = place ? text + ' \u00b7 ' + place : text;
+    iconBtn.title = detail ? text + ' \u00b7 ' + detail : place ? text + ' \u00b7 ' + place : text;
     iconBtn.innerHTML = '<span class="slope-mark" aria-hidden="true">' + mark + '</span>' +
-      '<span class="slope-icon-words"><b>' + esc(text) + '</b></span>';
+      '<span class="slope-icon-words"><b>' + esc(text) + '</b>' +
+      (words ? '<span' + (toned ? ' class="' + toned.trim() + '"' : '') + '>' + esc(words) + '</span>' : '') + '</span>';
     iconBtn.addEventListener('click', function (ev) {
       if (ev.detail === 0) act('focus', { id: id }, 'human');
     });
@@ -401,10 +407,12 @@ function renderSlopeChrome(id, el, mode) {
       HUD_CLOSE + '</button>';
   }
   var headTitle = mode === 'flat' && !full ? ' title="Shake to shunt the others"' : '';
+  var placeClass = 'slope-place' + (hot ? ' hot' : '') + toned;
+  var placeTitle = detail ? ' title="' + esc(detail) + '"' : '';
   var head = chromeNode('<div class="slope-head' + (active ? ' active' : '') + '" data-slope-grip' + headTitle + '>' +
     '<span class="slope-mark" aria-hidden="true">' + mark + '</span>' +
     '<b>' + esc(text) + '</b>' +
-    '<span class="slope-place">' + esc(place) + '</span>' +
+    '<span class="' + placeClass + '"' + placeTitle + '>' + esc(words) + '</span>' +
     '<span class="slope-btns">' + btnHtml + '</span></div>');
   head.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
   head.querySelectorAll('button[data-act]').forEach(function (btn) {
@@ -666,9 +674,10 @@ function paintCarryPreview(g, p) {
   var d = slopeDims();
   var r = g.preview.wins[g.id].r;
   var x = g.at ? g.at.x : p.x;
-  for (var i = 0; i < 80; i++) x = (x + p.x - g.grip.x * S.carriedScale(x, r, d)) / 2;
+  for (var i = 0; i < 80; i++) x = (x + p.x - g.grip.x * Math.max(S.SLOPE_MIN_SCALE, S.carriedScale(x, r, d))) / 2;
   var icon = Math.min(p.x, d.width - p.x) < S.DOCK_WIDTH * 0.8;
-  var scale = icon ? 1 : S.carriedScale(x, r, d);
+  // Never drawn smaller than it will be put down: what he lets go of is what stays.
+  var scale = icon ? 1 : Math.max(S.SLOPE_MIN_SCALE, S.carriedScale(x, r, d));
   var mode = icon ? 'dock' : scale === 1 ? 'flat' : 'slope';
   var sized = S.sizeOf(r, d);
   var at = {
