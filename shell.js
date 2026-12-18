@@ -187,6 +187,20 @@ function slopeOn() {
 function slopeDims() {
   return { width: wins.clientWidth, height: wins.clientHeight };
 }
+/** Record attention to a window when it is not already the most recently attended one. */
+function attendSlope(id) {
+  if (!slope.wins[id]) return;
+  var seen = slope.wins[id].seen || 0, top = -1;
+  Object.keys(slope.wins).forEach(function (k) {
+    var v = slope.wins[k].seen || 0;
+    if (v > top) top = v;
+  });
+  if (seen >= top) return;
+  var next = S.seeWindow(slope, id);
+  if (next === slope) return;
+  if (slopeOn()) commitSlope(next, focusedWinId() || id);
+  else { slope = next; saveWins(); }
+}
 /** An app window by id, or the shell-owned Program Manager by its slope id. */
 function winEl(id) {
   if (id === 'programs') return programsWin || (programsWin = $('programs-win'));
@@ -633,12 +647,15 @@ function slopePointerFocus(id) {
   if (!winEl(id)) return;
   var placed = S.layoutSlope(slope, slopeDims())[id];
   var mode = placed ? placed.mode : 'dock';
-  if (mode === 'dock') return;
+  if (mode === 'dock') { attendSlope(id); return; }
   var win = slope.wins[id];
   if (!win) { focusWin(id); return; }
-  if (focusedWinId() === id) return;
-  if (win.where === 'flat' || slope.full) commitSlope(S.bringWindow(slope, id), id);
-  else commitSlope(slope, id);
+  if (focusedWinId() !== id) {
+    if (win.where === 'flat' || slope.full) { commitSlope(S.bringWindow(slope, id), id); return; }
+    commitSlope(S.seeWindow(slope, id), id);
+    return;
+  }
+  attendSlope(id);
 }
 
 function cancelSlopeGesture() {
@@ -869,6 +886,8 @@ function onSlopeGestureUp(ev, g) {
 
 window.addEventListener('keydown', function (e) {
   if (!slopeOn() || osEl.hidden) return;
+  var typed = focusedWinId();
+  if (typed && slope.wins[typed]) attendSlope(typed);
   if (e.shiftKey || e.metaKey) return;
   var id = focusedWinId();
   var run = null;
@@ -892,6 +911,17 @@ window.addEventListener('keydown', function (e) {
   e.stopPropagation();
   if (!e.repeat) run();
 }, true);
+// Clicking or typing inside a sandboxed app frame moves keyboard focus to its iframe.
+window.addEventListener('blur', function () {
+  setTimeout(function () {
+    var a = document.activeElement;
+    if (!a || !a.closest || !slopeOn()) return;
+    var win = a.closest('.window');
+    var id = win && win.getAttribute('data-app-id');
+    if (id && openWins[id]) attendSlope(id);
+    else if (a === programsWin && slope.wins.programs) attendSlope('programs');
+  }, 0);
+});
 
 // Code frames run in /run (run.html), so the shell CSP needs no 'unsafe-inline'.
 // frame -> { code, started, token, loadedUsed, verifying, verifySeq, verifyTimer, verifyQueue, onNewDocument };
@@ -1061,6 +1091,8 @@ function openApp(id) {
     if (grip && !target.closest('.slope-btn')) startSlopeCarry(ev, id, grip);
   });
   el.addEventListener('pointerdown', function () { slopePointerFocus(id); }, true);
+  el.addEventListener('focusin', function () { if (slopeOn()) attendSlope(id); });
+  frame.addEventListener('focus', function () { if (slopeOn()) attendSlope(id); });
   title.querySelector('.w-close').addEventListener('click', function () { act('close', { id: id }, 'human'); });
   title.querySelector('.w-max').addEventListener('click', function () {
     if (isPhone()) return;
