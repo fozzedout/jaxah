@@ -229,7 +229,10 @@
   var STORE_CHAIN = Promise.resolve();
   function boot() {
     return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
-      .then(readStore).then(checkLaunch).then(function () { render(); });
+      .then(readStore).then(checkLaunch)
+      // The month still draws when the store cannot be read; the hint says why it is empty.
+      .catch(function (e) { statusHint.textContent = (e && e.message) || String(e); })
+      .then(function () { render(); });
   }
   var lastLaunchAt = 0;
   function onStoreBroadcast() {

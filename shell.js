@@ -895,7 +895,54 @@ function paintSlope(state, held) {
     else el.removeAttribute('data-full');
     renderSlopeChrome(id, el, p.mode);
   });
+  renderStripRails(state, dims, held);
   renderRocker();
+}
+/* ── Edge strips (phone): one slice per parked window ─────────────────────
+   At rest the 20px strip shows only the edge of the window nearest the flat,
+   so every other window parked on that side was out of sight. Each side's
+   rail lists all of them instead, most recently attended at the top, one
+   icon slice each down the strip's height. A slice presses the same 'focus'
+   action Airis can call. */
+var stripRails = { L: null, R: null };
+function stripRail(side) {
+  var rail = stripRails[side];
+  if (rail && rail.parentNode) return rail;
+  var stage = $('stage');
+  if (!stage) return null;
+  rail = document.createElement('nav');
+  rail.className = 'strip-rail';
+  rail.setAttribute('data-side', side);
+  rail.setAttribute('aria-label', (side === 'L' ? 'Left' : 'Right') + ' slope windows');
+  rail.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('.strip-slice');
+    if (!b || !rail.contains(b)) return;
+    var id = b.getAttribute('data-id');
+    act('focus', { id: id }, 'human').catch(function () {});
+  });
+  stage.appendChild(rail);
+  stripRails[side] = rail;
+  return rail;
+}
+function renderStripRails(state, dims, held) {
+  ['L', 'R'].forEach(function (side) {
+    var on = isPhone() && dims && (side === 'L' ? dims.peekL : dims.peekR) > S.GAP;
+    var rail = on ? stripRail(side) : stripRails[side];
+    if (!rail) return;
+    var ids = on ? S.stripOrder(state, side).filter(function (id) {
+      return id !== (held && held.id) && !!winEl(id);
+    }) : [];
+    rail.hidden = !ids.length;
+    rail.style.setProperty('--strip', S.STRIP + 'px');
+    var sig = ids.map(function (id) { var m = chromeMeta(id); return id + '\u0002' + m.text + '\u0002' + m.mark; }).join('\u0001');
+    if (rail._sig === sig) return;
+    rail._sig = sig;
+    rail.innerHTML = ids.map(function (id) {
+      var m = chromeMeta(id);
+      return '<button type="button" class="strip-slice" data-id="' + esc(id) + '" aria-label="' + esc('Bring ' + m.text + ' to the centre') + '" title="' + esc(m.text) + '">' +
+        '<span class="slope-mark" aria-hidden="true">' + m.mark + '</span></button>';
+    }).join('');
+  });
 }
 function commitSlope(next, activeId) {
   slope = next;

@@ -74,7 +74,7 @@
     "rocker": "#rocker along the bottom is the view control: drag the track, tap an end, arrow keys move half a step, Enter or Escape centres. It springs back to centre SNAP_HOLD_MS after release (reduced motion jumps).",
     "carry": "Carrying a window into EDGE_ZONE of a screen edge rolls the view at ROLL_SPEED, with a detent at centre.",
     "snapBack": "Snap-back never runs while a carry/resize or a rocker drag is in progress (snapBackDue). When a carry or resize ends with the view off centre, the hold starts and the view springs back SNAP_HOLD_MS later; a drop on the flat goes through phoneFocus and springs to centre at once.",
-    "focus": "phoneFocus keeps one window on the flat, filling it; the others go down the slopes and are reached by rolling the rocker and tapping them.",
+    "focus": "phoneFocus keeps one window on the flat, filling it; the others go down the slopes and are reached by rolling the rocker and tapping them, or by tapping their slice in that side's edge strip, which at rest lists every window parked there, most recently attended first.",
     "programManager": "Program Manager is the launcher and is always in the plane (wins.programs exists; on the flat when no app window is).",
     "corner": "The .slope-corner (summon #tb-summon with the prompt dot, presence switch, trail) is a transparent top row below the top inset on phone; no clock or name.",
     "refused": "Refused on phone: half, tile, maximise, full (their head buttons are hidden) and edge resizing; .slope-ghost and .slope-edge are hidden.",

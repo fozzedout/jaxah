@@ -568,7 +568,7 @@
       "name": "Calendar",
       "icon": "📅",
       "url": "apps/calendar.html",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "install": "code",
       "preinstalled": true,
       "launch": "auto",

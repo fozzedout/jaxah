@@ -557,6 +557,48 @@ button { font: inherit; color: inherit; }
   .slope-head .slope-btn[data-act="max"],
   .slope-head .slope-btn[data-act="full"] { display: none; }
   .slope-head .slope-btn { min-width: 40px; }
+  /* Edge strips at rest: every window parked on that side, one icon slice each, newest at the top.
+     Shown only while the view rests at centre; a roll uncovers the slopes themselves. */
+  .strip-rail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: var(--strip, 20px);
+    z-index: 21; /* above #windows (20), which holds the slivers it replaces */
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 0;
+    pointer-events: none; /* gaps between slices still reach the slivers under them */
+  }
+  .strip-rail[data-side="L"] { left: 0; }
+  .strip-rail[data-side="R"] { right: 0; }
+  html[data-rocker] #stage[data-rest] .strip-rail:not([hidden]) { display: flex; }
+  .strip-slice {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: 96px;
+    width: 100%;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--fg-primary);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    touch-action: manipulation;
+    pointer-events: auto;
+  }
+  .strip-rail[data-side="L"] .strip-slice { border-left: 0; border-radius: 0 6px 6px 0; }
+  .strip-rail[data-side="R"] .strip-slice { border-right: 0; border-radius: 6px 0 0 6px; }
+  .strip-slice:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .strip-slice .slope-mark { display: flex; align-items: center; justify-content: center; max-width: 100%; }
+  .strip-slice .slope-mark svg { width: 14px; height: 14px; }
   /* Left slope's inner edge is its right: mirror the head so mark and name face the strip. */
   .window[data-side="L"] .slope-head { flex-direction: row-reverse; }
   .window[data-slope="slope"],
