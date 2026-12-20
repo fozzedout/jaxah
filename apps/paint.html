@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paint — Airis OS</title>
+<!--
+  Shared file store — airis.files.v1
+  Code apps run in an opaque-origin sandbox, so localStorage is unavailable here.
+  The shell owns localStorage key "airis.files.v1" and exposes it through bridge
+  ops files.get / files.set (capability "files"), compare-and-swap on rev.
+  Shared by filemanager, notepad, write, paint and calendar.
+  Shape: { rev, seeded, folders: {path:{path,name,created,modified}},
+           files: {path:{path,name,type,size,created,modified,content}},
+           launch: null|{app,path,at} }
+  Paint stores images as type "image" with a PNG data URL in content.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #150e15;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fff;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg);
+  }
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border); flex: none;
+  }
+  .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+  button {
+    min-height: 32px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--strong); background: var(--elev); color: var(--fg);
+    font: 600 12.5px/1 var(--font);
+  }
+  button:hover { border-color: var(--control); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); background: var(--surface); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .palette { display: flex; gap: 4px; align-items: center; }
+  .swatch {
+    width: 24px; height: 24px; min-height: 24px; padding: 0; border-radius: 6px;
+    border: 1px solid var(--control); cursor: pointer;
+  }
+  .swatch[aria-pressed="true"] { outline: 2px solid var(--gold); outline-offset: 1px; }
+  input[type="color"] {
+    width: 32px; height: 30px; padding: 0; border: 1px solid var(--control);
+    border-radius: 7px; background: var(--elev); cursor: pointer;
+  }
+  input[type="range"] { width: 92px; accent-color: var(--accent); }
+  .size-label { font-size: 11.5px; color: var(--muted); min-width: 34px; }
+  .stage {
+    flex: 1; min-height: 0; overflow: auto; padding: 14px;
+    display: flex; align-items: flex-start; justify-content: center;
+    background: radial-gradient(80% 70% at 50% 0%, rgba(255,107,90,.07), transparent 65%), var(--bg);
+  }
+  .canvas-wrap {
+    position: relative; max-width: 100%; background: #fff; border-radius: 4px;
+    border: 1px solid var(--strong); box-shadow: 0 14px 40px rgba(0,0,0,.35);
+  }
+  #canvas { display: block; max-width: 100%; height: auto; touch-action: none; cursor: crosshair; }
+  .statusbar {
+    display: flex; gap: 14px; padding: 6px 12px; background: var(--surface);
+    border-top: 1px solid var(--border); color: var(--muted); font-size: 11.5px; flex: none;
+  }
+  .statusbar b { color: var(--fg2); }
+  .dirty { color: var(--gold) !important; }
+  .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.5); display: grid; place-items: center; padding: 18px; }
+  .overlay[hidden] { display: none; }
+  .dialog {
+    width: min(460px, 100%); max-height: min(78vh, 560px); display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--strong); border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); overflow: hidden;
+  }
+  .dialog header { padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 600; }
+  .dialog .body { padding: 12px 14px; overflow: auto; display: grid; gap: 8px; }
+  .dialog .body p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .dialog .body input {
+    width: 100%; min-height: 34px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: var(--fg); font: inherit;
+  }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+    padding: 9px 10px; border-radius: 8px; text-align: left; cursor: pointer;
+    border: 1px solid var(--border); background: var(--elev); color: var(--fg);
+  }
+  .file-row:hover { border-color: var(--accent); }
+  .file-row span:last-child { color: var(--muted); font-size: 11px; flex: none; }
+</style>
+</head>
+<body>
+  <div class="toolbar" role="toolbar" aria-label="Paint tools">
+    <button id="newBtn" type="button">New</button>
+    <button id="openBtn" type="button">Open…</button>
+    <button id="saveBtn" type="button" class="primary">Save</button>
+    <button id="saveAsBtn" type="button">Save As…</button>
+    <span class="sep"></span>
+    <button type="button" data-tool="pen" aria-pressed="true">Pen</button>
+    <button type="button" data-tool="line" aria-pressed="false">Line</button>
+    <button type="button" data-tool="rect" aria-pressed="false">Rect</button>
+    <button type="button" data-tool="ellipse" aria-pressed="false">Ellipse</button>
+    <button type="button" data-tool="fill" aria-pressed="false">Fill</button>
+    <button type="button" data-tool="eraser" aria-pressed="false">Eraser</button>
+    <span class="sep"></span>
+    <div class="palette" id="palette" aria-label="Colour palette"></div>
+    <input type="color" id="colorPicker" value="#ff6b5a" aria-label="Custom colour">
+    <input type="range" id="sizeRange" min="1" max="40" value="4" aria-label="Brush size">
+    <span class="size-label" id="sizeLabel">4px</span>
+  </div>
+  <div class="stage">
+    <div class="canvas-wrap"><canvas id="canvas" width="720" height="460" aria-label="Drawing canvas"></canvas></div>
+  </div>
+  <div class="statusbar">
+    <span><b id="pathLabel">Untitled.png</b></span>
+    <span id="dirtyLabel"></span>
+    <span style="flex:1"></span>
+    <span id="toolLabel">pen · 4px</span>
+  </div>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <header id="dlgTitle"></header>
+      <div class="body" id="dlgBody"></div>
+      <div class="actions" id="dlgActions"></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var APP_ID = 'paint';
+  var framed = window.parent !== window;
+  var seq = 0, pending = {};
+  function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'theme') { setTheme(d.theme); return; }
+    if (d.event === 'act') { handleAct(d); return; }
+    if (d.event === 'files') { onStoreBroadcast(); return; }
+    var p = pending[d.re]; if (!p) return;
+    delete pending[d.re]; clearTimeout(p.timer);
+    if (d.ok) p.resolve(d.value); else p.reject(new Error(d.error || 'bridge error'));
+  });
+  function call(op, args, ms) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () { delete pending[id]; reject(new Error('Bridge timed out')); }, ms || 10000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+
+  // ── shared file store ───────────────────────────────────────────────────
+  var storeCache = null;
+  function emptyStore() { return { rev: 0, seeded: false, folders: {}, files: {}, launch: null }; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function byteLength(s) { return new TextEncoder().encode(String(s)).length; }
+  function dirname(p) { var i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+  function basename(p) { return p.slice(p.lastIndexOf('/') + 1); }
+  function normPath(p) {
+    p = String(p || '').trim().replace(/\\/g, '/');
+    if (!p) return '';
+    if (p.charAt(0) !== '/') p = '/' + p;
+    p = p.replace(/\/+/g, '/');
+    if (p.length > 1) p = p.replace(/\/+$/, '');
+    if (p.split('/').some(function (part) { return part === '..' || part === '.'; })) return '';
+    return p;
+  }
+  function ensureParents(store, path) {
+    var dir = dirname(path), now = Date.now();
+    if (dir === '/') return;
+    var cur = '';
+    dir.split('/').filter(Boolean).forEach(function (part) {
+      cur += '/' + part;
+      if (!store.folders[cur]) store.folders[cur] = { path: cur, name: part, created: now, modified: now };
+    });
+  }
+  function readStore() {
+    return call('files.get', {}).then(function (s) {
+      storeCache = s && typeof s === 'object' ? s : emptyStore();
+      if (!storeCache.folders) storeCache.folders = {};
+      if (!storeCache.files) storeCache.files = {};
+      return storeCache;
+    });
+  }
+  function transact(mutator) {
+    var tries = 0;
+    function attempt() {
+      return readStore().then(function (cur) {
+        var copy = clone(cur);
+        var out = mutator(copy, cur);
+        copy.rev = cur.rev || 0;
+        return call('files.set', { base: cur.rev || 0, store: copy }).then(function (res) {
+          if (res && res.ok) { copy.rev = res.rev; storeCache = copy; return out; }
+          if (res && res.error === 'conflict' && ++tries < 4) {
+            if (res.store) storeCache = res.store;
+            return attempt();
+          }
+          throw new Error((res && res.error) || 'save failed');
+        });
+      });
+    }
+    return attempt();
+  }
+  var STORE_CHAIN = Promise.resolve();
+  function boot() {
+    return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
+      .then(readStore).then(checkLaunch).then(refreshStatus);
+  }
+  var lastLaunchAt = 0;
+  function onStoreBroadcast() {
+    STORE_CHAIN = STORE_CHAIN.then(function () {
+      return readStore().then(checkLaunch).catch(function () {});
+    });
+  }
+  function checkLaunch() {
+    var l = storeCache && storeCache.launch;
+    if (!l || l.app !== APP_ID || l.at <= lastLaunchAt) return Promise.resolve(false);
+    lastLaunchAt = l.at;
+    return transact(function (s) { if (s.launch && s.launch.at === l.at) s.launch = null; })
+      .then(function () { return openPath(l.path, true); }).then(function () { return true; }, function () { return false; });
+  }
+  function fileEntry(path, content, existing, now) {
+    return {
+      path: path, name: basename(path), type: 'image',
+      size: byteLength(content), created: existing ? existing.created : now, modified: now,
+      content: content
+    };
+  }
+
+  // ── canvas ──────────────────────────────────────────────────────────────
+  var canvas = document.getElementById('canvas');
+  var ctx = canvas.getContext('2d');
+  var W = canvas.width, H = canvas.height;
+  var pathLabel = document.getElementById('pathLabel');
+  var dirtyLabel = document.getElementById('dirtyLabel');
+  var toolLabel = document.getElementById('toolLabel');
+  var sizeRange = document.getElementById('sizeRange');
+  var sizeLabel = document.getElementById('sizeLabel');
+  var colorPicker = document.getElementById('colorPicker');
+  var overlay = document.getElementById('overlay');
+  var dlgTitle = document.getElementById('dlgTitle');
+  var dlgBody = document.getElementById('dlgBody');
+  var dlgActions = document.getElementById('dlgActions');
+
+  var tool = 'pen';
+  var color = '#ff6b5a';
+  var size = 4;
+  var currentPath = null;
+  var dirty = false;
+  var currentImageData = null;
+  var drawing = false, startX = 0, startY = 0, lastX = 0, lastY = 0, snapshot = null;
+
+  var PALETTE = ['#1a1216', '#ff6b5a', '#ff9b7a', '#f0c27a', '#4ade80', '#5eead4', '#60a5fa', '#a78bfa', '#f472b6', '#ffffff'];
+  var paletteEl = document.getElementById('palette');
+  PALETTE.forEach(function (c) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'swatch'; b.style.background = c;
+    b.dataset.color = c; b.setAttribute('aria-label', 'Colour ' + c);
+    b.setAttribute('aria-pressed', c === color ? 'true' : 'false');
+    b.addEventListener('click', function () { setColor(c); });
+    paletteEl.appendChild(b);
+  });
+  function setColor(c) {
+    color = c; colorPicker.value = c;
+    paletteEl.querySelectorAll('.swatch').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.color === c ? 'true' : 'false'); });
+    updateToolLabel();
+  }
+  function setSize(n) {
+    size = Math.max(1, Math.min(40, Number(n) || 1));
+    sizeRange.value = String(size); sizeLabel.textContent = size + 'px';
+    updateToolLabel();
+  }
+  function setTool(t) {
+    tool = t;
+    document.querySelectorAll('[data-tool]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.tool === t ? 'true' : 'false'); });
+    canvas.style.cursor = t === 'fill' ? 'cell' : t === 'eraser' ? 'grabbing' : 'crosshair';
+    updateToolLabel();
+  }
+  function updateToolLabel() {
+    toolLabel.textContent = tool + ' · ' + size + 'px · ' + (tool === 'eraser' ? '#ffffff' : color);
+    publish();
+  }
+  function clearCanvas(silent) {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+    if (!silent) markDirty();
+  }
+  function markDirty() { dirty = true; refreshStatus(); }
+  function refreshStatus() {
+    pathLabel.textContent = currentPath || 'Untitled.png';
+    dirtyLabel.textContent = dirty ? '● unsaved' : '';
+    dirtyLabel.className = dirty ? 'dirty' : '';
+    publish();
+  }
+  function getPoint(e) {
+    var r = canvas.getBoundingClientRect();
+    var x = (e.clientX - r.left) * (W / r.width);
+    var y = (e.clientY - r.top) * (H / r.height);
+    return { x: Math.max(0, Math.min(W - 1, x)), y: Math.max(0, Math.min(H - 1, y)) };
+  }
+  function drawFreehand(x0, y0, x1, y1) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = tool === 'eraser' ? '#ffffff' : color;
+    ctx.lineWidth = size;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.restore();
+  }
+  function drawShape(x0, y0, x1, y1) {
+    ctx.putImageData(snapshot, 0, 0);
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (tool === 'line') { ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); }
+    else if (tool === 'rect') { ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); }
+    else if (tool === 'ellipse') {
+      ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  function hexToRgb(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(hex);
+    if (!m) return [255, 107, 90];
+    var n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function floodFill(x, y) {
+    x = Math.floor(x); y = Math.floor(y);
+    var img = ctx.getImageData(0, 0, W, H);
+    var d = img.data, pos = (y * W + x) * 4;
+    var target = [d[pos], d[pos + 1], d[pos + 2], d[pos + 3]];
+    var rgb = hexToRgb(color), fill = [rgb[0], rgb[1], rgb[2], 255];
+    if (target[0] === fill[0] && target[1] === fill[1] && target[2] === fill[2] && target[3] === fill[3]) return;
+    var stack = [y * W + x];
+    var seen = new Uint8Array(W * H);
+    seen[y * W + x] = 1;
+    while (stack.length) {
+      var idx = stack.pop(), p = idx * 4;
+      d[p] = fill[0]; d[p + 1] = fill[1]; d[p + 2] = fill[2]; d[p + 3] = fill[3];
+      var px = idx % W, py = (idx / W) | 0;
+      if (px > 0 && !seen[idx - 1]) { var l = (idx - 1) * 4; if (d[l] === target[0] && d[l + 1] === target[1] && d[l + 2] === target[2] && d[l + 3] === target[3]) { seen[idx - 1] = 1; stack.push(idx - 1); } }
+      if (px < W - 1 && !seen[idx + 1]) { var r = (idx + 1) * 4; if (d[r] === target[0] && d[r + 1] === target[1] && d[r + 2] === target[2] && d[r + 3] === target[3]) { seen[idx + 1] = 1; stack.push(idx + 1); } }
+      if (py > 0 && !seen[idx - W]) { var u = (idx - W) * 4; if (d[u] === target[0] && d[u + 1] === target[1] && d[u + 2] === target[2] && d[u + 3] === target[3]) { seen[idx - W] = 1; stack.push(idx - W); } }
+      if (py < H - 1 && !seen[idx + W]) { var b = (idx + W) * 4; if (d[b] === target[0] && d[b + 1] === target[1] && d[b + 2] === target[2] && d[b + 3] === target[3]) { seen[idx + W] = 1; stack.push(idx + W); } }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    var p = getPoint(e);
+    if (tool === 'fill') { floodFill(p.x, p.y); markDirty(); return; }
+    drawing = true;
+    startX = lastX = p.x; startY = lastY = p.y;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    if (tool === 'line' || tool === 'rect' || tool === 'ellipse') snapshot = ctx.getImageData(0, 0, W, H);
+    else drawFreehand(p.x, p.y, p.x + 0.01, p.y);
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drawing) return;
+    var p = getPoint(e);
+    if (tool === 'line' || tool === 'rect' || tool === 'ellipse') drawShape(startX, startY, p.x, p.y);
+    else { drawFreehand(lastX, lastY, p.x, p.y); lastX = p.x; lastY = p.y; }
+  });
+  function endStroke(e) {
+    if (!drawing) return;
+    drawing = false; snapshot = null;
+    try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+    markDirty();
+  }
+  canvas.addEventListener('pointerup', endStroke);
+  canvas.addEventListener('pointercancel', endStroke);
+  canvas.addEventListener('pointerleave', function (e) { if (drawing && e.buttons === 0) endStroke(e); });
+
+  document.querySelectorAll('[data-tool]').forEach(function (b) {
+    b.addEventListener('click', function () { setTool(b.dataset.tool); });
+  });
+  colorPicker.addEventListener('input', function () { setColor(colorPicker.value); });
+  sizeRange.addEventListener('input', function () { setSize(sizeRange.value); });
+
+  // ── dialogs & persistence ───────────────────────────────────────────────
+  function closeDialog() { overlay.hidden = true; dlgBody.replaceChildren(); dlgActions.replaceChildren(); }
+  function openDialog(title, build, actions) {
+    dlgTitle.textContent = title; dlgBody.replaceChildren(); dlgActions.replaceChildren();
+    build(dlgBody);
+    actions.forEach(function (a) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = a.label;
+      if (a.primary) b.className = 'primary';
+      b.addEventListener('click', a.onClick); dlgActions.appendChild(b);
+    });
+    overlay.hidden = false;
+    var first = dlgBody.querySelector('input'); if (first) { first.focus(); first.select(); }
+  }
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDialog(); });
+  function promptPath(title, initial, onOk) {
+    var input = document.createElement('input');
+    input.type = 'text'; input.value = initial; input.setAttribute('aria-label', 'Image path');
+    openDialog(title, function (body) {
+      var p = document.createElement('p'); p.textContent = 'Use a path in the shared store, e.g. /Pictures/drawing.png';
+      body.append(p, input);
+    }, [
+      { label: 'Cancel', onClick: closeDialog },
+      { label: 'OK', primary: true, onClick: function () {
+        var path = normPath(input.value);
+        if (!path || path === '/') { input.focus(); return; }
+        closeDialog();
+        Promise.resolve(onOk(path)).catch(function (e) { flash(e.message || String(e)); });
+      } }
+    ]);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); dlgActions.querySelector('.primary').click(); } });
+  }
+  var flashTimer = 0;
+  function flash(msg) {
+    dirtyLabel.textContent = msg; dirtyLabel.className = 'dirty';
+    clearTimeout(flashTimer); flashTimer = setTimeout(refreshStatus, 2400);
+  }
+  function loadDataUrl(dataUrl) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        clearCanvas(true);
+        var scale = Math.min(W / img.width, H / img.height);
+        var dw = img.width * scale, dh = img.height * scale;
+        ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        resolve();
+      };
+      img.onerror = function () { reject(new Error('could not load image data')); };
+      img.src = dataUrl;
+    });
+  }
+  function openPath(path, force) {
+    path = normPath(path);
+    return readStore().then(function (store) {
+      var f = store.files[path];
+      if (!f) throw new Error('file not found: ' + path);
+      if (f.type !== 'image') throw new Error('not an image file: ' + path);
+      if (dirty && !force && !window.confirm('Discard unsaved drawing?')) return false;
+      return loadDataUrl(f.content).then(function () {
+        currentPath = path; dirty = false; refreshStatus(); return true;
+      });
+    });
+  }
+  function saveTo(path) {
+    path = normPath(path);
+    if (!path || path === '/') return Promise.reject(new Error('path required'));
+    var dataUrl = canvas.toDataURL('image/png');
+    return transact(function (s) {
+      ensureParents(s, path);
+      var now = Date.now();
+      s.files[path] = fileEntry(path, dataUrl, s.files[path], now);
+      if (s.folders[dirname(path)]) s.folders[dirname(path)].modified = now;
+    }).then(function () {
+      currentPath = path; dirty = false; refreshStatus();
+      return { path: path, size: storeCache.files[path].size };
+    });
+  }
+  function save() { return currentPath ? saveTo(currentPath) : saveAs(); }
+  function saveAs() {
+    return new Promise(function (resolve, reject) {
+      promptPath('Save As', currentPath || '/Pictures/Untitled.png', function (path) {
+        saveTo(path).then(resolve, reject);
+      });
+    });
+  }
+  function openDialogFiles() {
+    var store = storeCache || emptyStore();
+    var files = Object.keys(store.files).map(function (k) { return store.files[k]; })
+      .filter(function (f) { return f.type === 'image'; })
+      .sort(function (a, b) { return a.path.localeCompare(b.path); });
+    openDialog('Open image', function (body) {
+      if (!files.length) { var p = document.createElement('p'); p.textContent = 'No image files yet. Save one first.'; body.appendChild(p); return; }
+      files.forEach(function (f) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'file-row'; b.dataset.path = f.path;
+        var n = document.createElement('span'); n.textContent = f.path;
+        var m = document.createElement('span'); m.textContent = Math.round(f.size / 1024) + ' KB';
+        b.append(n, m);
+        b.addEventListener('click', function () { closeDialog(); openPath(f.path).catch(function (e) { flash(e.message); }); });
+        body.appendChild(b);
+      });
+    }, [{ label: 'Cancel', onClick: closeDialog }]);
+  }
+
+  document.getElementById('newBtn').addEventListener('click', function () {
+    if (dirty && !window.confirm('Discard unsaved drawing?')) return;
+    currentPath = null; dirty = false; clearCanvas(true); refreshStatus();
+  });
+  document.getElementById('openBtn').addEventListener('click', function () { readStore().then(openDialogFiles).catch(function (e) { flash(e.message); }); });
+  document.getElementById('saveBtn').addEventListener('click', function () { save().catch(function (e) { flash(e.message); }); });
+  document.getElementById('saveAsBtn').addEventListener('click', function () { saveAs().catch(function (e) { flash(e.message); }); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (e.shiftKey) saveAs().catch(function (err) { flash(err.message); });
+      else save().catch(function (err) { flash(err.message); });
+    }
+  });
+
+  // ── published actions ───────────────────────────────────────────────────
+  var ACTIONS = [
+    { name: 'new', args: {}, effect: 'write', agent: true },
+    { name: 'open', args: { path: 'string' }, effect: 'read', agent: true },
+    { name: 'save', args: { path: 'string' }, effect: 'write', agent: true },
+    { name: 'clear', args: {}, effect: 'write', agent: true },
+    { name: 'list', args: {}, effect: 'read', agent: true }
+  ];
+  var lastPublish = '';
+  function publish() {
+    if (!framed) return;
+    var payload = {
+      state: { path: currentPath, dirty: dirty, tool: tool, color: tool === 'eraser' ? '#ffffff' : color, size: size },
+      actions: ACTIONS
+    };
+    var json = JSON.stringify(payload);
+    if (json === lastPublish) return;
+    lastPublish = json;
+    call('app.publish', payload).catch(function () {});
+  }
+  function doAction(action, args) {
+    if (action === 'new') { currentPath = null; dirty = false; clearCanvas(true); refreshStatus(); return { path: null }; }
+    if (action === 'clear') { clearCanvas(); return { cleared: true }; }
+    if (action === 'open') {
+      if (typeof args.path !== 'string') throw new Error('path required');
+      return openPath(args.path, true).then(function () { return { path: currentPath }; });
+    }
+    if (action === 'save') {
+      var path = args.path || currentPath;
+      if (!path) throw new Error('path required for a new image');
+      return saveTo(path);
+    }
+    if (action === 'list') {
+      return readStore().then(function (store) {
+        return { files: Object.keys(store.files).map(function (k) { return store.files[k]; })
+          .filter(function (f) { return f.type === 'image'; }).map(function (f) { return { path: f.path, size: f.size, modified: f.modified }; }) };
+      });
+    }
+    throw new Error('unknown action: ' + action);
+  }
+  function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
+    function err(e) { call('app.reply', { re: re, ok: false, error: String(e && e.message || e) }).catch(function () {}); }
+    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+  }
+
+  clearCanvas(true);
+  setTool('pen'); setSize(4); setColor(color); refreshStatus();
+  boot().catch(function (e) { flash(e.message || String(e)); });
+})();
+</script>
+</body>
+</html>

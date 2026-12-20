@@ -172,6 +172,7 @@
 <header>
   <h1>LSB Password Manager</h1>
   <button onclick="openFolder()">Open Folder</button>
+  <input id="dirInput" type="file" webkitdirectory multiple hidden>
   <span id="folderName">No folder selected</span>
 </header>
 
@@ -334,29 +335,30 @@ let currentText = null;
 
 // ─── Folder access ───────────────────────────────────────────────────────────
 
-async function openFolder() {
-  let dirHandle;
-  try {
-    dirHandle = await window.showDirectoryPicker({ id: 'lsb-pwman', mode: 'read' });
-  } catch (e) {
-    if (e.name !== 'AbortError') console.error(e);
-    return;
-  }
+function openFolder() {
+  // A plain directory file input works in the opaque-origin shell frame, where
+  // window.showDirectoryPicker() is not available.
+  document.getElementById('dirInput').click();
+}
 
-  document.getElementById('folderName').textContent = dirHandle.name;
+document.getElementById('dirInput').addEventListener('change', (event) => {
+  const input = event.target;
+  const files = Array.from(input.files || []);
+  if (!files.length) return;
+  const firstPath = files[0].webkitRelativePath || files[0].name;
+  const folderName = firstPath.includes('/') ? firstPath.split('/')[0] : 'Selected folder';
+  document.getElementById('folderName').textContent = folderName;
   allFiles = [];
-
-  for await (const [name, handle] of dirHandle.entries()) {
-    if (handle.kind !== 'file') continue;
-    if (!/\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(name)) continue;
-    const file = await handle.getFile();
-    allFiles.push({ name, file });
+  for (const file of files) {
+    if (!/\.(png|jpg|jpeg|gif|webp|bmp)$/i.test(file.name)) continue;
+    allFiles.push({ name: file.name, file });
   }
-
   allFiles.sort((a, b) => a.name.localeCompare(b.name));
+  currentName = null;
+  currentText = null;
   document.getElementById('searchInput').value = '';
   filterImages('');
-}
+});
 
 // ─── Image list ───────────────────────────────────────────────────────────────
 
@@ -466,12 +468,31 @@ function copyAllContent() {
 }
 
 function copyText(text, btn) {
-  navigator.clipboard.writeText(text).then(() => {
+  const done = () => {
     const orig = btn.textContent;
     btn.textContent = 'copied!';
     btn.classList.add('copied');
     setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 1400);
-  });
+  };
+  const fallback = () => {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    area.remove();
+    if (ok) done();
+    else { btn.textContent = 'copy failed'; setTimeout(() => { btn.textContent = 'copy'; }, 1400); }
+  };
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else fallback();
+  } catch (e) { fallback(); }
 }
 </script>
 </body>

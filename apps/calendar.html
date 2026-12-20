@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar — Airis OS</title>
+<!--
+  Shared file store — airis.files.v1
+  Code apps have an opaque origin, so there is no localStorage; the shell owns
+  localStorage key "airis.files.v1" and exposes it through bridge ops files.get /
+  files.set (capability "files"), compare-and-swap on rev. Shared by
+  filemanager, notepad, write, paint and calendar.
+  Shape: { rev, seeded, folders: {path:{path,name,created,modified}},
+           files: {path:{path,name,type,size,created,modified,content}},
+           launch: null|{app,path,at} }
+  Calendar stores one event per file, type "event", path
+  "/Calendar/YYYY-MM-DD Title.event", content = JSON string
+  { title, date: "YYYY-MM-DD", time: "HH:MM" | "", notes }.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #150e15;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --danger: #ff6b6b;
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fff;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+    --danger: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg);
+  }
+  .topbar {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px; flex: none;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .topbar h1 { margin: 0; flex: 1; font: 600 19px/1.2 Georgia, "Times New Roman", serif; }
+  button {
+    min-height: 32px; padding: 0 11px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--strong); background: var(--elev); color: var(--fg);
+    font: 600 12.5px/1 var(--font);
+  }
+  button:hover { border-color: var(--control); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); border-color: rgba(255,107,107,.4); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 250px; }
+  .calendar-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 10px; }
+  .weekdays {
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px;
+    margin-bottom: 4px; flex: none;
+  }
+  .weekdays span { padding: 4px 0; text-align: center; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .grid {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-rows: repeat(6, minmax(54px, 1fr)); gap: 4px;
+  }
+  .day {
+    min-width: 0; min-height: 0; overflow: hidden; padding: 5px; border-radius: 8px;
+    background: var(--surface); border: 1px solid var(--border); cursor: pointer;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .day:hover { border-color: var(--strong); }
+  .day.other { opacity: .45; }
+  .day.today { border-color: var(--gold); }
+  .day.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .day .num { font-size: 11.5px; color: var(--fg2); flex: none; }
+  .day.today .num { color: var(--gold); font-weight: 700; }
+  .day .events { display: grid; gap: 2px; overflow: hidden; }
+  .chip {
+    display: block; width: 100%; min-height: 0; padding: 2px 5px; border-radius: 5px;
+    border: 0; background: rgba(255,107,90,.2); color: var(--fg);
+    font: 600 10.5px/1.35 var(--font); text-align: left; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .chip:hover { background: rgba(255,107,90,.36); }
+  .editor {
+    min-height: 0; overflow: auto; padding: 12px; background: var(--surface);
+    border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;
+  }
+  .editor h2 { margin: 0; font-size: 14px; }
+  .editor .sub { margin: 0; color: var(--muted); font-size: 12px; }
+  .editor label { display: grid; gap: 4px; font-size: 11.5px; color: var(--muted); }
+  .editor input, .editor textarea {
+    width: 100%; min-height: 34px; padding: 7px 9px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: var(--fg);
+    font: inherit; font-size: 13px;
+  }
+  .editor textarea { min-height: 80px; resize: vertical; }
+  .editor .actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 2px; }
+  .editor .hint { font-size: 11px; color: var(--muted); margin: 0; }
+  @media (max-width: 560px) {
+    .layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+    .grid { grid-template-rows: repeat(6, minmax(42px, 1fr)); }
+    .editor { border-left: 0; border-top: 1px solid var(--border); max-height: 44%; }
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1 id="monthLabel">Month</h1>
+    <button id="prevBtn" type="button" aria-label="Previous month">‹ Prev</button>
+    <button id="todayBtn" type="button">Today</button>
+    <button id="nextBtn" type="button" aria-label="Next month">Next ›</button>
+  </div>
+  <div class="layout">
+    <div class="calendar-pane">
+      <div class="weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+      <div class="grid" id="grid" role="grid" aria-label="Month view"></div>
+    </div>
+    <aside class="editor" aria-label="Event editor">
+      <h2 id="dayLabel">Select a day</h2>
+      <p class="sub" id="editHint">New event</p>
+      <label>Title <input id="eventTitle" type="text" maxlength="120" placeholder="Event title" autocomplete="off"></label>
+      <label>Time <input id="eventTime" type="time"></label>
+      <label>Notes <textarea id="eventNotes" maxlength="2000" placeholder="Optional notes"></textarea></label>
+      <div class="actions">
+        <button id="saveEventBtn" type="button" class="primary">Save event</button>
+        <button id="newEventBtn" type="button">New</button>
+        <button id="deleteEventBtn" type="button" class="danger" hidden>Delete</button>
+      </div>
+      <p class="hint" id="statusHint">Events are files in /Calendar; File Manager shows them too.</p>
+    </aside>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var APP_ID = 'calendar';
+  var framed = window.parent !== window;
+  var seq = 0, pending = {};
+  function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'theme') { setTheme(d.theme); return; }
+    if (d.event === 'act') { handleAct(d); return; }
+    if (d.event === 'files') { onStoreBroadcast(); return; }
+    var p = pending[d.re]; if (!p) return;
+    delete pending[d.re]; clearTimeout(p.timer);
+    if (d.ok) p.resolve(d.value); else p.reject(new Error(d.error || 'bridge error'));
+  });
+  function call(op, args, ms) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () { delete pending[id]; reject(new Error('Bridge timed out')); }, ms || 8000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+
+  // ── shared file store ───────────────────────────────────────────────────
+  var storeCache = null;
+  function emptyStore() { return { rev: 0, seeded: false, folders: {}, files: {}, launch: null }; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function byteLength(s) { return new TextEncoder().encode(String(s)).length; }
+  function dirname(p) { var i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+  function basename(p) { return p.slice(p.lastIndexOf('/') + 1); }
+  function normPath(p) {
+    p = String(p || '').trim().replace(/\\/g, '/');
+    if (!p) return '';
+    if (p.charAt(0) !== '/') p = '/' + p;
+    p = p.replace(/\/+/g, '/');
+    if (p.length > 1) p = p.replace(/\/+$/, '');
+    if (p.split('/').some(function (part) { return part === '..' || part === '.'; })) return '';
+    return p;
+  }
+  function ensureParents(store, path) {
+    var dir = dirname(path), now = Date.now();
+    if (dir === '/') return;
+    var cur = '';
+    dir.split('/').filter(Boolean).forEach(function (part) {
+      cur += '/' + part;
+      if (!store.folders[cur]) store.folders[cur] = { path: cur, name: part, created: now, modified: now };
+    });
+  }
+  function readStore() {
+    return call('files.get', {}).then(function (s) {
+      storeCache = s && typeof s === 'object' ? s : emptyStore();
+      if (!storeCache.folders) storeCache.folders = {};
+      if (!storeCache.files) storeCache.files = {};
+      return storeCache;
+    });
+  }
+  function transact(mutator) {
+    var tries = 0;
+    function attempt() {
+      return readStore().then(function (cur) {
+        var copy = clone(cur);
+        var out = mutator(copy, cur);
+        copy.rev = cur.rev || 0;
+        return call('files.set', { base: cur.rev || 0, store: copy }).then(function (res) {
+          if (res && res.ok) { copy.rev = res.rev; storeCache = copy; return out; }
+          if (res && res.error === 'conflict' && ++tries < 4) {
+            if (res.store) storeCache = res.store;
+            return attempt();
+          }
+          throw new Error((res && res.error) || 'save failed');
+        });
+      });
+    }
+    return attempt();
+  }
+  var STORE_CHAIN = Promise.resolve();
+  function boot() {
+    return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
+      .then(readStore).then(checkLaunch).then(function () { render(); });
+  }
+  var lastLaunchAt = 0;
+  function onStoreBroadcast() {
+    STORE_CHAIN = STORE_CHAIN.then(function () {
+      return readStore().then(checkLaunch).then(function () { render(); }).catch(function () {});
+    });
+  }
+  function checkLaunch() {
+    var l = storeCache && storeCache.launch;
+    if (!l || l.app !== APP_ID || l.at <= lastLaunchAt) return Promise.resolve(false);
+    lastLaunchAt = l.at;
+    return transact(function (s) { if (s.launch && s.launch.at === l.at) s.launch = null; })
+      .then(function () { return openEventPath(l.path); }).then(function () { return true; }, function () { return false; });
+  }
+  function eventFileEntry(path, ev, existing, now) {
+    var content = JSON.stringify(ev);
+    return {
+      path: path, name: basename(path), type: 'event',
+      size: byteLength(content), created: existing ? existing.created : now, modified: now,
+      content: content
+    };
+  }
+
+  // ── calendar state ──────────────────────────────────────────────────────
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function dateKey(y, m, d) { return y + '-' + pad(m + 1) + '-' + pad(d); }
+  function todayKey() { var t = new Date(); return dateKey(t.getFullYear(), t.getMonth(), t.getDate()); }
+  function parseDateKey(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || '');
+    return m ? { y: +m[1], m: +m[2] - 1, d: +m[3] } : null;
+  }
+  var today = new Date();
+  var viewYear = today.getFullYear(), viewMonth = today.getMonth();
+  var selectedDate = todayKey();
+  var editingPath = null;
+
+  var monthLabel = document.getElementById('monthLabel');
+  var grid = document.getElementById('grid');
+  var dayLabel = document.getElementById('dayLabel');
+  var editHint = document.getElementById('editHint');
+  var titleInput = document.getElementById('eventTitle');
+  var timeInput = document.getElementById('eventTime');
+  var notesInput = document.getElementById('eventNotes');
+  var saveBtn = document.getElementById('saveEventBtn');
+  var deleteBtn = document.getElementById('deleteEventBtn');
+  var statusHint = document.getElementById('statusHint');
+
+  function parseEvent(file) {
+    var ev;
+    try { ev = JSON.parse(String(file.content || '{}')); } catch (e) { ev = {}; }
+    if (!ev || typeof ev !== 'object') ev = {};
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(ev.date || '') ? ev.date : '';
+    if (!date) {
+      var m = /^\/Calendar\/(\d{4}-\d{2}-\d{2})/.exec(file.path || '');
+      if (m) date = m[1];
+    }
+    if (!date) date = todayKey();
+    return {
+      path: file.path,
+      title: typeof ev.title === 'string' && ev.title ? ev.title : (file.name || 'Event').replace(/\.event$/i, ''),
+      date: date,
+      time: typeof ev.time === 'string' ? ev.time : '',
+      notes: typeof ev.notes === 'string' ? ev.notes : ''
+    };
+  }
+  function allEvents() {
+    var store = storeCache || emptyStore();
+    return Object.keys(store.files).map(function (k) { return store.files[k]; })
+      .filter(function (f) { return f.type === 'event'; })
+      .map(parseEvent);
+  }
+  function eventsByDate() {
+    var map = {};
+    allEvents().forEach(function (ev) {
+      if (!map[ev.date]) map[ev.date] = [];
+      map[ev.date].push(ev);
+    });
+    Object.keys(map).forEach(function (k) {
+      map[k].sort(function (a, b) { return (a.time || '99:99').localeCompare(b.time || '99:99') || a.title.localeCompare(b.title); });
+    });
+    return map;
+  }
+  function updateEditorHeader() {
+    dayLabel.textContent = selectedDate;
+    editHint.textContent = editingPath ? ('Editing ' + editingPath) : 'New event';
+    deleteBtn.hidden = !editingPath;
+  }
+  function loadForm(ev) {
+    titleInput.value = ev ? ev.title : '';
+    timeInput.value = ev ? ev.time : '';
+    notesInput.value = ev ? ev.notes : '';
+  }
+  function selectDay(date, keepForm) {
+    selectedDate = date;
+    editingPath = null;
+    if (!keepForm) loadForm(null);
+    updateEditorHeader();
+    render();
+  }
+  function openEventPath(path) {
+    path = normPath(path);
+    return readStore().then(function (store) {
+      var f = store.files[path];
+      if (!f || f.type !== 'event') throw new Error('event not found: ' + path);
+      var ev = parseEvent(f);
+      var p = parseDateKey(ev.date);
+      if (p) { viewYear = p.y; viewMonth = p.m; }
+      selectedDate = ev.date;
+      editingPath = path;
+      loadForm(ev);
+      updateEditorHeader();
+      render();
+      return ev;
+    });
+  }
+  function render() {
+    var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    monthLabel.textContent = months[viewMonth] + ' ' + viewYear;
+    var byDate = eventsByDate();
+    grid.replaceChildren();
+    var first = new Date(viewYear, viewMonth, 1);
+    var start = new Date(viewYear, viewMonth, 1 - first.getDay());
+    var tKey = todayKey();
+    for (var i = 0; i < 42; i++) {
+      var d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      var key = dateKey(d.getFullYear(), d.getMonth(), d.getDate());
+      var cell = document.createElement('div');
+      cell.className = 'day' + (d.getMonth() !== viewMonth ? ' other' : '') + (key === tKey ? ' today' : '') + (key === selectedDate ? ' selected' : '');
+      cell.dataset.date = key;
+      cell.setAttribute('role', 'gridcell');
+      cell.tabIndex = 0;
+      var num = document.createElement('span'); num.className = 'num'; num.textContent = String(d.getDate());
+      cell.appendChild(num);
+      var wrap = document.createElement('div'); wrap.className = 'events';
+      (byDate[key] || []).forEach(function (ev) {
+        var chip = document.createElement('button');
+        chip.type = 'button'; chip.className = 'chip'; chip.dataset.eventPath = ev.path;
+        chip.textContent = (ev.time ? ev.time + ' ' : '') + ev.title;
+        chip.title = ev.title + (ev.notes ? ' — ' + ev.notes : '');
+        chip.addEventListener('click', function (e) {
+          e.stopPropagation();
+          openEventPath(ev.path).catch(function (err) { statusHint.textContent = err.message; });
+        });
+        wrap.appendChild(chip);
+      });
+      cell.appendChild(wrap);
+      cell.addEventListener('click', function () {
+        var k = this.dataset.date;
+        var p = parseDateKey(k);
+        if (p && (p.m !== viewMonth || p.y !== viewYear)) { viewYear = p.y; viewMonth = p.m; }
+        selectDay(k);
+      });
+      cell.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.click(); }
+      });
+      grid.appendChild(cell);
+    }
+    updateEditorHeader();
+    publish();
+  }
+  function uniqueEventPath(store, date, title) {
+    var slug = String(title || 'event').trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'event';
+    slug = slug.slice(0, 40);
+    var base = '/Calendar/' + date + ' ' + slug;
+    var path = base + '.event', n = 2;
+    while (store.files[path]) { path = base + ' (' + n + ').event'; n++; }
+    return path;
+  }
+  function saveEvent(path, ev, isNew) {
+    return transact(function (s) {
+      ensureParents(s, '/Calendar/event.event');
+      var now = Date.now();
+      var target = path || uniqueEventPath(s, ev.date, ev.title);
+      if (!isNew) target = path;
+      s.files[target] = eventFileEntry(target, ev, s.files[target], now);
+      if (s.folders['/Calendar']) s.folders['/Calendar'].modified = now;
+      return target;
+    });
+  }
+  function addEvent(ev, selectAfter) {
+    if (!ev.title || !ev.title.trim()) throw new Error('title required');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.date || '')) throw new Error('date required');
+    var clean = { title: ev.title.trim().slice(0, 120), date: ev.date, time: ev.time || '', notes: String(ev.notes || '').slice(0, 2000) };
+    return saveEvent(null, clean, true).then(function (path) {
+      editingPath = path;
+      selectedDate = clean.date;
+      var p = parseDateKey(clean.date); if (p) { viewYear = p.y; viewMonth = p.m; }
+      loadForm(clean); updateEditorHeader(); render();
+      return { path: path, event: clean };
+    });
+  }
+  function updateEvent(path, changes) {
+    path = normPath(path);
+    return readStore().then(function (store) {
+      var f = store.files[path];
+      if (!f || f.type !== 'event') throw new Error('event not found: ' + path);
+      var old = parseEvent(f);
+      var clean = {
+        title: (changes.title !== undefined ? String(changes.title) : old.title).trim().slice(0, 120),
+        date: changes.date !== undefined ? String(changes.date) : old.date,
+        time: changes.time !== undefined ? String(changes.time) : old.time,
+        notes: changes.notes !== undefined ? String(changes.notes) : old.notes
+      };
+      if (!clean.title) throw new Error('title required');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(clean.date)) throw new Error('date required');
+      return transact(function (s) {
+        if (!s.files[path]) throw new Error('event not found: ' + path);
+        s.files[path] = eventFileEntry(path, clean, s.files[path], Date.now());
+      }).then(function () {
+        editingPath = path; selectedDate = clean.date;
+        var p = parseDateKey(clean.date); if (p) { viewYear = p.y; viewMonth = p.m; }
+        loadForm(clean); updateEditorHeader(); render();
+        return { path: path, event: clean };
+      });
+    });
+  }
+  function deleteEvent(path) {
+    path = normPath(path);
+    return transact(function (s) {
+      if (!s.files[path]) throw new Error('event not found: ' + path);
+      delete s.files[path];
+    }).then(function () {
+      if (editingPath === path) { editingPath = null; loadForm(null); }
+      updateEditorHeader(); render();
+      return { deleted: path };
+    });
+  }
+
+  document.getElementById('prevBtn').addEventListener('click', function () {
+    viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } render();
+  });
+  document.getElementById('nextBtn').addEventListener('click', function () {
+    viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } render();
+  });
+  document.getElementById('todayBtn').addEventListener('click', function () {
+    var t = new Date(); viewYear = t.getFullYear(); viewMonth = t.getMonth();
+    selectedDate = todayKey(); editingPath = null; loadForm(null); updateEditorHeader(); render();
+  });
+  saveBtn.addEventListener('click', function () {
+    var ev = { title: titleInput.value, date: selectedDate, time: timeInput.value, notes: notesInput.value };
+    var p = editingPath ? updateEvent(editingPath, ev) : addEvent(ev);
+    p.then(function () {
+      statusHint.textContent = 'Saved ' + editingPath;
+      if (framed) call('app.human', { action: editingPath ? 'update' : 'add' }).catch(function () {});
+    }).catch(function (e) { statusHint.textContent = e.message || String(e); });
+  });
+  document.getElementById('newEventBtn').addEventListener('click', function () {
+    editingPath = null; loadForm(null); updateEditorHeader(); titleInput.focus();
+  });
+  deleteBtn.addEventListener('click', function () {
+    if (!editingPath) return;
+    if (!window.confirm('Delete this event?')) return;
+    var path = editingPath;
+    deleteEvent(path).then(function () {
+      statusHint.textContent = 'Deleted ' + path;
+      if (framed) call('app.human', { action: 'delete' }).catch(function () {});
+    }).catch(function (e) { statusHint.textContent = e.message || String(e); });
+  });
+  [titleInput, timeInput, notesInput].forEach(function (el) {
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter' && el !== notesInput) { e.preventDefault(); saveBtn.click(); } });
+  });
+
+  // ── published actions ───────────────────────────────────────────────────
+  var ACTIONS = [
+    { name: 'list', args: {}, effect: 'read', agent: true },
+    { name: 'add', args: { title: 'string', date: 'string', time: 'string', notes: 'string' }, effect: 'write', agent: true },
+    { name: 'update', args: { path: 'string', title: 'string', date: 'string', time: 'string', notes: 'string' }, effect: 'write', agent: true },
+    { name: 'delete', args: { path: 'string' }, effect: 'write', agent: true },
+    { name: 'open', args: { path: 'string' }, effect: 'read', agent: true }
+  ];
+  var lastPublish = '';
+  function publish() {
+    if (!framed) return;
+    var evs = allEvents();
+    var payload = {
+      state: {
+        month: viewYear + '-' + pad(viewMonth + 1), selectedDate: selectedDate,
+        editing: editingPath, events: evs.slice(0, 20).map(function (e) { return { path: e.path, title: e.title, date: e.date, time: e.time }; }),
+        totalEvents: evs.length
+      },
+      actions: ACTIONS
+    };
+    var json = JSON.stringify(payload);
+    if (json === lastPublish) return;
+    lastPublish = json;
+    call('app.publish', payload).catch(function () {});
+  }
+  function doAction(action, args) {
+    if (action === 'list') {
+      return readStore().then(function () {
+        var evs = allEvents().sort(function (a, b) { return a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''); });
+        return { events: evs.map(function (e) { return { path: e.path, title: e.title, date: e.date, time: e.time, notes: e.notes }; }) };
+      });
+    }
+    if (action === 'add') {
+      return addEvent({ title: args.title, date: args.date, time: args.time || '', notes: args.notes || '' });
+    }
+    if (action === 'update') {
+      if (typeof args.path !== 'string') throw new Error('path required');
+      return updateEvent(args.path, { title: args.title, date: args.date, time: args.time, notes: args.notes });
+    }
+    if (action === 'delete') {
+      if (typeof args.path !== 'string') throw new Error('path required');
+      return deleteEvent(args.path);
+    }
+    if (action === 'open') {
+      if (typeof args.path !== 'string') throw new Error('path required');
+      return openEventPath(args.path);
+    }
+    throw new Error('unknown action: ' + action);
+  }
+  function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
+    function err(e) { call('app.reply', { re: re, ok: false, error: String(e && e.message || e) }).catch(function () {}); }
+    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+  }
+
+  loadForm(null);
+  updateEditorHeader();
+  boot().catch(function (e) { statusHint.textContent = e.message || String(e); });
+})();
+</script>
+</body>
+</html>

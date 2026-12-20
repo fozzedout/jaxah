@@ -772,7 +772,8 @@ function displayImageInfo(image) {
   const area = image.naturalWidth * image.naturalHeight - 1; // remove 1 pixel for the seed
   const spaceBits = area * 3 - 32; // remove 32 bits for the length of the data
   const spaceBytes = Math.floor(spaceBits / 8); // convert to bytes
-  document.getElementById("lblSpace").innerText = "Data Space: " + spaceBytes;
+  const spaceEl = document.getElementById("lblSpace");
+  if (spaceEl) spaceEl.innerText = "Data Space: " + spaceBytes;
 }
 
 // Encode with random placement then fill every unused R/G/B LSB with

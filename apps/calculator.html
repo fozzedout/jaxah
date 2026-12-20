@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calculator — Airis OS</title>
+<!--
+  Calculator — classic four-function calculator with memory, %, sqrt, +/-
+  and keyboard input. No storage; state is the calculator display itself.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #150e15;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --danger: #ff6b6b; --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fff;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+    --danger: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg);
+  }
+  .screen {
+    margin: 12px; padding: 12px 14px; border-radius: 12px; flex: none;
+    background: var(--field); border: 1px solid var(--strong);
+    text-align: right; min-height: 98px; display: flex; flex-direction: column; justify-content: flex-end;
+  }
+  .screen .mem {
+    height: 18px; font-size: 11px; letter-spacing: .08em; color: var(--gold); text-align: left;
+  }
+  .screen .expr { min-height: 18px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .screen .value {
+    font: 600 34px/1.15 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .keys {
+    flex: 1; min-height: 0; padding: 0 12px 12px; display: grid; gap: 7px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-rows: repeat(6, minmax(34px, 1fr));
+  }
+  .keys button {
+    border-radius: 10px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--fg); font: 600 15px/1 var(--font); cursor: pointer; min-height: 36px;
+    touch-action: manipulation; transition: background .1s ease, border-color .1s ease;
+  }
+  .keys button:hover { background: var(--elev); border-color: var(--strong); }
+  .keys button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .keys button.fn { color: var(--warm); font-size: 13px; }
+  .keys button.op { color: var(--gold); font-size: 17px; }
+  .keys button.eq { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .keys button.eq:hover { filter: brightness(1.08); }
+  .keys button.mem { font-size: 12px; color: var(--muted); }
+  .keys .span2 { grid-column: span 2; }
+  .keys .span3 { grid-column: span 3; }
+  footer { padding: 0 14px 10px; font-size: 11px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+  <div class="screen" aria-live="polite">
+    <div class="mem" id="mem"> </div>
+    <div class="expr" id="expr"></div>
+    <div class="value" id="display">0</div>
+  </div>
+  <div class="keys" id="keys">
+    <button class="mem" data-key="MC">MC</button>
+    <button class="mem" data-key="MR">MR</button>
+    <button class="mem" data-key="M+">M+</button>
+    <button class="mem" data-key="M-">M-</button>
+    <button class="fn" data-key="C">C</button>
+
+    <button class="fn" data-key="CE">CE</button>
+    <button class="fn" data-key="BACK">⌫</button>
+    <button class="fn" data-key="%">%</button>
+    <button class="fn" data-key="SQRT">√</button>
+    <button class="fn" data-key="SIGN">+/−</button>
+
+    <button data-key="7">7</button>
+    <button data-key="8">8</button>
+    <button data-key="9">9</button>
+    <button class="op" data-key="/">÷</button>
+    <button class="op" data-key="*">×</button>
+
+    <button data-key="4">4</button>
+    <button data-key="5">5</button>
+    <button data-key="6">6</button>
+    <button class="op" data-key="-">−</button>
+    <button class="op" data-key="+">+</button>
+
+    <button data-key="1">1</button>
+    <button data-key="2">2</button>
+    <button data-key="3">3</button>
+    <button class="op" data-key="INV">1/x</button>
+    <button class="eq" data-key="=" style="grid-row: span 2;">=</button>
+
+    <button class="span3" data-key="0">0</button>
+    <button data-key=".">.</button>
+  </div>
+  <footer>Keyboard: digits · + − * / · Enter (=) · Backspace · Esc (C)</footer>
+
+<script>
+(function () {
+  "use strict";
+  var APP_ID = 'calculator';
+  var framed = window.parent !== window;
+  var seq = 0, pending = {};
+  function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'theme') { setTheme(d.theme); return; }
+    if (d.event === 'act') { handleAct(d); return; }
+    var p = pending[d.re]; if (!p) return;
+    delete pending[d.re]; clearTimeout(p.timer);
+    if (d.ok) p.resolve(d.value); else p.reject(new Error(d.error || 'bridge error'));
+  });
+  function call(op, args, ms) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () { delete pending[id]; reject(new Error('Bridge timed out')); }, ms || 5000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+  call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {});
+
+  var displayEl = document.getElementById('display');
+  var exprEl = document.getElementById('expr');
+  var memEl = document.getElementById('mem');
+
+  var state = {
+    current: '0',       // string being typed / shown
+    accumulator: null,  // number
+    pendingOp: null,    // '+', '-', '*', '/'
+    replace: true,      // next digit starts a fresh current
+    memory: 0,
+    lastOp: null,
+    lastOperand: null,
+    error: false
+  };
+
+  function formatNumber(n) {
+    if (!isFinite(n)) return 'Error';
+    if (Object.is(n, -0)) n = 0;
+    var s = String(n);
+    if (s.length > 16) {
+      if (Math.abs(n) >= 1e16 || (Math.abs(n) < 1e-9 && n !== 0)) s = n.toExponential(9).replace(/\.?0+e/, 'e');
+      else s = String(Number(n.toPrecision(12)));
+    }
+    return s;
+  }
+  function displayText() {
+    if (state.error) return 'Error';
+    if (!state.replace) return state.current;
+    if (state.pendingOp !== null && state.accumulator !== null) return formatNumber(state.accumulator);
+    return state.current;
+  }
+  function render() {
+    displayEl.textContent = displayText();
+    exprEl.textContent = state.pendingOp
+      ? formatNumber(state.accumulator) + ' ' + ({'+':'+','-':'−','*':'×','/':'÷'}[state.pendingOp]) + ' ' + (state.lastOp === state.pendingOp && state.lastOperand !== null ? formatNumber(state.lastOperand) : '')
+      : '';
+    memEl.textContent = state.memory !== 0 ? 'M ' + formatNumber(state.memory) : ' ';
+    publish();
+  }
+
+  function compute(a, op, b) {
+    if (op === '+') return a + b;
+    if (op === '-') return a - b;
+    if (op === '*') return a * b;
+    if (op === '/') {
+      if (b === 0) throw new Error('division by zero');
+      return a / b;
+    }
+    return b;
+  }
+  function currentNumber() {
+    var n = parseFloat(state.current);
+    return isFinite(n) ? n : 0;
+  }
+  function startError() { state.error = true; state.current = '0'; state.accumulator = null; state.pendingOp = null; state.replace = true; }
+
+  function inputDigit(d) {
+    if (state.error) press('C');
+    if (state.replace) { state.current = d; state.replace = false; }
+    else {
+      if (state.current === '0') state.current = d;
+      else if (state.current.replace(/[-.]/g, '').length < 15) state.current += d;
+    }
+    render();
+  }
+  function inputDot() {
+    if (state.error) press('C');
+    if (state.replace) { state.current = '0.'; state.replace = false; }
+    else if (state.current.indexOf('.') === -1) state.current += '.';
+    render();
+  }
+  function setOperator(op) {
+    if (state.error) return;
+    var val = currentNumber();
+    if (state.pendingOp !== null && !state.replace) {
+      try { val = compute(state.accumulator, state.pendingOp, val); }
+      catch (e) { startError(); render(); return; }
+      if (!isFinite(val)) { startError(); render(); return; }
+      state.current = formatNumber(val);
+    }
+    state.accumulator = val;
+    state.pendingOp = op;
+    state.replace = true;
+    state.lastOp = null;
+    render();
+  }
+  function equals() {
+    if (state.error) return;
+    try {
+      if (state.pendingOp !== null) {
+        var a = state.accumulator;
+        var b = state.replace && state.lastOp === state.pendingOp && state.lastOperand !== null ? state.lastOperand : currentNumber();
+        var op = state.pendingOp;
+        var result = compute(a, op, b);
+        if (!isFinite(result)) throw new Error('not finite');
+        state.lastOp = op; state.lastOperand = b;
+        state.current = formatNumber(result);
+        state.accumulator = result;
+        state.pendingOp = null;
+        state.replace = true;
+      } else if (state.lastOp !== null && state.lastOperand !== null) {
+        var res = compute(currentNumber(), state.lastOp, state.lastOperand);
+        if (!isFinite(res)) throw new Error('not finite');
+        state.current = formatNumber(res);
+        state.replace = true;
+      }
+    } catch (e) { startError(); }
+    render();
+  }
+  function percent() {
+    if (state.error) return;
+    var val = currentNumber();
+    if (state.pendingOp === '+' || state.pendingOp === '-') val = (state.accumulator || 0) * val / 100;
+    else val = val / 100;
+    state.current = formatNumber(val);
+    state.replace = false;
+    render();
+  }
+  function sqrt() {
+    if (state.error) return;
+    var val = currentNumber();
+    if (val < 0) { startError(); render(); return; }
+    state.current = formatNumber(Math.sqrt(val));
+    state.replace = false;
+    render();
+  }
+  function inverse() {
+    if (state.error) return;
+    var val = currentNumber();
+    if (val === 0) { startError(); render(); return; }
+    state.current = formatNumber(1 / val);
+    state.replace = false;
+    render();
+  }
+  function sign() {
+    if (state.error) return;
+    if (state.replace && state.pendingOp === null) state.current = formatNumber(-currentNumber());
+    else if (state.replace) { state.current = '-0'; state.replace = false; }
+    else if (state.current.charAt(0) === '-') state.current = state.current.slice(1);
+    else state.current = '-' + state.current;
+    render();
+  }
+  function clearAll() {
+    state.current = '0'; state.accumulator = null; state.pendingOp = null;
+    state.replace = true; state.lastOp = null; state.lastOperand = null; state.error = false;
+    render();
+  }
+  function clearEntry() {
+    if (state.error) { clearAll(); return; }
+    state.current = '0'; state.replace = true; render();
+  }
+  function backspace() {
+    if (state.error) { clearAll(); return; }
+    if (state.replace) return;
+    state.current = state.current.length > 1 ? state.current.slice(0, -1) : '0';
+    if (state.current === '-' || state.current === '') state.current = '0';
+    render();
+  }
+  function memoryValue() {
+    if (state.error) return 0;
+    return currentNumber();
+  }
+  function press(key) {
+    key = String(key);
+    if (/^[0-9]$/.test(key)) return inputDigit(key);
+    if (key === '.') return inputDot();
+    if (key === '+' || key === '-' || key === '*' || key === '/') return setOperator(key);
+    if (key === '=' || key === 'Enter') return equals();
+    if (key === 'C' || key === 'Escape') return clearAll();
+    if (key === 'CE') return clearEntry();
+    if (key === 'BACK' || key === 'Backspace') return backspace();
+    if (key === '%') return percent();
+    if (key === 'SQRT') return sqrt();
+    if (key === 'SIGN') return sign();
+    if (key === 'INV') return inverse();
+    if (key === 'MC') { state.memory = 0; return render(); }
+    if (key === 'MR') { state.current = formatNumber(state.memory); state.replace = false; return render(); }
+    if (key === 'M+') { state.memory += memoryValue(); return render(); }
+    if (key === 'M-') { state.memory -= memoryValue(); return render(); }
+    throw new Error('unknown key: ' + key);
+  }
+
+  // ── published actions ───────────────────────────────────────────────────
+  var ACTIONS = [
+    { name: 'press', args: { key: 'string' }, effect: 'write', agent: true },
+    { name: 'clear', args: {}, effect: 'write', agent: true }
+  ];
+  var lastPublish = '';
+  function publish() {
+    if (!framed) return;
+    var payload = {
+      state: { display: state.error ? 'Error' : displayText(), pendingOp: state.pendingOp, memory: state.memory, error: state.error },
+      actions: ACTIONS
+    };
+    var json = JSON.stringify(payload);
+    if (json === lastPublish) return;
+    lastPublish = json;
+    call('app.publish', payload).catch(function () {});
+  }
+  function doAction(action, args) {
+    if (action === 'press') {
+      if (typeof args.key !== 'string' && typeof args.key !== 'number') throw new Error('key required');
+      press(String(args.key));
+      return { display: displayEl.textContent };
+    }
+    if (action === 'clear') { clearAll(); return { display: displayEl.textContent }; }
+    throw new Error('unknown action: ' + action);
+  }
+  function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
+    function err(e) { call('app.reply', { re: re, ok: false, error: String(e && e.message || e) }).catch(function () {}); }
+    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+  }
+
+  document.getElementById('keys').addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-key]');
+    if (!btn) return;
+    try { press(btn.dataset.key); } catch (err) { /* invalid key ignored */ }
+    if (framed) call('app.human', { action: 'press' }).catch(function () {});
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var key = e.key;
+    if (/^[0-9]$/.test(key)) { e.preventDefault(); press(key); }
+    else if (key === '.') { e.preventDefault(); press('.'); }
+    else if (key === '+' || key === '-' || key === '*' || key === '/') { e.preventDefault(); press(key); }
+    else if (key === 'Enter' || key === '=') { e.preventDefault(); press('='); }
+    else if (key === 'Escape') { e.preventDefault(); press('C'); }
+    else if (key === 'Backspace') { e.preventDefault(); press('BACK'); }
+    else if (key === '%') { e.preventDefault(); press('%'); }
+  });
+  render();
+})();
+</script>
+</body>
+</html>

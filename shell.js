@@ -2934,6 +2934,25 @@ var OPS = {
     for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(pre) === 0) out.push(k.slice(pre.length)); }
     return out;
   },
+  'files.get': function () {
+    var raw = localStorage.getItem('airis.files.v1');
+    if (raw == null) return null;
+    try { var v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch (e) { return null; }
+  },
+  'files.set': function (id, a) {
+    if (typeof a.base !== 'number' || !isFinite(a.base) || a.base < 0) throw new Error('base revision required');
+    if (!a.store || typeof a.store !== 'object' || Array.isArray(a.store)) throw new Error('store object required');
+    var raw = localStorage.getItem('airis.files.v1'), cur = null;
+    if (raw != null) { try { cur = JSON.parse(raw); } catch (e) { cur = null; } }
+    var curRev = cur && typeof cur.rev === 'number' ? cur.rev : 0;
+    if (a.base !== curRev) return { ok: false, error: 'conflict', rev: curRev, store: cur };
+    var next = JSON.parse(JSON.stringify(a.store));
+    next.rev = curRev + 1;
+    try { localStorage.setItem('airis.files.v1', JSON.stringify(next)); }
+    catch (e) { return { ok: false, error: 'quota' }; }
+    broadcast({ event: 'files', rev: next.rev }, 'files');
+    return { ok: true, rev: next.rev };
+  },
   'secret.has': function (id, a) { return localStorage.getItem(secretKey(id, a.name)) != null; },
   'secret.set': function (id, a) {
     if (typeof a.value !== 'string' || !a.value) throw new Error('empty secret');

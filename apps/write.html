@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Write — Airis OS</title>
+<!--
+  Shared file store — airis.files.v1
+  Code apps have an opaque origin, so no localStorage; the shell exposes
+  localStorage key "airis.files.v1" through bridge ops files.get / files.set
+  (capability "files"), compare-and-swap on rev. Shared by filemanager,
+  notepad, write, paint and calendar.
+  Shape: { rev, seeded, folders: {path:{path,name,created,modified}},
+           files: {path:{path,name,type,size,created,modified,content}},
+           launch: null|{app,path,at} }
+  Write stores formatted documents as type "write" with HTML content.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #fffaf6;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fffaf6;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg);
+  }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 5px; align-items: center;
+    padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border); flex: none;
+  }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 3px; }
+  button {
+    min-height: 32px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--strong); background: var(--elev); color: var(--fg);
+    font: 600 12.5px/1 var(--font);
+  }
+  button:hover { border-color: var(--control); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.08); }
+  button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+  button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .sheet { flex: 1; min-height: 0; overflow: auto; padding: 18px; background: var(--field); }
+  #editor {
+    min-height: 100%; max-width: 760px; margin: 0 auto; padding: 26px 30px;
+    background: white; color: #1a1216; border: 1px solid rgba(80,40,30,.16);
+    border-radius: 6px; box-shadow: 0 8px 26px rgba(0,0,0,.16);
+    font: 15px/1.65 Georgia, "Times New Roman", serif; outline: none;
+  }
+  #editor:focus { border-color: var(--accent); }
+  #editor h1 { font-size: 26px; margin: .4em 0 .45em; }
+  #editor h2 { font-size: 20px; margin: .6em 0 .4em; }
+  #editor p { margin: 0 0 .7em; }
+  #editor ul, #editor ol { margin: .4em 0 .8em; padding-left: 1.6em; }
+  .statusbar {
+    display: flex; gap: 14px; padding: 6px 12px; background: var(--surface);
+    border-top: 1px solid var(--border); color: var(--muted); font-size: 11.5px; flex: none;
+  }
+  .statusbar b { color: var(--fg2); }
+  .dirty { color: var(--gold) !important; }
+  .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.5); display: grid; place-items: center; padding: 18px; }
+  .overlay[hidden] { display: none; }
+  .dialog {
+    width: min(460px, 100%); max-height: min(78vh, 560px); display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--strong); border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); overflow: hidden;
+  }
+  .dialog header { padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 600; }
+  .dialog .body { padding: 12px 14px; overflow: auto; display: grid; gap: 8px; }
+  .dialog .body p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .dialog .body input {
+    width: 100%; min-height: 34px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
+  }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+    padding: 9px 10px; border-radius: 8px; text-align: left; cursor: pointer;
+    border: 1px solid var(--border); background: var(--elev); color: var(--fg);
+  }
+  .file-row:hover { border-color: var(--accent); }
+  .file-row span:last-child { color: var(--muted); font-size: 11px; flex: none; }
+</style>
+</head>
+<body>
+  <div class="toolbar" role="toolbar" aria-label="Formatting">
+    <button id="newBtn" type="button">New</button>
+    <button id="openBtn" type="button">Open…</button>
+    <button id="saveBtn" type="button" class="primary">Save</button>
+    <button id="saveAsBtn" type="button">Save As…</button>
+    <span class="sep"></span>
+    <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button type="button" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+    <span class="sep"></span>
+    <button type="button" data-cmd="h1" title="Heading 1">H1</button>
+    <button type="button" data-cmd="h2" title="Heading 2">H2</button>
+    <button type="button" data-cmd="p" title="Paragraph">¶</button>
+    <span class="sep"></span>
+    <button type="button" data-cmd="ul" title="Bulleted list">• List</button>
+    <button type="button" data-cmd="ol" title="Numbered list">1. List</button>
+    <span class="sep"></span>
+    <button type="button" data-cmd="left" title="Align left">⇤</button>
+    <button type="button" data-cmd="center" title="Align centre">↔</button>
+    <button type="button" data-cmd="right" title="Align right">⇥</button>
+  </div>
+  <div class="sheet">
+    <div id="editor" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Document"><p><br></p></div>
+  </div>
+  <div class="statusbar">
+    <span><b id="pathLabel">Untitled</b></span>
+    <span id="dirtyLabel"></span>
+    <span style="flex:1"></span>
+    <span id="countLabel">0 words</span>
+  </div>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <header id="dlgTitle"></header>
+      <div class="body" id="dlgBody"></div>
+      <div class="actions" id="dlgActions"></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var APP_ID = 'write';
+  var framed = window.parent !== window;
+  var seq = 0, pending = {};
+  function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'theme') { setTheme(d.theme); return; }
+    if (d.event === 'act') { handleAct(d); return; }
+    if (d.event === 'files') { onStoreBroadcast(); return; }
+    var p = pending[d.re]; if (!p) return;
+    delete pending[d.re]; clearTimeout(p.timer);
+    if (d.ok) p.resolve(d.value); else p.reject(new Error(d.error || 'bridge error'));
+  });
+  function call(op, args, ms) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () { delete pending[id]; reject(new Error('Bridge timed out')); }, ms || 8000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+
+  // ── shared file store ───────────────────────────────────────────────────
+  var storeCache = null;
+  function emptyStore() { return { rev: 0, seeded: false, folders: {}, files: {}, launch: null }; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function byteLength(s) { return new TextEncoder().encode(String(s)).length; }
+  function dirname(p) { var i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+  function basename(p) { return p.slice(p.lastIndexOf('/') + 1); }
+  function normPath(p) {
+    p = String(p || '').trim().replace(/\\/g, '/');
+    if (!p) return '';
+    if (p.charAt(0) !== '/') p = '/' + p;
+    p = p.replace(/\/+/g, '/');
+    if (p.length > 1) p = p.replace(/\/+$/, '');
+    if (p.split('/').some(function (part) { return part === '..' || part === '.'; })) return '';
+    return p;
+  }
+  function ensureParents(store, path) {
+    var dir = dirname(path), now = Date.now();
+    if (dir === '/') return;
+    var cur = '';
+    dir.split('/').filter(Boolean).forEach(function (part) {
+      cur += '/' + part;
+      if (!store.folders[cur]) store.folders[cur] = { path: cur, name: part, created: now, modified: now };
+    });
+  }
+  function readStore() {
+    return call('files.get', {}).then(function (s) {
+      storeCache = s && typeof s === 'object' ? s : emptyStore();
+      if (!storeCache.folders) storeCache.folders = {};
+      if (!storeCache.files) storeCache.files = {};
+      return storeCache;
+    });
+  }
+  function transact(mutator) {
+    var tries = 0;
+    function attempt() {
+      return readStore().then(function (cur) {
+        var copy = clone(cur);
+        var out = mutator(copy, cur);
+        copy.rev = cur.rev || 0;
+        return call('files.set', { base: cur.rev || 0, store: copy }).then(function (res) {
+          if (res && res.ok) { copy.rev = res.rev; storeCache = copy; return out; }
+          if (res && res.error === 'conflict' && ++tries < 4) {
+            if (res.store) storeCache = res.store;
+            return attempt();
+          }
+          throw new Error((res && res.error) || 'save failed');
+        });
+      });
+    }
+    return attempt();
+  }
+  var STORE_CHAIN = Promise.resolve();
+  function boot() {
+    return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
+      .then(readStore).then(checkLaunch).then(refreshStatus);
+  }
+  var lastLaunchAt = 0;
+  function onStoreBroadcast() {
+    STORE_CHAIN = STORE_CHAIN.then(function () {
+      return readStore().then(checkLaunch).catch(function () {});
+    });
+  }
+  function checkLaunch() {
+    var l = storeCache && storeCache.launch;
+    if (!l || l.app !== APP_ID || l.at <= lastLaunchAt) return Promise.resolve(false);
+    lastLaunchAt = l.at;
+    return transact(function (s) { if (s.launch && s.launch.at === l.at) s.launch = null; })
+      .then(function () { return openPath(l.path, true); }).then(function () { return true; }, function () { return false; });
+  }
+  function fileEntry(path, content, existing, now) {
+    return {
+      path: path, name: basename(path), type: 'write',
+      size: byteLength(content), created: existing ? existing.created : now, modified: now,
+      content: content
+    };
+  }
+
+  // ── editor ──────────────────────────────────────────────────────────────
+  var editor = document.getElementById('editor');
+  var pathLabel = document.getElementById('pathLabel');
+  var dirtyLabel = document.getElementById('dirtyLabel');
+  var countLabel = document.getElementById('countLabel');
+  var overlay = document.getElementById('overlay');
+  var dlgTitle = document.getElementById('dlgTitle');
+  var dlgBody = document.getElementById('dlgBody');
+  var dlgActions = document.getElementById('dlgActions');
+  var currentPath = null;
+  var baseline = '';
+
+  function sanitizeHtml(html) {
+    var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    doc.querySelectorAll('script,style,iframe,object,embed,link,meta,form').forEach(function (n) { n.remove(); });
+    doc.querySelectorAll('*').forEach(function (el) {
+      Array.from(el.attributes).forEach(function (a) {
+        if (/^on/i.test(a.name)) el.removeAttribute(a.name);
+        if ((a.name === 'href' || a.name === 'src') && /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+      });
+    });
+    return doc.body.innerHTML || '<p></p>';
+  }
+  function emptyDocHtml() { return sanitizeHtml('<p><br></p>'); }
+  function cleanEditorHtml() { return sanitizeHtml(editor.innerHTML); }
+  function dirty() { return currentPath === null ? cleanEditorHtml() !== baseline : cleanEditorHtml() !== baseline; }
+  function wordCount() {
+    var t = (editor.textContent || '').trim();
+    return t ? t.split(/\s+/).length : 0;
+  }
+  function refreshStatus() {
+    pathLabel.textContent = currentPath || 'Untitled';
+    dirtyLabel.textContent = dirty() ? '● unsaved' : '';
+    dirtyLabel.className = dirty() ? 'dirty' : '';
+    countLabel.textContent = wordCount() + ' words';
+    publish();
+  }
+  function closeDialog() { overlay.hidden = true; dlgBody.replaceChildren(); dlgActions.replaceChildren(); }
+  function openDialog(title, build, actions) {
+    dlgTitle.textContent = title;
+    dlgBody.replaceChildren(); dlgActions.replaceChildren();
+    build(dlgBody);
+    actions.forEach(function (a) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = a.label;
+      if (a.primary) b.className = 'primary';
+      b.addEventListener('click', a.onClick);
+      dlgActions.appendChild(b);
+    });
+    overlay.hidden = false;
+    var first = dlgBody.querySelector('input');
+    if (first) { first.focus(); first.select(); }
+  }
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDialog(); });
+  function promptPath(title, initial, onOk) {
+    var input = document.createElement('input');
+    input.type = 'text'; input.value = initial; input.setAttribute('aria-label', 'Document path');
+    openDialog(title, function (body) {
+      var p = document.createElement('p'); p.textContent = 'Use a path in the shared store, e.g. /Documents/Letter.wri';
+      body.append(p, input);
+    }, [
+      { label: 'Cancel', onClick: closeDialog },
+      { label: 'OK', primary: true, onClick: function () {
+        var path = normPath(input.value);
+        if (!path || path === '/') { input.focus(); return; }
+        closeDialog();
+        Promise.resolve(onOk(path)).catch(function (e) { flash(e.message || String(e)); });
+      } }
+    ]);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); dlgActions.querySelector('.primary').click(); } });
+  }
+  var flashTimer = 0;
+  function flash(msg) {
+    dirtyLabel.textContent = msg;
+    dirtyLabel.className = 'dirty';
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(refreshStatus, 2400);
+  }
+  function resetEditor() {
+    currentPath = null; baseline = emptyDocHtml();
+    editor.innerHTML = '<p><br></p>';
+    editor.focus(); refreshStatus();
+  }
+  function openPath(path, force) {
+    path = normPath(path);
+    return readStore().then(function (store) {
+      var f = store.files[path];
+      if (!f) throw new Error('file not found: ' + path);
+      if (f.type !== 'write' && f.type !== 'text') throw new Error('not a document: ' + path);
+      if (dirty() && !force && !window.confirm('Discard unsaved changes?')) return false;
+      currentPath = path;
+      baseline = sanitizeHtml(f.content);
+      editor.innerHTML = baseline;
+      refreshStatus();
+      return true;
+    });
+  }
+  function saveTo(path) {
+    path = normPath(path);
+    if (!path || path === '/') return Promise.reject(new Error('path required'));
+    var html = cleanEditorHtml();
+    return transact(function (s) {
+      ensureParents(s, path);
+      var now = Date.now();
+      s.files[path] = fileEntry(path, html, s.files[path], now);
+      if (s.folders[dirname(path)]) s.folders[dirname(path)].modified = now;
+    }).then(function () {
+      currentPath = path; baseline = html; refreshStatus();
+      return { path: path, size: storeCache.files[path].size };
+    });
+  }
+  function save() { return currentPath ? saveTo(currentPath) : saveAs(); }
+  function saveAs() {
+    return new Promise(function (resolve, reject) {
+      promptPath('Save As', currentPath || '/Documents/Untitled.wri', function (path) {
+        saveTo(path).then(resolve, reject);
+      });
+    });
+  }
+  function openDialogFiles() {
+    var store = storeCache || emptyStore();
+    var files = Object.keys(store.files).map(function (k) { return store.files[k]; })
+      .filter(function (f) { return f.type === 'write'; })
+      .sort(function (a, b) { return a.path.localeCompare(b.path); });
+    openDialog('Open document', function (body) {
+      if (!files.length) { var p = document.createElement('p'); p.textContent = 'No documents yet. Save one first.'; body.appendChild(p); return; }
+      files.forEach(function (f) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'file-row'; b.dataset.path = f.path;
+        var n = document.createElement('span'); n.textContent = f.path;
+        var m = document.createElement('span'); m.textContent = f.size + ' B';
+        b.append(n, m);
+        b.addEventListener('click', function () { closeDialog(); openPath(f.path).catch(function (e) { flash(e.message); }); });
+        body.appendChild(b);
+      });
+    }, [{ label: 'Cancel', onClick: closeDialog }]);
+  }
+
+  document.getElementById('newBtn').addEventListener('click', function () {
+    if (dirty() && !window.confirm('Discard unsaved changes?')) return;
+    resetEditor();
+  });
+  document.getElementById('openBtn').addEventListener('click', function () { readStore().then(openDialogFiles).catch(function (e) { flash(e.message); }); });
+  document.getElementById('saveBtn').addEventListener('click', function () { save().catch(function (e) { flash(e.message); }); });
+  document.getElementById('saveAsBtn').addEventListener('click', function () { saveAs().catch(function (e) { flash(e.message); }); });
+  editor.addEventListener('input', refreshStatus);
+  editor.addEventListener('keyup', refreshStatus);
+  editor.addEventListener('mouseup', refreshStatus);
+  document.querySelectorAll('[data-cmd]').forEach(function (btn) {
+    btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    btn.addEventListener('click', function () {
+      var cmd = btn.dataset.cmd;
+      editor.focus();
+      try {
+        if (cmd === 'bold' || cmd === 'italic' || cmd === 'underline') document.execCommand(cmd, false, null);
+        else if (cmd === 'h1' || cmd === 'h2' || cmd === 'p') document.execCommand('formatBlock', false, cmd.toUpperCase());
+        else if (cmd === 'ul') document.execCommand('insertUnorderedList', false, null);
+        else if (cmd === 'ol') document.execCommand('insertOrderedList', false, null);
+        else if (cmd === 'left') document.execCommand('justifyLeft', false, null);
+        else if (cmd === 'center') document.execCommand('justifyCenter', false, null);
+        else if (cmd === 'right') document.execCommand('justifyRight', false, null);
+      } catch (e) { flash('formatting unavailable'); }
+      refreshStatus();
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (e.shiftKey) saveAs().catch(function (err) { flash(err.message); });
+      else save().catch(function (err) { flash(err.message); });
+    }
+  });
+
+  // ── published actions ───────────────────────────────────────────────────
+  var ACTIONS = [
+    { name: 'new', args: {}, effect: 'write', agent: true },
+    { name: 'open', args: { path: 'string' }, effect: 'read', agent: true },
+    { name: 'save', args: { path: 'string', html: 'string' }, effect: 'write', agent: true },
+    { name: 'list', args: {}, effect: 'read', agent: true }
+  ];
+  var lastPublish = '';
+  function publish() {
+    if (!framed) return;
+    var payload = {
+      state: {
+        path: currentPath, dirty: dirty(), words: wordCount(),
+        preview: (editor.textContent || '').slice(0, 300)
+      },
+      actions: ACTIONS
+    };
+    var json = JSON.stringify(payload);
+    if (json === lastPublish) return;
+    lastPublish = json;
+    call('app.publish', payload).catch(function () {});
+  }
+  function doAction(action, args) {
+    if (action === 'new') { resetEditor(); return { path: null }; }
+    if (action === 'open') {
+      if (typeof args.path !== 'string') throw new Error('path required');
+      return openPath(args.path, true).then(function () { return { path: currentPath }; });
+    }
+    if (action === 'save') {
+      if (args.html !== undefined) {
+        if (typeof args.html !== 'string') throw new Error('html must be a string');
+        var clean = sanitizeHtml(args.html);
+        editor.innerHTML = clean; baseline = clean;
+      }
+      var path = args.path || currentPath;
+      if (!path) throw new Error('path required for a new document');
+      return saveTo(path);
+    }
+    if (action === 'list') {
+      return readStore().then(function (store) {
+        return { files: Object.keys(store.files).map(function (k) { return store.files[k]; })
+          .filter(function (f) { return f.type === 'write'; }).map(function (f) { return { path: f.path, size: f.size, modified: f.modified }; }) };
+      });
+    }
+    throw new Error('unknown action: ' + action);
+  }
+  function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
+    function err(e) { call('app.reply', { re: re, ok: false, error: String(e && e.message || e) }).catch(function () {}); }
+    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+  }
+
+  baseline = emptyDocHtml();
+  boot().catch(function (e) { flash(e.message || String(e)); });
+})();
+</script>
+</body>
+</html>
