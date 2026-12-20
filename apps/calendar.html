@@ -103,9 +103,19 @@
   .editor .actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 2px; }
   .editor .hint { font-size: 11px; color: var(--muted); margin: 0; }
   @media (max-width: 560px) {
-    .layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-    .grid { grid-template-rows: repeat(6, minmax(42px, 1fr)); }
-    .editor { border-left: 0; border-top: 1px solid var(--border); max-height: 44%; }
+    .topbar { gap: 5px; padding: 8px 10px; }
+    .topbar h1 { min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar button { flex: none; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+    .layout { display: flex; flex-direction: column; overflow: auto; }
+    .calendar-pane { flex: none; }
+    .grid { flex: none; grid-template-rows: repeat(6, minmax(44px, auto)); }
+    .day { min-height: 44px; }
+    .day .events { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+    .chip { min-width: 0; max-width: 100%; padding: 2px 4px; font-size: 11px; }
+    .editor { flex: none; border-left: 0; border-top: 1px solid var(--border); max-height: none; overflow: visible; }
+  }
+  @media (pointer: coarse) {
+    .editor input, .editor textarea { font-size: 16px; }
   }
 </style>
 </head>
@@ -460,10 +470,11 @@
   });
   saveBtn.addEventListener('click', function () {
     var ev = { title: titleInput.value, date: selectedDate, time: timeInput.value, notes: notesInput.value };
+    var isNew = !editingPath;
     var p = editingPath ? updateEvent(editingPath, ev) : addEvent(ev);
     p.then(function () {
       statusHint.textContent = 'Saved ' + editingPath;
-      if (framed) call('app.human', { action: editingPath ? 'update' : 'add' }).catch(function () {});
+      if (framed) call('app.human', { action: isNew ? 'add' : 'update' }).catch(function () {});
     }).catch(function (e) { statusHint.textContent = e.message || String(e); });
   });
   document.getElementById('newEventBtn').addEventListener('click', function () {

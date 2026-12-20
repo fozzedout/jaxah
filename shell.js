@@ -181,9 +181,13 @@ function slopeOn() {
 function slopeDims() {
   if (isPhone()) {
     var stage = $('stage');
-    return S.phonePlane(stage ? stage.clientWidth : wins.clientWidth, wins.clientHeight);
+    return S.phonePlane(stage ? stage.clientWidth : wins.clientWidth, wins.clientHeight, S.slopeOccupied(slope));
   }
   return { width: wins.clientWidth, height: wins.clientHeight };
+}
+/** Cache key for the phone plane: a change of centre or span refits the view. */
+function planeKey(d) {
+  return d.centre + ':' + d.span;
 }
 /** Record attention to a window when it is not already the most recently attended one. */
 function attendSlope(id) {
@@ -308,6 +312,8 @@ function putSlope(el, p, lifted) {
   el.style.height = h + 'px';
   el.style.setProperty('--room-w', p.width + 'px');
   el.style.setProperty('--room-h', p.height + 'px');
+  el.style.setProperty('--vtitle-w', (S.STRIP / sc - 1) + 'px');
+  el.style.setProperty('--vtitle-inv', String(1 / sc));
   if (isPhone()) {
     var left = p.x - (w * sc) / 2;
     var top = p.y - (h * sc) / 2;
@@ -372,6 +378,7 @@ function clearSlopeChrome(el) {
   for (var i = el.children.length - 1; i >= 0; i--) {
     var c = el.children[i];
     if (c.classList.contains('slope-head') || c.classList.contains('slope-edge') ||
+        c.classList.contains('slope-vtitle') ||
         c.classList.contains('slope-icon') || c.classList.contains('slope-icon-close')) {
       el.removeChild(c);
     }
@@ -476,6 +483,10 @@ function renderSlopeChrome(id, el, mode) {
     });
   });
   el.insertBefore(head, el.firstChild);
+  if (mode === 'slope') {
+    var vtitle = chromeNode('<div class="slope-vtitle" aria-hidden="true"><span>' + esc(text) + '</span></div>');
+    el.insertBefore(vtitle, el.firstChild);
+  }
   if (mode === 'flat' && !full) {
     SLOPE_EDGES.forEach(function (e) {
       var handle = document.createElement('div');
@@ -516,6 +527,9 @@ function setPan(px, t) {
   if (stage) {
     stage.style.setProperty('--pan', px + 'px');
     stage.setAttribute('data-pan', String(Math.round(px)));
+    var pd = phonePlaneNow();
+    if (pd && Math.abs(px - pd.centre) < 0.5) stage.setAttribute('data-rest', '');
+    else stage.removeAttribute('data-rest');
   }
   if (typeof t === 'number') rkView.t = Math.max(-1, Math.min(1, t));
   else {
@@ -552,7 +566,7 @@ function applyViewT(t, d) {
   if (!d) d = phonePlaneNow();
   if (!d) return;
   rkView.t = Math.max(-1, Math.min(1, t));
-  phoneCentre = d.centre;
+  phoneCentre = planeKey(d);
   setPan(S.rockerView(rkView.t, d), rkView.t);
 }
 function viewReducedMotion() {
@@ -672,9 +686,9 @@ function carryRollTick(now, c) {
         next = centre;
         c.detentLocked = true;
       }
-      next = Math.max(0, Math.min(2 * centre, next));
+      next = Math.max(0, Math.min(d.span, next));
       if (next !== prev) {
-        phoneCentre = centre;
+        phoneCentre = planeKey(d);
         rkView.t = S.viewToRocker(next, d);
         setPan(next, rkView.t);
       }
@@ -749,7 +763,15 @@ function initRocker() {
         if (rockerTrack.hasPointerCapture && g.pointerId != null && rockerTrack.hasPointerCapture(g.pointerId)) {
           try { rockerTrack.releasePointerCapture(g.pointerId); } catch (e) {}
         }
-        if (isPhone() && phonePlaneNow()) viewStartHold();
+        if (isPhone() && phonePlaneNow()) {
+          // Released with the thumb still covering the track centre: snap straight to centre.
+          if (Math.abs(rkView.t) < S.rockerDeadZone(rockerTrack.clientWidth, rkThumb ? rkThumb.offsetWidth : 56)) {
+            viewStopHold();
+            viewSpringTo(0);
+          } else {
+            viewStartHold();
+          }
+        }
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', end);
@@ -771,6 +793,61 @@ function initRocker() {
   }
   window.addEventListener('pointerup', stageHoldReleased, true);
   window.addEventListener('pointercancel', stageHoldReleased, true);
+}
+/** Drag the bare phone stage sideways to roll the view; vertical moves belong to the page. */
+function initStageDrag() {
+  var stage = $('stage');
+  if (!stage) return;
+  stage.addEventListener('pointerdown', function (ev) {
+    if (!isPhone() || ev.button !== 0 || rkView.dragging || slopeGesture) return;
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    if (target.closest('.window, #presence-bob, #rocker')) return;
+    if (target !== stage && target !== wins && !target.closest('.slope-ground')) return;
+    if (!phonePlaneNow()) return;
+    var g = { pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, startPan: pan, drag: false };
+    var move, end;
+    var cleanup = function () {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      window.removeEventListener('lostpointercapture', end);
+      if (rkView.dragging === g) rkView.dragging = null;
+      if (stage.hasPointerCapture && g.pointerId != null && stage.hasPointerCapture(g.pointerId)) {
+        try { stage.releasePointerCapture(g.pointerId); } catch (e) {}
+      }
+    };
+    move = function (me) {
+      if (me.pointerId != null && g.pointerId != null && me.pointerId !== g.pointerId) return;
+      if (!isPhone() || !phonePlaneNow()) { cleanup(); return; }
+      var dx = me.clientX - g.startX, dy = me.clientY - g.startY;
+      if (!g.drag) {
+        if (Math.hypot(dx, dy) < 8) return;
+        if (Math.abs(dx) <= Math.abs(dy)) { cleanup(); return; }
+        g.drag = true;
+        rkView.dragging = g;
+        viewStopHold();
+        viewStopSpring();
+        if (stage.setPointerCapture && g.pointerId != null) {
+          try { stage.setPointerCapture(g.pointerId); } catch (e) {}
+        }
+      }
+      var d = phonePlaneNow();
+      if (!d) { cleanup(); return; }
+      var next = Math.max(0, Math.min(d.span, g.startPan - dx));
+      applyViewT(S.viewToRocker(next, d), d);
+    };
+    end = function (me) {
+      if (me.pointerId != null && g.pointerId != null && me.pointerId !== g.pointerId) return;
+      var dragged = g.drag;
+      cleanup();
+      if (dragged && isPhone() && phonePlaneNow()) viewStartHold();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    window.addEventListener('lostpointercapture', end);
+  });
 }
 function normalisePhone() {
   var changed = false;
@@ -799,8 +876,9 @@ function paintSlope(state, held) {
   if (isPhone()) {
     syncSlopeAttrs();
     var plane = slopeDims();
-    if (phoneCentre !== plane.centre) {
-      phoneCentre = plane.centre;
+    var key = planeKey(plane);
+    if (phoneCentre !== key) {
+      phoneCentre = key;
       applyViewT(rkView.t, plane);
     }
   }
@@ -815,8 +893,10 @@ function paintSlope(state, held) {
     var el = winEl(id);
     if (!el) return;
     var p = held && id === held.id ? held.at : places[id];
-    if (!p) { el.style.visibility = ''; return; }
+    if (!p) { el.style.visibility = ''; el.removeAttribute('data-side'); return; }
     putSlope(el, p, !!(held && id === held.id));
+    if (isPhone() && p.mode === 'slope') el.setAttribute('data-side', p.x < dims.width / 2 ? 'L' : 'R');
+    else el.removeAttribute('data-side');
     el.style.visibility = state.full && state.full !== id ? 'hidden' : '';
     if (state.full === id) el.setAttribute('data-full', '');
     else el.removeAttribute('data-full');
@@ -852,10 +932,11 @@ function commitSlope(next, activeId) {
 }
 function resetSlopeWindowStyles(el) {
   el.removeAttribute('data-slope');
+  el.removeAttribute('data-side');
   el.removeAttribute('data-lifted');
   el.removeAttribute('data-full');
   el.style.removeProperty('visibility');
-  ['transform', '--room-w', '--room-h', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
+  ['transform', '--room-w', '--room-h', '--vtitle-w', '--vtitle-inv', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
     el.style.removeProperty(prop);
   });
   clearSlopeChrome(el);
@@ -3314,6 +3395,7 @@ function getJSON(u) {
   });
 }
 initRocker();
+initStageDrag();
 initProgramsWin();
 Promise.all([getJSON('./airis.contract.json'), getJSON('./manifest.json')])
   .then(function (both) { CONTRACT = both[0]; return boot(both[1]); })

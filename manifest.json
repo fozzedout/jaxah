@@ -447,7 +447,6 @@
       "version": "1",
       "install": "link",
       "preinstalled": true,
-      "launch": "standalone",
       "category": "Airis",
       "description": "What Airis OS is, how keys and data are handled, privacy and terms.",
       "size": "window",

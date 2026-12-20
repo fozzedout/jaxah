@@ -15,7 +15,7 @@
 <main id="main" class="wrap">
 <h1>Airis OS</h1>
 <p class="lede">A small desktop in your browser, shared by you and an agent.</p>
-<div class="actions"><a class="button" href="/">Open Airis OS</a><a href="/#app/session">Start a Session</a></div>
+<div class="actions"><a class="button" href="/" target="_blank" rel="noopener">Open Airis OS</a><a href="/#app/session" target="_blank" rel="noopener">Start a Session</a></div>
 <p class="muted">No account, no sign-up. Nothing to install.</p>
 <section id="what"><h2>What this is</h2>
 <p>Airis OS is a personal, open-source project that runs entirely in your browser at jaxah.com. It is a desktop of small apps. You and an agent act on the same surface through the same set of actions, and every action, whoever took it, is written to one visible Trail (human, agent, app or system). It is not a bank, a shop or a sign-in page: it has no accounts and no sign-in.</p></section>
@@ -23,15 +23,15 @@
 <li><strong>Session:</strong> a blank chat with a live agent. You bring your own API key (OpenCode Go, OpenRouter, or any OpenAI-compatible endpoint you choose, including one on your own machine). The key is stored in this browser only.</li>
 <li><strong>Apps that run sandboxed:</strong> each app runs in an isolated iframe with no access to the desktop, your keys or other apps; anything privileged goes through the shell, which checks what the app is allowed to do.</li>
 <li><strong>Install records:</strong> an installed app is a record kept in your browser, code included. Store lets you install, remove, export everything as one JSON file and import it again.</li>
-<li><strong>The terminal floor:</strong> a plain text terminal underneath the desktop with scripted, local replies. It keeps working even if the rest fails; press the backtick key, or open <a href="/?terminal=1">/?terminal=1</a>.</li>
+<li><strong>The terminal floor:</strong> a plain text terminal underneath the desktop with scripted, local replies. It keeps working even if the rest fails; press the backtick key, or open <a href="/?terminal=1" target="_blank" rel="noopener">/?terminal=1</a>.</li>
 <li><strong>Small apps and experiments already installed:</strong> Lexfall (word game), To Do, Persona, House, Desk, Fuel Calc, LSB Lab, JEB Gallery and others.</li>
 </ul></section>
 <section><h2>About keys</h2><p>You only need a key for Session. Other apps work without one. For OpenRouter and custom endpoints the browser talks to the provider directly. OpenCode Go does not accept direct browser calls, so this site relays those requests: your key passes through and is not logged or stored.</p><p><a href="/privacy">Full privacy &amp; terms</a></p></section>
-<section><h2>How it is built</h2><p>One Cloudflare Worker serves static files from a public repository. There is no database and no server-side storage: the Worker has none, on purpose. The rules for the whole site are published as data in <a href="/airis.contract.json">/airis.contract.json</a>.</p></section>
+<section><h2>How it is built</h2><p>One Cloudflare Worker serves static files from a public repository. There is no database and no server-side storage: the Worker has none, on purpose. The rules for the whole site are published as data in <a href="/airis.contract.json" target="_blank" rel="noopener">/airis.contract.json</a>.</p></section>
 </main>
 <footer><div class="wrap">
-<nav aria-label="Footer"><a href="/about">Home</a><a href="/privacy">Privacy &amp; terms</a><a href="/">Open Airis OS</a></nav>
-<p>Airis OS is a personal project by fozzedout. Source and contact: <a href="https://github.com/fozzedout/jaxah">github.com/fozzedout/jaxah</a>. <a href="https://github.com/fozzedout/jaxah/issues">Report a problem</a></p>
+<nav aria-label="Footer"><a href="/about">Home</a><a href="/privacy">Privacy &amp; terms</a><a href="/" target="_blank" rel="noopener">Open Airis OS</a></nav>
+<p>Airis OS is a personal project by fozzedout. Source and contact: <a href="https://github.com/fozzedout/jaxah" target="_blank" rel="noopener">github.com/fozzedout/jaxah</a>. <a href="https://github.com/fozzedout/jaxah/issues" target="_blank" rel="noopener">Report a problem</a></p>
 </div></footer>
 </body>
 </html>

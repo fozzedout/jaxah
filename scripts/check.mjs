@@ -108,7 +108,7 @@ ok(/href="\/"/.test(aboutPage) && /href="\/privacy"/.test(aboutPage), 'about lin
 ok(/diagnostic/i.test(privacyPage) && /href="https:\/\/github\.com\/fozzedout\/jaxah\/issues"/.test(privacyPage), 'privacy mentions diagnostics and links to issues');
 const hint = idx.match(/<div\s+id="term-hint"[^>]*>([\s\S]*?)<\/div>/i)?.[1] || '';
 ok(/href="\/about"/.test(hint) && /href="\/privacy"/.test(hint), 'terminal hint links to about and privacy');
-ok(M.apps.some((a) => a.id === 'about' && a.install === 'link' && a.launch === 'standalone' && a.url === 'about.html'), 'manifest has standalone About link');
+ok(M.apps.some((a) => a.id === 'about' && a.install === 'link' && a.url === 'about.html' && a.launch !== 'standalone'), 'manifest has framed About link');
 const csp = (idx.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/) || [])[1];
 ok(csp === C.csp.shell, 'index.html CSP equals contract.csp.shell');
 const runExists = exists('run.html');
@@ -266,6 +266,7 @@ const phoneRule = (sel) => {
 };
 ok(rules(phoneBlock).some((r) => r.sel.split(',').map((x) => x.trim()).some((s) => /^(?:html\[data-rocker\]\s+)?#rocker$/.test(s)) && /(?:^|;)\s*display\s*:\s*flex\s*(?:;|$)/.test(r.body.trim())), 'phone #rocker gets display:flex');
 const stageRule = phoneRule('#stage') || '';
+ok(/(?:^|;)\s*touch-action\s*:\s*pan-y\s*(?:;|$)/.test(stageRule), 'phone #stage leaves vertical gestures to the page (touch-action: pan-y)');
 const insetDecl = stageRule.match(/(?:^|;)\s*inset\s*:\s*([^;]*)/)?.[1] || '';
 const topDecl = stageRule.match(/(?:^|;)\s*top\s*:\s*([^;]*)/)?.[1] || '';
 const bottomDecl = stageRule.match(/(?:^|;)\s*bottom\s*:\s*([^;]*)/)?.[1] || '';
@@ -283,6 +284,8 @@ for (const act of ['top', 'bottom', 'max', 'full']) {
   const hiders = phoneDisplayNone.filter((sel) => /\.slope-btn\b/.test(sel) && new RegExp('\\[data-act=["\']?' + act + '["\']?\\]').test(sel));
   ok(baseSlopeBtnDisplay.length > 0 && hiders.some((h) => baseSlopeBtnDisplay.every((b) => specGte(spec(h), spec(b)))), `phone head hides data-act="${act}" over the base .slope-btn display rule`);
 }
+const leftSlopeHead = phoneRule('.window[data-side="L"] .slope-head') || '';
+ok(/(?:^|;)\s*flex-direction\s*:\s*row-reverse\s*(?:;|$)/.test(leftSlopeHead), 'phone mirrors the left slope head at its inner edge');
 const cornerRule = phoneRule('.slope-corner') || '';
 ok(/(?:^|;)\s*position\s*:\s*fixed\s*(?:;|$)/.test(cornerRule) && /(?:^|;)\s*top\s*:[^;]*env\(\s*safe-area-inset-top\s*\)/.test(cornerRule), 'phone .slope-corner is fixed at the top safe-area inset');
 const cornerBg = [...cornerRule.matchAll(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]*)/gi)].map((m) => m[1].trim().toLowerCase());
@@ -295,6 +298,9 @@ const inlineCanvasRules = [...stripMedia(inlineStyle).matchAll(/#status-tint\s*\
 ok(inlineCanvasRules.length === 1, 'inline #status-tint paints --bg-canvas once outside any media query');
 ok(!/767\.98px/.test(inlineStyle), 'inline head style has no 767.98px media rule');
 ok(shell.includes('S.snapBackDue'), 'shell.js uses S.snapBackDue');
+ok(shell.includes('S.rockerDeadZone'), 'shell.js uses S.rockerDeadZone');
+ok(shell.includes('S.slopeOccupied'), 'shell.js uses S.slopeOccupied when sizing the phone plane');
+ok(/setAttribute\(\s*['"]data-side['"]/.test(shell) && /removeAttribute\(\s*['"]data-side['"]\)/.test(shell), 'shell.js sets and clears slope window data-side');
 ok(/\bsnapBackDue\s*,/.test(read('lib/slope.js')), 'lib/slope.js exports snapBackDue');
 const setThemeSrc = shell.slice(shell.indexOf('function setTheme(t)'), shell.indexOf('function toggleTheme()'));
 ok(/querySelector\(['"]meta\[name=["']theme-color["']\]['"]\)/.test(setThemeSrc) && /setAttribute\(['"]content['"],\s*bg\)/.test(setThemeSrc), 'setTheme queries theme-color meta and sets content');
