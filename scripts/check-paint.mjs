@@ -36,6 +36,27 @@ async function desktopTop(page, label) {
   ok(r.ground && r.programs, `${label}: slope ground and Program Manager are drawn`);
 }
 
+// Touch landscape on a notched phone: #stage is full-bleed left/right/bottom below the top
+// dead-zone floor (as the corner row is), the window layer and ground box keep out of the
+// notch and home indicator, and the ground's deep foot still paints to the screen edges.
+async function landscapeEdges(page, label, ins) {
+  const r = await page.evaluate(() => {
+    const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, bottom: b.bottom }; };
+    const feet = [...document.querySelectorAll('.slope-ground .slope-foot')].map(box);
+    const pm = document.querySelector('[data-slope-id="programs"]');
+    return { w: innerWidth, h: innerHeight, stage: box(document.getElementById('stage')), wins: box(document.getElementById('windows')),
+      ground: box(document.querySelector('.slope-ground')), feet, programs: box(pm), corner: box(document.querySelector('.slope-corner')) };
+  });
+  const near = (a, b) => a != null && Math.abs(a - b) < 0.5;
+  ok(r.stage && near(r.stage.left, 0) && near(r.stage.right, r.w) && near(r.stage.bottom, r.h), `${label}: #stage is full-bleed left, right and bottom: ${JSON.stringify(r.stage)}`);
+  ok(r.stage && r.stage.top >= Math.max(20, ins.top) - 0.5, `${label}: #stage keeps the top dead-zone floor (${r.stage?.top})`);
+  ok(r.corner && near(r.corner.right, r.w), `${label}: corner row reaches the right edge`);
+  ok(r.wins && near(r.wins.left, ins.left) && near(r.wins.right, r.w - ins.right) && near(r.wins.bottom, r.h - ins.bottom), `${label}: window layer keeps out of the notch and home indicator: ${JSON.stringify(r.wins)}`);
+  ok(r.ground && r.wins && near(r.ground.left, r.wins.left) && near(r.ground.right, r.wins.right) && near(r.ground.bottom, r.wins.bottom), `${label}: ground geometry box matches the window layer`);
+  ok(r.feet.length === 2 && r.feet[0].left <= 0.5 && r.feet[1].right >= r.w - 0.5 && Math.min(r.feet[0].bottom, r.feet[1].bottom) >= r.h - 0.5, `${label}: slope foot paints to the left, right and bottom edges: ${JSON.stringify(r.feet)}`);
+  ok(r.programs && r.wins && r.programs.left >= r.wins.left - 0.5 && r.programs.right <= r.wins.right + 0.5 && r.programs.bottom <= r.wins.bottom + 0.5, `${label}: Program Manager inside the safe window layer: ${JSON.stringify(r.programs)}`);
+}
+
 async function phonePlane(page, label, inset) {
   const flat = await page.evaluate(() => {
     const tint = getComputedStyle(document.getElementById('status-tint'));
@@ -152,7 +173,7 @@ try {
     try {
       await context.addInitScript((value) => localStorage.setItem('airis-os.theme', value), theme);
       const page = await context.newPage(), cdp = await context.newCDPSession(page);
-      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: inset } });
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: typeof inset === 'object' ? inset : { top: inset } });
       await page.goto(base + '/', { waitUntil: 'load' });
       await page.waitForTimeout(1200);
       await run(page, cdp);
@@ -165,6 +186,10 @@ try {
   }
   await scenario('dark', 0, { viewport: { width: 1280, height: 800 } }, (page) => desktopTop(page, 'desktop'));
   await scenario('dark', 0, { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true }, (page) => desktopTop(page, 'landscape touch'));
+  for (const theme of ['dark', 'light']) {
+    const notch = { top: 0, left: 59, right: 59, bottom: 21 };
+    await scenario(theme, notch, { viewport: { width: 852, height: 393 }, hasTouch: true, isMobile: true }, (page) => landscapeEdges(page, `${theme} landscape touch edges`, notch));
+  }
   await scenario('dark', 0, { viewport: { width: 700, height: 390 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async (page) => {
     await phonePlane(page, 'phone landscape plane', 0);
   });

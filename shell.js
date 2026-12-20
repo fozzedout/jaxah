@@ -252,17 +252,23 @@ function drawSlopeGround() {
       fall.push('M' + left.concat(right).join('L'));
     })(i);
   }
+  // Lines run FOOT px past the bottom and solid foot rects sit past each side: outside the
+  // viewBox they are clipped away, except in touch landscape, where the ground is inset from
+  // the notch and home indicator and overflows so the plane still reaches the screen edges.
+  var FOOT = 160, low = height + FOOT;
   xs.forEach(function (d) {
-    fall.push('M' + d.toFixed(1) + ' 0V' + height, 'M' + (width - d).toFixed(1) + ' 0V' + height);
+    fall.push('M' + d.toFixed(1) + ' 0V' + low, 'M' + (width - d).toFixed(1) + ' 0V' + low);
   });
-  for (var lx = q + step; lx < width - q; lx += step) level.push('M' + lx.toFixed(1) + ' 0V' + height);
+  for (var lx = q + step; lx < width - q; lx += step) level.push('M' + lx.toFixed(1) + ' 0V' + low);
   slopeGround.innerHTML =
     '<defs><linearGradient id="slope-fall">' +
       '<stop offset="0" class="slope-deep"></stop>' +
       '<stop offset="1" class="slope-deep" stop-opacity="0"></stop>' +
     '</linearGradient></defs>' +
-    '<rect width="' + q + '" height="' + height + '" fill="url(#slope-fall)"></rect>' +
-    '<rect width="' + q + '" height="' + height + '" fill="url(#slope-fall)" transform="translate(' + width + ') scale(-1 1)"></rect>' +
+    '<rect width="' + q + '" height="' + low + '" fill="url(#slope-fall)"></rect>' +
+    '<rect width="' + q + '" height="' + low + '" fill="url(#slope-fall)" transform="translate(' + width + ') scale(-1 1)"></rect>' +
+    '<rect class="slope-foot" x="' + (-FOOT) + '" width="' + FOOT + '" height="' + low + '"></rect>' +
+    '<rect class="slope-foot" x="' + width + '" width="' + FOOT + '" height="' + low + '"></rect>' +
     '<path d="' + fall.join('') + '"></path>' +
     '<path d="' + level.join('') + '" opacity="0.45"></path>';
 }

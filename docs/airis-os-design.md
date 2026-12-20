@@ -158,9 +158,14 @@ no status bar, home tiles, dock or app sheets. The `.slope-corner` (summon,
 presence switch, trail) is a transparent top row below the top inset; the
 portrait/orb presence sits at that row's empty left end, never over the flat
 window. When a carry ends off centre the view springs back after the hold.
-Desktop (≥768px) and touch landscape at ≥768px are unchanged; in phone
-touch landscape the corner row and stage top use the
-`max(20px, env(safe-area-inset-top))` floor. Sandboxed app code cannot alter
+Desktop (≥768px) is unchanged; in phone touch landscape the corner row and
+stage top use the `max(20px, env(safe-area-inset-top))` floor. In touch
+landscape at ≥768px (an iPhone on its side) `#stage` keeps that top floor but
+is full-bleed left, right and bottom, as the corner row is; `#windows` and the
+`.slope-ground` box are inset by the left, right and bottom safe areas so no
+window sits under the notch or home indicator, and the ground overflows its
+box with a solid deep foot (`.slope-foot`) and lines run on to the bottom, so
+the plane is drawn to the screen edges. Sandboxed app code cannot alter
 these layers.
 
 Theme and last-app hints use best-effort `localStorage`. Reduced motion
