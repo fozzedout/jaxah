@@ -45,8 +45,9 @@ fallback. The orb is only a prompt marker, never her body.**
    when the shell script is missing, invalid, or throws, or the manifest
    cannot load. Its replies are a tiny scripted rule set, not live AI.
 3. **Orb / Halo (prompt marker only).** An eight-pixel breathing dot sits
-   inside the desktop corner's or the dock's Summon button. It identifies an invitation
-   to type; it does not represent Airis's body or float above apps. Colour
+   inside the corner Summon button (`#tb-summon`) at every width; there is no
+   dock. It identifies an invitation to type; it does not represent Airis's
+   body or float above apps. Colour
    can reflect local state (teal calm, amber attentive). The terminal has
    its own independent prompt dot. Reduced-motion settings stop breathing.
 
@@ -75,12 +76,14 @@ index.html — terminal visible by default; OS chrome hidden until ready
   functions or fetch the manifest. Its CSS is separate from shell styling.
   It owns `window.AirisTerminal`; the shell only signals `ready(apps)`,
   `show(reason)`, or `fail(reason)` through that small interface.
-- **Shell.** Owns OS chrome, focus, theming, the desktop focus slope and Program Manager, the phone dock,
-  app routing (`#app/<id>`), and sandbox creation. It reveals the OS only
+- **Shell.** Owns OS chrome, focus, theming, the focus slope (desktop and the
+  phone plane) and Program Manager, the phone rocker, app routing
+  (`#app/<id>`), and sandbox creation. It reveals the OS only
   after the manifest and initial rendering succeed. It ships no app code.
 - **Manifest (`manifest.json`).** The install database includes
   `{ id, name, title, icon, url, category, description }` plus size,
-  desktop/phone layout, pinning, and visibility hints. Empty, invalid, or
+  desktop layout and visibility hints (`phone` and `pinned` are legacy fields
+  the shell ignores). Empty, invalid, or
   unavailable manifests leave the terminal usable. Hidden dev apps remain
   discoverable through the terminal's app list.
 - **Apps.** Standalone pages loaded in
@@ -124,29 +127,53 @@ require the independent terminal runtime.
 ## 4. Desktop vs phone: one page, stable layers
 
 CSS switches at **768px**, with roomier desktop defaults at **1024px**.
-No separate builds or user-agent sniffing.
+No separate builds or user-agent sniffing. Both widths use the same pet
+focus-slope plane and Program Manager; phone portrait adds the rocker and
+the top corner row.
 
 | | Desktop (≥768px) | Phone (<768px) |
 |---|---|---|
-| Metaphor | The pet desktop's focus slope: a flat middle half, windows drawn smaller on the outer slopes, edge icons; Program Manager is the launcher | Home grid, one full-height app sheet at a time |
-| App area | The whole viewport; the shell's own buttons sit in the top-right corner, below which only edge icons go | App sheet covers the home status bar and dock; close reveals them |
-| Prompt marker | Small dot inside the corner Summon button | Small dot inside dock Summon button, behind an open app |
-| Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Dock button or shortcut, bottom-sheet palette, 5 app results |
+| Metaphor | The pet focus-slope plane: a flat middle half, windows drawn smaller on the outer slopes, edge icons; Program Manager is the launcher | The same pet focus-slope plane seen through a screen-wide window: `lib/slope.js` `phonePlane(screenW, height)` makes the flat the screen width and each slope 3/4 screen, with `PEEK` px of each slope showing at rest |
+| App area | The whole viewport; the shell's own buttons sit in the top-right corner, below which only edge icons go | The stage between the transparent top corner row and the bottom rocker; `phoneFocus` keeps one window on the flat filling it, the others go down the slopes and are reached by rolling the rocker and tapping them |
+| Prompt marker | Small dot inside the corner Summon button | Same small dot inside `#tb-summon` in the top corner row; there is no dock |
+| Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Same corner button or shortcut, bottom-sheet palette, 5 app results |
 | Terminal | Independent full-pane text input and replies | Same terminal, touch Send control |
 
-The windows container has one fixed stacking context above home-screen
-chrome (including the dock, markers, and Whisper Strip). Individual window
-focus changes only the order inside that container. Summon is above it in
-its own fixed layer, so repeated window focus cannot cover the palette.
-Desktop window geometry is the pet's focus slope (lib/slope.js, a port of
-the pet desktop's lib/slope.ts); its look and chrome are the pet's
-PetSlope.css and SlopeChrome, and Program Manager is its PetPrograms. Phone sheets
-fill their area even after resizing from desktop, and the dock cannot
-intercept taps in an app. Sandboxed app code cannot alter these layers.
+The windows container has one fixed stacking context above the slope plane
+(and, on phone, above the corner row and rocker). Individual window focus
+changes only the order inside that container. Summon is above it in its own
+fixed layer, so repeated window focus cannot cover the palette. Both widths
+use the pet's focus-slope geometry (`lib/slope.js`, a port of the pet
+desktop's `lib/slope.ts`); its look and chrome are the pet's PetSlope.css and
+SlopeChrome, and Program Manager is its PetPrograms. On the phone the same
+plane is panned by `--pan` on `#stage`; `#rocker` along the bottom is the
+view control (drag the track, tap an end, arrow keys move half a step, Enter
+or Escape centres) and springs back to centre after `SNAP_HOLD_MS` (reduced
+motion jumps). Carrying a window into `EDGE_ZONE` of a screen edge rolls the
+view at `ROLL_SPEED`, with a detent at centre; snap-back never runs while a
+carry/resize or rocker drag is in progress (`snapBackDue`). Program Manager
+is the launcher and always in the plane. The phone refuses half, tile,
+maximise, full (their head buttons are hidden) and edge resizing. There is
+no status bar, home tiles, dock or app sheets. The `.slope-corner` (summon,
+presence switch, trail) is a transparent top row below the top inset; the
+portrait/orb presence sits at that row's empty left end, never over the flat
+window. When a carry ends off centre the view springs back after the hold.
+Desktop (≥768px) and touch landscape at ≥768px are unchanged; in phone
+touch landscape the corner row and stage top use the
+`max(20px, env(safe-area-inset-top))` floor. Sandboxed app code cannot alter
+these layers.
 
 Theme and last-app hints use best-effort `localStorage`. Reduced motion
-stops prompt breathing and Whisper transitions. Persona, terminal replies,
-manifest, and iframe isolation keep the same meaning in both layouts.
+stops prompt breathing and Whisper transitions, focus-slope transitions and
+the rocker spring. Persona, terminal replies, manifest, and iframe isolation
+keep the same meaning in both layouts.
+
+> **2026-12-20:** The old webOS phone UI — status bar, home tiles, dock and
+> app sheets — was removed. Paul: the rocker controls the landscape plane in
+> portrait, and the old webOS design should be gone. The phone now uses the
+> same focus-slope plane as desktop. Contract wins: `airis.contract.json`
+> (`phone`, `pwa.insets`, `appEntry`, `actions`) is the source of truth for
+> this behaviour; this note records why the design changed.
 
 ## 5. Candidate app inventory (existing pages → Airis OS entries)
 

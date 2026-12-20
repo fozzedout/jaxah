@@ -35,7 +35,8 @@
         try { return 'env=' + probe.getBoundingClientRect().height + 'px'; }
         finally { probe.remove(); }
       });
-      measure('STATUSBAR', () => { const el = required('statusbar'), rect = el.getBoundingClientRect(), css = style(el); return 'top=' + rect.top + ' height=' + rect.height + ' background=' + css.backgroundColor + ' backdrop=' + css.backdropFilter + ' webkit=' + css.getPropertyValue('-webkit-backdrop-filter'); });
+      measure('CORNER', () => { const el = document.querySelector('.slope-corner'); if (!el) throw new Error('missing .slope-corner'); const rect = el.getBoundingClientRect(), css = style(el); return 'top=' + rect.top + ' bottom=' + rect.bottom + ' left=' + rect.left + ' right=' + rect.right + ' width=' + rect.width + ' height=' + rect.height + ' background=' + css.backgroundColor + ' backdrop=' + css.backdropFilter + ' webkit=' + css.getPropertyValue('-webkit-backdrop-filter'); });
+      measure('ROCKER', () => { const el = required('rocker'), rect = el.getBoundingClientRect(), css = style(el); return 'top=' + rect.top + ' bottom=' + rect.bottom + ' left=' + rect.left + ' right=' + rect.right + ' width=' + rect.width + ' height=' + rect.height + ' display=' + css.display; });
       measure('ATTOP', () => [4, 10, 20].map(y => { const el = document.elementFromPoint(innerWidth / 2, y); return y + ':' + (el ? fullName(el) + ' bg=' + style(el).backgroundColor : 'NULL'); }).join(' | '));
       measure('STACK', () => { let el = document.elementFromPoint(innerWidth / 2, 10); const stack = []; while (el) { const css = style(el); stack.push(name(el) + ' bg=' + css.backgroundColor + ' z=' + css.zIndex + ' backdrop=' + (css.backdropFilter || css.getPropertyValue('-webkit-backdrop-filter'))); if (el === document.body) break; el = el.parentElement; } return stack.join(' > ') || 'NULL'; });
       measure('GLASSCOUNT', () => { const found = Array.from(document.querySelectorAll('*')).filter(el => { const css = style(el), a = css.backdropFilter, b = css.getPropertyValue('-webkit-backdrop-filter'); return (a && a !== 'none') || (b && b !== 'none'); }); return found.length + (found.length ? ' ' + found.map(name).join(', ') : ''); });
@@ -82,7 +83,7 @@
           else out.push('GLASSTOP ' + top);
         } catch (e) { out.push('ERR GLASS ' + message(e)); }
         if (isSheet) {
-          for (const [label, selector, missing] of [['TITLE', '.window .w-title', '.w-title'], ['WINDOW', '.window', '.window']]) {
+          for (const [label, selector, missing] of [['TITLE', '.window[data-app-id] .slope-head', '.slope-head'], ['WINDOW', '.window[data-app-id]', '.window[data-app-id]']]) {
             try {
               const el = document.querySelector(selector);
               if (!el) { out.push('ERR missing ' + missing); continue; }
@@ -95,18 +96,18 @@
       capture(home, false);
       if (opts.openSheet) {
       try {
-        const tile = document.querySelector('.tile');
-        if (!tile) sheet.push('ERR no .tile');
+        const program = document.querySelector('.program[data-program]');
+        if (!program) sheet.push('ERR no .program[data-program]');
         else {
-          tile.click();
+          program.click();
           const deadline = Date.now() + 3000;
-          while (!document.querySelector('.window') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-          if (!document.querySelector('.window')) sheet.push('ERR timeout waiting for .window');
+          while (!document.querySelector('.window[data-app-id]') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+          if (!document.querySelector('.window[data-app-id]')) sheet.push('ERR timeout waiting for .window[data-app-id]');
           await new Promise(resolve => setTimeout(resolve, 700));
         }
-      } catch (e) { sheet.push('ERR opening .tile: ' + message(e)); }
+      } catch (e) { sheet.push('ERR opening .program[data-program]: ' + message(e)); }
       }
-      if (opts.openSheet || document.querySelector('.window')) capture(sheet, true);
+      if (opts.openSheet || document.querySelector('.window[data-app-id]')) capture(sheet, true);
       else sheet.push('SHEET skipped: no open window (overlay does not open apps)');
       } catch (e) { sheet.push('ERR ' + ((e && e.message) || String(e))); }
       try {

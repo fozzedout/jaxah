@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Rendered phone wallpaper, transparent home edge, phone-sheet paint, and desktop canvas check.
+// Rendered check: the phone focus-slope plane (flat canvas + status strip, corner row, rocker,
+// Program Manager launcher, app windows) and the desktop/touch-landscape canvas.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -19,69 +20,6 @@ let fails = 0, passes = 0;
 const ok = (cond, what) => { if (cond) passes++; else { fails++; console.log('FAIL ' + what); } return cond; };
 const base = (process.argv[2] || 'http://localhost:8788').replace(/\/$/, '');
 
-async function homeTop(page, label, phone) {
-  const result = await page.evaluate(() => {
-    const xs = [4, Math.floor(innerWidth * .25), Math.floor(innerWidth * .5), Math.floor(innerWidth * .75), innerWidth - 5];
-    return xs.flatMap((x) => [1, 4, 10].flatMap((y) => document.elementsFromPoint(x, y)
-      .filter((e) => e !== document.documentElement && e !== document.body)
-      .map((e) => { const c = getComputedStyle(e); return { x, y, name: e.tagName + '#' + e.id,
-        bg: c.backgroundColor, image: c.backgroundImage, backdrop: c.backdropFilter, webkit: c.webkitBackdropFilter }; })));
-  });
-  const bad = result.filter((e) => e.bg !== 'rgba(0, 0, 0, 0)' || e.image !== 'none' ||
-    (e.backdrop && e.backdrop !== 'none') || (e.webkit && e.webkit !== 'none'));
-  ok(!bad.length, `${label}: full hit stacks have no background or backdrop-filter: ${JSON.stringify(bad)}`);
-  if (phone) {
-    const header = await page.evaluate(() => {
-      const e = document.elementFromPoint(195, 4), c = getComputedStyle(document.querySelector('#statusbar'));
-      return { id: e?.id, bg: c.backgroundColor, image: c.backgroundImage, backdrop: c.backdropFilter, position: c.position };
-    });
-    ok(header.id === 'statusbar', `${label}: #statusbar is topmost at (195,4), got ${header.id}`);
-    ok(header.bg === 'rgba(0, 0, 0, 0)' && header.image === 'none' && (!header.backdrop || header.backdrop === 'none') && header.position === 'fixed', `${label}: fixed statusbar is transparent: ${JSON.stringify(header)}`);
-  }
-  const png = (await page.screenshot({ clip: { x: 0, y: 0, width: await page.evaluate(() => innerWidth), height: 10 } })).toString('base64');
-  const visibility = await page.evaluate(() => {
-    const style = document.getElementById('status-tint').style;
-    const previous = { value: style.getPropertyValue('visibility'), priority: style.getPropertyPriority('visibility') };
-    style.setProperty('visibility', 'hidden');
-    return previous;
-  });
-  let hiddenPng;
-  try {
-    hiddenPng = (await page.screenshot({ clip: { x: 0, y: 0, width: await page.evaluate(() => innerWidth), height: 10 } })).toString('base64');
-  } finally {
-    await page.evaluate(({ value, priority }) => {
-      document.getElementById('status-tint').style.setProperty('visibility', value, priority);
-    }, visibility);
-  }
-  const { rows, meanDiff } = await page.evaluate(async ([src, hiddenSrc]) => {
-    const img = new Image(); img.src = 'data:image/png;base64,' + src; await img.decode();
-    const canvas = document.createElement('canvas'); canvas.width = img.width; canvas.height = img.height;
-    const ctx = canvas.getContext('2d'); ctx.drawImage(img, 0, 0);
-    const data = ctx.getImageData(0, 0, img.width, img.height).data;
-    const hidden = new Image(); hidden.src = 'data:image/png;base64,' + hiddenSrc; await hidden.decode();
-    ctx.drawImage(hidden, 0, 0);
-    const hiddenData = ctx.getImageData(0, 0, img.width, img.height).data;
-    let diff = 0;
-    for (let i = 0; i < img.width * 6 * 4; i += 4) {
-      for (let c = 0; c < 3; c++) diff += Math.abs(data[i + c] - hiddenData[i + c]);
-    }
-    const meanDiff = diff / (img.width * 6 * 3);
-    const rows = Array.from({ length: img.height }, (_, y) => {
-      let sum = 0, sum2 = 0; const colors = new Set();
-      for (let x = 0; x < img.width; x++) {
-        const i = (y * img.width + x) * 4, l = .2126 * data[i] + .7152 * data[i + 1] + .0722 * data[i + 2];
-        sum += l; sum2 += l * l; colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
-      }
-      return { sd: Math.sqrt(Math.max(0, sum2 / img.width - (sum / img.width) ** 2)), colors: colors.size, rgb: [...colors][0] };
-    });
-    return { rows, meanDiff };
-  }, [png, hiddenPng]);
-  // Rows 0-5 paint the same wallpaper pixels as the root beneath the strip.
-  ok(rows.length === 10 && meanDiff <= 2, `${label}: rows 0-5 match the wallpaper with status-tint hidden (mean channel difference ${meanDiff})`);
-  ok(rows.slice(6).every((r) => r.sd > 5 && r.colors > 1), `${label}: rows 6-9 have image detail: ${JSON.stringify(rows.slice(6))}`);
-  console.log(`  info: ${label}: top row luminance std-dev ${rows.map((r) => r.sd.toFixed(1)).join(', ')}`);
-}
-
 // Desktop is the pet focus slope: no wallpaper, no taskbar, no icon tiles. The top strip
 // (#status-tint) paints the same flat --bg-canvas as the page, and the slope ground is drawn.
 async function desktopTop(page, label) {
@@ -98,18 +36,112 @@ async function desktopTop(page, label) {
   ok(r.ground && r.programs, `${label}: slope ground and Program Manager are drawn`);
 }
 
-async function sheetHeader(page, label, colour, y = 4) {
-  const result = await page.evaluate(({ y }) => {
-    const e = document.elementFromPoint(195, y), w = document.querySelector('.window[data-app-id]'), title = w.querySelector('.w-title');
-    const c = getComputedStyle(title), wc = getComputedStyle(w), r = title.getBoundingClientRect();
-    return { hit: e?.classList.contains('w-title'), bg: c.backgroundColor, position: c.position, backdrop: c.backdropFilter,
-      top: r.top, left: r.left, right: r.right, width: innerWidth, title: r.bottom,
-      frame: w.querySelector('iframe').getBoundingClientRect().top, windowBackdrop: wc.backdropFilter, transform: wc.transform, filter: wc.filter };
-  }, { y });
-  ok(result.hit && result.position === 'fixed' && result.bg === colour && (!result.backdrop || result.backdrop === 'none'), `${label}: topmost fixed title is opaque --band: ${JSON.stringify(result)}`);
-  ok(result.top === 0 && result.left === 0 && result.right >= result.width, `${label}: title spans top edge`);
-  ok(Math.abs(result.title - result.frame) < .1, `${label}: iframe starts at title bottom (${result.frame} vs ${result.title})`);
-  ok([result.windowBackdrop, result.transform, result.filter].every((v) => !v || v === 'none'), `${label}: no fixed-child containing-block effects`);
+async function phonePlane(page, label, inset) {
+  const flat = await page.evaluate(() => {
+    const tint = getComputedStyle(document.getElementById('status-tint'));
+    const html = getComputedStyle(document.documentElement);
+    const glassTop = [];
+    for (const el of document.querySelectorAll('*')) {
+      const c = getComputedStyle(el);
+      const backdrop = [c.backdropFilter, c.webkitBackdropFilter, c.getPropertyValue('-webkit-backdrop-filter')].find((v) => v && v !== 'none');
+      if (!backdrop) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < 6 && r.right > 0 && r.left < innerWidth) glassTop.push({ el: el.tagName + '#' + el.id, rect: [r.top, r.bottom, r.left, r.right], backdrop });
+    }
+    return {
+      html: html.backgroundColor, htmlImage: html.backgroundImage,
+      tint: tint.backgroundColor, tintImage: tint.backgroundImage,
+      glassTop,
+      chrome: document.querySelectorAll('#statusbar, #icon-grid, #dock, .tile').length,
+    };
+  });
+  ok(flat.htmlImage === 'none' && flat.tintImage === 'none' && flat.tint === flat.html, `${label}: top strip and page are the same flat canvas: ${JSON.stringify(flat)}`);
+  ok(!flat.glassTop.length, `${label}: no backdrop-filter intersects the top 6px band: ${JSON.stringify(flat.glassTop)}`);
+  ok(flat.chrome === 0, `${label}: no #statusbar, #icon-grid, #dock or .tile in the DOM (${flat.chrome})`);
+
+  const layout = await page.evaluate(() => {
+    const vis = (el) => !!el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
+    const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
+    const rocker = document.getElementById('rocker');
+    const stage = document.getElementById('stage');
+    const corner = document.querySelector('.slope-corner');
+    const summon = document.querySelector('.slope-corner #tb-summon');
+    const ground = document.querySelector('.slope-ground');
+    const pm = document.querySelector('[data-slope-id="programs"]');
+    return {
+      innerWidth, innerHeight,
+      rockerDisplay: rocker ? getComputedStyle(rocker).display : null,
+      rocker: rocker ? rect(rocker) : null,
+      stage: stage ? rect(stage) : null,
+      corner: corner ? rect(corner) : null,
+      summonVisible: vis(summon),
+      summon: summon ? rect(summon) : null,
+      groundVisible: vis(ground),
+      ground: ground ? rect(ground) : null,
+      pmVisible: vis(pm),
+      pmSlope: pm ? pm.getAttribute('data-slope') : null,
+      pm: pm ? rect(pm) : null,
+    };
+  });
+  ok(layout.rockerDisplay === 'flex' && layout.rocker, `${label}: #rocker is displayed: ${layout.rockerDisplay}`);
+  if (layout.rocker) {
+    ok(Math.abs(layout.rocker.bottom - layout.innerHeight) <= 0.5, `${label}: #rocker sits at the bottom edge (${layout.rocker.bottom} vs ${layout.innerHeight})`);
+    ok(layout.rocker.height >= 56, `${label}: #rocker height >= 56 (${layout.rocker.height})`);
+  }
+  ok(layout.stage && layout.rocker && layout.stage.bottom <= layout.rocker.top + 0.5, `${label}: #stage ends above the rocker (${layout.stage?.bottom} <= ${layout.rocker?.top})`);
+  ok(layout.corner && layout.summonVisible && layout.summon.top >= inset - 0.5, `${label}: .slope-corner #tb-summon visible below inset (${layout.summon?.top} >= ${inset})`);
+  ok(layout.stage && layout.corner && layout.stage.top >= layout.corner.bottom - 0.5, `${label}: #stage starts below the corner row (${layout.stage?.top} >= ${layout.corner?.bottom})`);
+  ok(layout.groundVisible && layout.ground.width > layout.innerWidth, `${label}: slope ground is wider than the screen (${layout.ground?.width} > ${layout.innerWidth})`);
+  ok(layout.pmVisible && layout.pmSlope === 'flat' && layout.pm.left >= 0 && layout.pm.right <= layout.innerWidth, `${label}: Program Manager is visible on the flat inside the screen: ${JSON.stringify({ slope: layout.pmSlope, ...layout.pm })}`);
+
+  const centrePan = await page.evaluate(() => document.getElementById('stage').getAttribute('data-pan'));
+  const pmLeftBefore = await page.evaluate(() => document.querySelector('[data-slope-id="programs"]').getBoundingClientRect().left);
+  await page.locator('.rk-end[data-side="L"]').click();
+  await page.waitForTimeout(300);
+  const afterTap = await page.evaluate(() => ({
+    pan: document.getElementById('stage').getAttribute('data-pan'),
+    pmLeft: document.querySelector('[data-slope-id="programs"]').getBoundingClientRect().left,
+  }));
+  ok(afterTap.pan === '0', `${label}: tapping the left rocker end pans to 0 (got ${afterTap.pan})`);
+  const moved = afterTap.pmLeft - pmLeftBefore;
+  ok(Math.abs(moved - Number(centrePan)) <= 2, `${label}: the plane moved with the rocker: Program Manager left moved ${moved}px, want about ${centrePan}px`);
+  const hold = await page.evaluate(() => window.AirisSlope.SNAP_HOLD_MS);
+  await page.waitForTimeout(hold + 800);
+  const settledPan = await page.evaluate(() => document.getElementById('stage').getAttribute('data-pan'));
+  ok(settledPan === centrePan, `${label}: the rocker snaps back to the centre pan (${settledPan} vs ${centrePan})`);
+
+  await page.locator('[data-slope-id="programs"] .program[data-program]').first().click({ force: true });
+  await page.waitForTimeout(900);
+  const app = await page.evaluate(() => {
+    const win = document.querySelector('.window[data-app-id]');
+    const pm = document.querySelector('[data-slope-id="programs"]');
+    const corner = document.querySelector('.slope-corner');
+    const rocker = document.getElementById('rocker');
+    if (!win) return { exists: false, pmSlope: pm?.getAttribute('data-slope') };
+    const head = win.querySelector('.slope-head');
+    const title = win.querySelector('.w-title');
+    const wr = win.getBoundingClientRect();
+    const hr = head ? head.getBoundingClientRect() : null;
+    const cr = corner ? corner.getBoundingClientRect() : null;
+    const rr = rocker ? rocker.getBoundingClientRect() : null;
+    return {
+      exists: true,
+      slope: win.getAttribute('data-slope'),
+      headVisible: !!head && getComputedStyle(head).display !== 'none' && getComputedStyle(head).visibility !== 'hidden' && hr.width > 0 && hr.height > 0,
+      headTop: hr?.top, winTop: wr.top, winBottom: wr.bottom,
+      titleDisplay: title ? getComputedStyle(title).display : null,
+      pmSlope: pm?.getAttribute('data-slope'),
+      cornerBottom: cr?.bottom, rockerTop: rr?.top,
+    };
+  });
+  ok(app.exists, `${label}: clicking a Program Manager icon opens a .window[data-app-id]`);
+  if (app.exists) {
+    ok(app.slope === 'flat', `${label}: the opened window is on the flat (${app.slope})`);
+    ok(app.headVisible && Math.abs(app.headTop - app.winTop) <= 2, `${label}: the window has a visible .slope-head at its top (${app.headTop} vs ${app.winTop})`);
+    ok(app.titleDisplay === 'none', `${label}: the window .w-title is display:none (${app.titleDisplay})`);
+    ok(app.pmSlope !== 'flat', `${label}: Program Manager is no longer on the flat (${app.pmSlope})`);
+    ok(app.winTop >= app.cornerBottom - 0.5 && app.winBottom <= app.rockerTop + 0.5, `${label}: the window sits between the corner row and the rocker (${app.winTop}..${app.winBottom} in ${app.cornerBottom}..${app.rockerTop})`);
+  }
 }
 
 let browser;
@@ -126,33 +158,15 @@ try {
       await run(page, cdp);
     } finally { await context.close(); }
   }
-  async function openTile(page, label) {
-    await page.locator('.tile').first().click({ force: true });
-    await page.waitForTimeout(800);
-    ok(await page.locator('.window').count() > 0, label + ': window exists');
-  }
-  for (const [theme, colour] of [['dark', 'rgb(14, 31, 38)'], ['light', 'rgb(223, 233, 231)']]) {
-    for (const inset of [0, 47, 59]) await scenario(theme, inset, {}, async (page) => {
-      const home = `${theme} home @${inset}`, sheet = `${theme} sheet @${inset}`;
-      await homeTop(page, home, true);
-      const grid = await page.evaluate(() => ({ header: document.querySelector('#statusbar').getBoundingClientRect().bottom, icon: document.querySelector('.tile .t-icon').getBoundingClientRect().top }));
-      ok(grid.icon >= grid.header, `${home}: icons start below header (${grid.icon} >= ${grid.header})`);
-      await openTile(page, sheet);
-      await sheetHeader(page, sheet, colour);
+  for (const theme of ['dark', 'light']) {
+    for (const inset of [0, 47, 59]) await scenario(theme, inset, { reducedMotion: 'reduce' }, async (page) => {
+      await phonePlane(page, `${theme} plane @${inset}`, inset);
     });
   }
-  await scenario('dark', 0, {}, async (page, cdp) => {
-    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47 } });
-    await page.waitForTimeout(300);
-    await openTile(page, 'stale inset sheet');
-    await sheetHeader(page, 'stale inset sheet', 'rgb(14, 31, 38)', 40);
-  });
   await scenario('dark', 0, { viewport: { width: 1280, height: 800 } }, (page) => desktopTop(page, 'desktop'));
   await scenario('dark', 0, { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true }, (page) => desktopTop(page, 'landscape touch'));
-  await scenario('dark', 0, { viewport: { width: 700, height: 390 }, hasTouch: true, isMobile: true }, async (page) => {
-    await homeTop(page, 'phone landscape home', true);
-    await openTile(page, 'phone landscape sheet');
-    await sheetHeader(page, 'phone landscape sheet', 'rgb(14, 31, 38)', 10);
+  await scenario('dark', 0, { viewport: { width: 700, height: 390 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async (page) => {
+    await phonePlane(page, 'phone landscape plane', 0);
   });
 } catch (error) {
   ok(false, 'browser check error: ' + (error.stack || error));

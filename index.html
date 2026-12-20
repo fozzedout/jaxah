@@ -31,11 +31,12 @@
      edge. A zero-height env(safe-area-inset-top) strip does not work; a hard
      6px floor does. The strip paints the wallpaper's top slice at the root's
      exact scale, under the same three body gradients (sized to
-     the body box), with #4a2f2c only as a fallback colour. On phone, while an app sheet is open (shell.js sets html[data-app-open]), the strip paints the sheet header's --band instead, so the header reads flush to the top edge; the selector outranks #status-tint, so order does not matter. -->
+     the body box), with #4a2f2c only as a fallback colour. The pet canvas
+     covers every width, so the strip paints the pet canvas at every width;
+     there is no phone sheet state. -->
 <style>:root { --sai-top: 6px; --sai-bottom: 0px; --sai-left: 0px; --sai-right: 0px; }
 #status-tint { position: fixed; top: 0; left: 0; right: 0; width: 100%; height: var(--sai-top, 6px); background: radial-gradient(90% 60% at 15% 0%, rgba(94, 234, 212, .14) 0%, transparent 60%) center top / 100% 100vh no-repeat, radial-gradient(80% 60% at 90% 10%, rgba(129, 140, 248, .16) 0%, transparent 55%) center top / 100% 100vh no-repeat, radial-gradient(120% 90% at 50% 110%, rgba(15, 118, 110, .35) 0%, transparent 60%) center top / 100% 100vh no-repeat, url(/assets/wallpaper.webp) center top / max(100%, calc(100vh * 1376 / 1600)) auto no-repeat #4a2f2c; pointer-events: none; z-index: 21; margin: 0; padding: 0; border: 0; }
-@media (max-width: 767.98px) { html[data-app-open] #status-tint { background: var(--band); } }
-@media (min-width: 768px) { #status-tint { background: var(--bg-canvas); } }
+#status-tint { background: var(--bg-canvas); }
 </style>
 </head>
 <body class="term"><div id="status-tint" aria-hidden="true"></div>
@@ -82,21 +83,7 @@
 
   <!-- ══ OS CHROME ══ -->
   <div id="os" tabindex="-1" hidden>
-    <header id="statusbar">
-      <span id="sb-time">--:--</span>
-      <span id="sb-name">Airis OS</span>
-      <span class="presence-switch" role="group" aria-label="Presence">
-        <button data-p="bob" title="Wandering companion" aria-label="Wandering companion">✦</button>
-        <button data-p="portrait" title="Portrait presence" aria-label="Portrait presence">◍</button>
-        <button data-p="orb" title="Quiet orb" aria-label="Quiet orb">○</button>
-        <button class="room-toggle" title="Give me room" aria-label="Give me room" aria-pressed="false">⛶</button>
-      </span>
-      <button id="sb-trail" title="Trail" aria-label="Trail">≡</button>
-      <button id="sb-theme" title="theme" aria-label="Toggle theme">◐</button>
-    </header>
-
     <main id="stage">
-      <div id="icon-grid" role="list" aria-label="apps"></div>
       <div id="windows">
         <div id="programs-win" class="window" data-slope-id="programs"></div>
       </div>
@@ -120,7 +107,8 @@
       </div>
     </main>
 
-    <!-- Phone rocker: roll the view between the flat and the two slopes. -->
+    <!-- Phone rocker: always visible on phone; roll the view between the flat
+         and the two slopes. -->
     <div id="rocker" role="group" aria-label="Roll the view">
       <button type="button" class="rk-end" data-side="L" aria-label="Left slope, 0 items">0</button>
       <div class="rk-track" role="slider" tabindex="0" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0">
@@ -146,11 +134,6 @@
       <button id="whisper-x" aria-label="dismiss">×</button>
     </div>
 
-    <nav id="dock" aria-label="dock">
-      <div id="dock-apps"></div>
-      <button id="dock-summon" aria-label="Summon Airis"><span class="prompt-dot" aria-hidden="true"></span></button>
-    </nav>
-
     <!-- Portrait presence (mobile default): a small living face in the corner.
          CSS/SVG only, no assets. Click summons. -->
     <button id="presence-portrait" aria-label="Summon Airis" hidden>
@@ -174,10 +157,10 @@
       <span aria-hidden="true"></span>
     </button>
 
-    <!-- Presence switcher lives in the slope corner (desktop) and the
-         statusbar (phone) — one control per layout, synced, never floating
-         over windows. Defaults follow context (wide→wanderer, narrow→portrait,
-         room→orb) until touched. -->
+    <!-- Presence switcher lives only in the slope corner, at every width
+         (on phone the corner is the top row) — never floating over windows.
+         Defaults follow context (wide→wanderer, narrow→portrait, room→orb)
+         until touched. -->
 
     <!-- Trail: the shared record. Every action — by the human, an agent, an
          app or the system — is one row. Same data as airis.state().trail. -->

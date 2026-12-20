@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Rendered check: a dev file that already exists in workspace home/dev BEFORE the
 // shell boots (never created through Bench) is not an app. It must not become a
-// tile, dock entry, taskbar entry, palette entry or install record; Bench must
+// Program Manager icon, taskbar entry, palette entry or install record; Bench must
 // still list it and run CAS rename/delete on it. playwright-core is supplied externally.
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/check-bench-dev.mjs http://localhost:8788
 import path from 'node:path';
@@ -31,7 +31,7 @@ const NOTES = '# notes\n\nwritten before boot\n';
 // Wait for boot to finish and the install records to stop changing.
 async function settle(page) {
   await page.waitForFunction(() => window.airis && window.airis.contract && window.airis.contract() &&
-    window.airis.state().apps.length > 0 && document.querySelectorAll('#icon-grid .tile').length > 0, null, { timeout: 15000 });
+    window.airis.state().apps.length > 0 && document.querySelectorAll('[data-slope-id="programs"] .program[data-program]').length > 0, null, { timeout: 15000 });
   let last = null;
   for (let i = 0; i < 40; i++) {
     const now = await page.evaluate((k) => localStorage.getItem(k), KEY);
@@ -70,8 +70,7 @@ function shellSurfaces(page) {
       appNames: s.apps.map((a) => a.name),
       notInstalled: s.notInstalled,
       windows: s.windows.open,
-      grid: text('#icon-grid .tile'),
-      dock: text('#dock-apps button'),
+      grid: Array.from(document.querySelectorAll('[data-slope-id="programs"] .program[data-program]')).map((el) => (el.getAttribute('aria-label') || '').trim()),
       tasks: text('#task-apps button'),
     };
   });
@@ -142,13 +141,11 @@ try {
   const surf = await shellSurfaces(page);
   info(`state().apps ids (${surf.appIds.length}): ${surf.appIds.join(',')}`);
   info('state().notInstalled: ' + JSON.stringify(surf.notInstalled));
-  info('grid tiles (' + surf.grid.length + '): ' + surf.grid.map((t) => t.split(/\s+/).slice(1, 3).join(' ')).join(' | '));
-  info('dock (' + surf.dock.length + '): ' + JSON.stringify(surf.dock));
+  info('Program Manager icons (' + surf.grid.length + '): ' + surf.grid.join(' | '));
   info('taskbar (' + surf.tasks.length + '): ' + JSON.stringify(surf.tasks));
   ok(surf.appIds.length === beforeIds.length && surf.appIds.every((id) => beforeIds.includes(id)), `boot: state().apps == install records from before the seed (${surf.appIds.length} == ${beforeIds.length})`);
   ok(!surf.appIds.concat(surf.appNames).some((x) => DEV_RE.test(x)), 'boot: no app id/name in state() mentions legacy/notes/dev');
-  ok(!surf.grid.some((t) => SURFACE_RE.test(t)), 'boot: desktop grid has nothing named legacy/notes');
-  ok(!surf.dock.some((t) => SURFACE_RE.test(t)), 'boot: dock has nothing named legacy/notes');
+  ok(!surf.grid.some((t) => SURFACE_RE.test(t)), 'boot: Program Manager icons have nothing named legacy/notes');
   ok(!surf.tasks.some((t) => SURFACE_RE.test(t)), 'boot: taskbar has nothing named legacy/notes');
   for (const q of ['legacy', 'notes', 'dev']) {
     const rows = await paletteFor(page, q);
@@ -272,16 +269,16 @@ try {
   ok(removedIds.length === 0 && changedIds.length === 0 && addedIds.every((id) => id === 'bench'), 'final: vs pre-seed, the only difference is the bench record');
   ok(!Object.entries(finalObj.records).some(([id, r]) => DEV_RE.test(id) || DEV_RE.test(r.entry.url || '')), 'final: no record mentions dev/|legacy|notes');
   const surf2 = await shellSurfaces(page);
-  info('final grid: ' + surf2.grid.length + ' tiles, dock ' + JSON.stringify(surf2.dock) + ', taskbar ' + JSON.stringify(surf2.tasks) + ', apps ' + surf2.appIds.length);
-  const hits2 = [...surf2.appIds, ...surf2.grid, ...surf2.dock, ...surf2.tasks].filter((t) => SURFACE_RE.test(t));
-  ok(!hits2.length, 'final: no app/tile/dock/taskbar entry names legacy*/notes.md ' + JSON.stringify(hits2));
+  info('final Program Manager icons: ' + surf2.grid.length + ', taskbar ' + JSON.stringify(surf2.tasks) + ', apps ' + surf2.appIds.length);
+  const hits2 = [...surf2.appIds, ...surf2.grid, ...surf2.tasks].filter((t) => SURFACE_RE.test(t));
+  ok(!hits2.length, 'final: no app/Program Manager icon/taskbar entry names legacy*/notes.md ' + JSON.stringify(hits2));
 
   // and once more across a fresh boot after the lifecycle
   await page.reload({ waitUntil: 'load' });
   const reboot = await settle(page);
   ok(norm(reboot) === norm(final), `reboot: ${KEY} unchanged (apart from installedAt) by a boot with legacy2.html present`);
   const surf3 = await shellSurfaces(page);
-  const hits3 = [...surf3.appIds, ...surf3.grid, ...surf3.dock, ...surf3.tasks].filter((t) => SURFACE_RE.test(t));
+  const hits3 = [...surf3.appIds, ...surf3.grid, ...surf3.tasks].filter((t) => SURFACE_RE.test(t));
   ok(!hits3.length, 'reboot: nothing named legacy*/notes.md on any surface ' + JSON.stringify(hits3));
   for (const q of ['legacy', 'notes']) {
     const rows = await paletteFor(page, q);

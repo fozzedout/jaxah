@@ -207,8 +207,48 @@ ok(/<meta name="apple-mobile-web-app-status-bar-style" content="black-translucen
 ok(!/--sa[tblr]\b/.test(css) && !/--sa[tblr]\b/.test(shell) && !/safe-area-inset/.test(shell), 'no JS mirrors or fakes the safe-area insets: CSS reads env() directly');
 ok(rootBg === '#070d12' && lightBg === '#dfe9e7', 'dark and light --bg0 values are unchanged');
 ok(rootBand === '#0e1f26' && lightBand === 'var(--bg0)', 'dark --band is the measured header composite; light --band uses --bg0');
-ok(/@media\s*\(max-width:\s*767\.98px\)\s*\{[\s\S]*?\.w-title\s*\{[^}]*height:\s*calc\(56px\s*\+/.test(css), 'phone window title includes 56px plus inset');
-// Phone hides minimise/maximise: the hiding rule must outrank the base `.w-btns button` display rule.
+// Phone is the pet focus-slope plane + rocker; no webOS chrome remains anywhere.
+ok(!/\bid\s*=\s*["'](?:statusbar|icon-grid|dock|dock-apps|dock-summon|sb-time|sb-theme|sb-trail)["']/i.test(idx), 'index.html has no webOS phone element ids');
+ok(!/\bdata-app-open\b/.test(idx), 'index.html has no data-app-open');
+ok(!/#statusbar\b/.test(css) && !/#icon-grid\b/.test(css) && !/#dock\b/.test(css) && !/\.tile(?![-\w])/.test(css) && !/data-app-open/.test(css), 'shell.css has no statusbar/icon-grid/dock/.tile/data-app-open');
+for (const bad of ['icon-grid', 'dock-apps', 'dock-summon', 'data-app-open', 'renderGrid', 'renderDock', 'dropProgramsOnPhone']) ok(!shell.includes(bad), `shell.js has no ${bad}`);
+// The pet look applies at every width; it lives outside every @media block.
+const stripMedia = (src) => {
+  let out = '', i = 0;
+  while (i < src.length) {
+    const at = src.indexOf('@media', i);
+    if (at < 0) { out += src.slice(i); break; }
+    out += src.slice(i, at);
+    const open = src.indexOf('{', at); if (open < 0) break;
+    let depth = 1, j = open + 1;
+    for (; j < src.length && depth; j++) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; }
+    i = j;
+  }
+  return out;
+};
+const mediaBlocks = (src, test) => {
+  const blocks = [];
+  for (let from = 0; ;) {
+    const at = src.indexOf('@media', from); if (at < 0) break;
+    const open = src.indexOf('{', at); if (open < 0) break;
+    const prelude = src.slice(at, open).replace(/\s+/g, ' ').trim();
+    let depth = 1, j = open + 1;
+    for (; j < src.length && depth; j++) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; }
+    const body = src.slice(open + 1, j - 1);
+    if (test(prelude)) blocks.push(body);
+    from = open + 1;
+  }
+  return blocks;
+};
+const rules = (src) => [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].replace(/\s+/g, ' ').trim(), body: m[2] }));
+const hasRule = (src, sel, test = () => true) => rules(src).some((r) => r.sel.split(',').map((x) => x.trim()).includes(sel) && test(r.body.trim()));
+const baseNoMedia = stripMedia(css);
+ok(hasRule(baseNoMedia, '.slope-head'), 'pet .slope-head rule exists outside every @media block');
+ok(hasRule(baseNoMedia, '.window[data-slope]'), 'pet .window[data-slope] rule exists outside every @media block');
+ok(hasRule(baseNoMedia, '.w-title', (b) => /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/.test(b)), '.w-title has display:none outside every @media block');
+const min768Blocks = mediaBlocks(css, (prelude) => /\(min-width:\s*768px\)/.test(prelude));
+ok(min768Blocks.every((body) => !/\.slope-head\b/.test(body)), 'no @media (min-width: 768px) block contains .slope-head');
+// Phone hides refused head buttons: the hiding rule must outrank the base `.slope-btn` display rule.
 const spec = (sel) => {
   const s = sel.replace(/::?[\w-]+(\([^)]*\))?/g, (m) => (m.startsWith('::') ? ' E' : ' .c'));
   return [(s.match(/#[\w-]+/g) || []).length, (s.match(/\.[\w-]+|\[[^\]]*\]/g) || []).length, (s.replace(/[#.][\w-]+|\[[^\]]*\]/g, ' ').match(/[a-z][\w-]*/gi) || []).length];
@@ -220,16 +260,42 @@ const phoneBlock = (() => {
   for (; i < css.length && depth; i++) { if (css[i] === '{') depth++; else if (css[i] === '}') depth--; }
   return css.slice(start, i - 1);
 })();
-const baseBtnDisplay = [...css.slice(0, css.search(/@media/)).matchAll(/([^{}]+)\{([^}]*)\}/g)]
-  .filter((m) => /(?:^|;)\s*display\s*:\s*(?!none)/.test(m[2]))
-  .flatMap((m) => m[1].split(',').map((x) => x.trim())).filter((sel) => /\.w-btns\b/.test(sel) && /\bbutton\b/.test(sel));
-const phoneHides = (cls) => [...phoneBlock.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-  .filter((m) => /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/.test(m[2].trim()))
-  .flatMap((m) => m[1].split(',').map((x) => x.trim())).filter((sel) => new RegExp('\\.' + cls + '$').test(sel));
-for (const cls of ['w-min', 'w-max']) {
-  const hiders = phoneHides(cls);
-  ok(baseBtnDisplay.length > 0 && hiders.some((h) => baseBtnDisplay.every((b) => specGte(spec(h), spec(b)))), `phone title bar hides .${cls} over the base .w-btns button display rule`);
+const phoneRule = (sel) => {
+  const hit = rules(phoneBlock).filter((r) => r.sel.split(',').map((x) => x.trim()).includes(sel));
+  return hit.length ? hit.map((r) => r.body).join(';') : null;
+};
+ok(rules(phoneBlock).some((r) => r.sel.split(',').map((x) => x.trim()).some((s) => /^(?:html\[data-rocker\]\s+)?#rocker$/.test(s)) && /(?:^|;)\s*display\s*:\s*flex\s*(?:;|$)/.test(r.body.trim())), 'phone #rocker gets display:flex');
+const stageRule = phoneRule('#stage') || '';
+const insetDecl = stageRule.match(/(?:^|;)\s*inset\s*:\s*([^;]*)/)?.[1] || '';
+const topDecl = stageRule.match(/(?:^|;)\s*top\s*:\s*([^;]*)/)?.[1] || '';
+const bottomDecl = stageRule.match(/(?:^|;)\s*bottom\s*:\s*([^;]*)/)?.[1] || '';
+ok(/calc\(\s*44px\s*\+\s*env\(\s*safe-area-inset-top\s*\)\s*\)/.test(topDecl || insetDecl) && /calc\(\s*56px\s*\+\s*env\(\s*safe-area-inset-bottom\s*\)\s*\)/.test(bottomDecl || insetDecl), 'phone #stage clears the corner row and rocker with the insets');
+const groundRule = phoneRule('.slope-ground') || '';
+ok(/transform\s*:[^;]*translateX\([^;]*var\(--pan\)/.test(groundRule), 'phone .slope-ground follows --pan in translateX');
+const phoneDisplayNone = rules(phoneBlock)
+  .filter((r) => /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/.test(r.body.trim()))
+  .flatMap((r) => r.sel.split(',').map((x) => x.trim()));
+for (const sel of ['.slope-ghost', '.slope-edge']) ok(phoneDisplayNone.includes(sel), `phone hides ${sel}`);
+const baseSlopeBtnDisplay = rules(css.slice(0, css.search(/@media/)))
+  .filter((r) => /(?:^|;)\s*display\s*:\s*(?!none)/.test(r.body))
+  .flatMap((r) => r.sel.split(',').map((x) => x.trim())).filter((sel) => sel === '.slope-btn');
+for (const act of ['top', 'bottom', 'max', 'full']) {
+  const hiders = phoneDisplayNone.filter((sel) => /\.slope-btn\b/.test(sel) && new RegExp('\\[data-act=["\']?' + act + '["\']?\\]').test(sel));
+  ok(baseSlopeBtnDisplay.length > 0 && hiders.some((h) => baseSlopeBtnDisplay.every((b) => specGte(spec(h), spec(b)))), `phone head hides data-act="${act}" over the base .slope-btn display rule`);
 }
+const cornerRule = phoneRule('.slope-corner') || '';
+ok(/(?:^|;)\s*position\s*:\s*fixed\s*(?:;|$)/.test(cornerRule) && /(?:^|;)\s*top\s*:[^;]*env\(\s*safe-area-inset-top\s*\)/.test(cornerRule), 'phone .slope-corner is fixed at the top safe-area inset');
+const cornerBg = [...cornerRule.matchAll(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]*)/gi)].map((m) => m[1].trim().toLowerCase());
+ok(cornerBg.every((v) => /^(?:none|transparent)$/.test(v)), 'phone .slope-corner has no background');
+const cornerBackdrop = [...cornerRule.matchAll(/(?:^|;)\s*(?:-webkit-)?backdrop-filter\s*:\s*([^;]*)/gi)].map((m) => m[1].trim().toLowerCase());
+ok(cornerBackdrop.every((v) => v === 'none'), 'phone .slope-corner has no backdrop-filter');
+// The inline status strip paints the pet canvas at every width and has no phone media rule.
+const inlineStyle = idx.match(/<style[^>]*>([\s\S]*?)<\/style>/i)?.[1] || '';
+const inlineCanvasRules = [...stripMedia(inlineStyle).matchAll(/#status-tint\s*\{\s*background\s*:\s*var\(--bg-canvas\)\s*;?\s*\}/g)];
+ok(inlineCanvasRules.length === 1, 'inline #status-tint paints --bg-canvas once outside any media query');
+ok(!/767\.98px/.test(inlineStyle), 'inline head style has no 767.98px media rule');
+ok(shell.includes('S.snapBackDue'), 'shell.js uses S.snapBackDue');
+ok(/\bsnapBackDue\s*,/.test(read('lib/slope.js')), 'lib/slope.js exports snapBackDue');
 const setThemeSrc = shell.slice(shell.indexOf('function setTheme(t)'), shell.indexOf('function toggleTheme()'));
 ok(/querySelector\(['"]meta\[name=["']theme-color["']\]['"]\)/.test(setThemeSrc) && /setAttribute\(['"]content['"],\s*bg\)/.test(setThemeSrc), 'setTheme queries theme-color meta and sets content');
 ok(/apple-mobile-web-app-capable/i.test(idx), 'Apple standalone meta exists');
@@ -244,16 +310,8 @@ ok(pwa?.display === 'standalone', 'PWA display is standalone');
 ok(pwa?.start_url === '/', 'PWA starts at root');
 ok(pwa?.theme_color === rootBg && pwa?.background_color === rootBg, 'site.webmanifest theme_color and background_color match dark --bg0');
 const baseBody = css.slice(0, css.search(/@media/)).match(/(?:^|})\s*body\s*\{([^}]*)\}/)?.[1] || '';
-const phoneBody = phoneBlock.match(/(?:^|})\s*body\s*\{([^}]*)\}/)?.[1] || '';
-for (const [name, rule] of [['base', baseBody], ['phone', phoneBody]]) {
-  const bg = rule.match(/(?:^|;)\s*background\s*:\s*([^;]*)/i)?.[1] || '';
-  ok(!!bg && (bg.match(/radial-gradient\(/g) || []).length === 3 && !/linear-gradient|var\(\s*--band\s*\)/i.test(bg), name + ' body has three radial tints and no linear or band layer');
-}
-const phoneStatus = phoneBlock.match(/#statusbar\s*\{([^}]*)\}/)?.[1] || '';
-ok(/background\s*:\s*transparent\s*;/.test(phoneStatus) && !/background[^;]*rgba|backdrop-filter/.test(phoneStatus), 'phone status bar is transparent with no rgba fill or backdrop-filter');
-ok(/#statusbar\s*\{[^}]*position:\s*fixed[^}]*height:\s*var\(--sb-h\)/.test(phoneBlock) && /\.w-title\s*\{[^}]*position:\s*fixed/.test(phoneBlock), 'phone headers are fixed and status bar uses --sb-h');
-ok(/\.window\s*\{[^}]*background:\s*var\(--bg0\);[^}]*backdrop-filter:\s*none/.test(phoneBlock), 'phone sheet is opaque --bg0 with no backdrop-filter');
-ok(/\.w-title\s*\{[^}]*background:\s*var\(--band\)/.test(phoneBlock) && !/\.w-title\s*\{[^}]*(?:rgba|backdrop-filter)/.test(phoneBlock), 'phone title is opaque --band with no rgba or backdrop-filter');
+const baseBg = baseBody.match(/(?:^|;)\s*background\s*:\s*([^;]*)/i)?.[1] || '';
+ok(!!baseBg && (baseBg.match(/radial-gradient\(/g) || []).length === 3 && !/linear-gradient|var\(\s*--band\s*\)/i.test(baseBg), 'base body has three radial tints and no linear or band layer');
 const icons = Array.isArray(pwa?.icons) ? pwa.icons : [];
 ok(icons.some((i) => i.sizes === '192x192'), 'PWA has a 192px icon');
 ok(icons.some((i) => i.sizes === '512x512'), 'PWA has a 512px icon');
