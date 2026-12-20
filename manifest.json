@@ -526,7 +526,7 @@
       "preinstalled": true,
       "launch": "auto",
       "category": "Desktop",
-      "description": "Formatted document editor: bold, italic, underline, headings, lists and alignment.",
+      "description": "Formatted document editor: bold, italic, underline, headings, lists and alignment. Each document carries its own Scrapbook, a side panel of clipped text, links and files stored with that document.",
       "size": "window",
       "desktop": { "width":  760, "height":  640 },
       "phone": { "slot":  "sheet" },

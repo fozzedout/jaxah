@@ -77,13 +77,13 @@ function shellSurfaces(page) {
 }
 
 async function paletteFor(page, query) {
-  await page.evaluate(() => document.getElementById('tb-summon').click());
+  await page.evaluate(() => document.getElementById('presence-orb').click());
   await page.waitForSelector('#summon:not([hidden])', { timeout: 5000 });
   await page.fill('#summon-in', query);
   await page.waitForTimeout(150);
   const rows = await page.evaluate(() => Array.from(document.querySelectorAll('#summon-out .sr')).map((el) => el.textContent.trim()));
   await page.keyboard.press('Escape');
-  await page.evaluate(() => { const s = document.getElementById('summon'); if (!s.hidden) document.getElementById('tb-summon').click(); });
+  await page.evaluate(() => { const s = document.getElementById('summon'); if (!s.hidden) document.getElementById('presence-orb').click(); });
   return rows;
 }
 

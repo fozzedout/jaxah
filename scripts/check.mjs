@@ -270,7 +270,7 @@ ok(/(?:^|;)\s*touch-action\s*:\s*pan-y\s*(?:;|$)/.test(stageRule), 'phone #stage
 const insetDecl = stageRule.match(/(?:^|;)\s*inset\s*:\s*([^;]*)/)?.[1] || '';
 const topDecl = stageRule.match(/(?:^|;)\s*top\s*:\s*([^;]*)/)?.[1] || '';
 const bottomDecl = stageRule.match(/(?:^|;)\s*bottom\s*:\s*([^;]*)/)?.[1] || '';
-ok(/calc\(\s*44px\s*\+\s*env\(\s*safe-area-inset-top\s*\)\s*\)/.test(topDecl || insetDecl) && /calc\(\s*56px\s*\+\s*env\(\s*safe-area-inset-bottom\s*\)\s*\)/.test(bottomDecl || insetDecl), 'phone #stage clears the corner row and rocker with the insets');
+ok(/calc\(\s*44px\s*\+\s*env\(\s*safe-area-inset-top\s*\)\s*\)/.test(topDecl || insetDecl) && /calc\(\s*56px\s*\+\s*env\(\s*safe-area-inset-bottom\s*\)\s*\)/.test(bottomDecl || insetDecl), 'phone #stage clears the top band and rocker with the insets');
 const groundRule = phoneRule('.slope-ground') || '';
 ok(/transform\s*:[^;]*translateX\([^;]*var\(--pan\)/.test(groundRule), 'phone .slope-ground follows --pan in translateX');
 const phoneDisplayNone = rules(phoneBlock)
@@ -286,12 +286,14 @@ for (const act of ['top', 'bottom', 'max', 'full']) {
 }
 const leftSlopeHead = phoneRule('.window[data-side="L"] .slope-head') || '';
 ok(/(?:^|;)\s*flex-direction\s*:\s*row-reverse\s*(?:;|$)/.test(leftSlopeHead), 'phone mirrors the left slope head at its inner edge');
-const cornerRule = phoneRule('.slope-corner') || '';
-ok(/(?:^|;)\s*position\s*:\s*fixed\s*(?:;|$)/.test(cornerRule) && /(?:^|;)\s*top\s*:[^;]*env\(\s*safe-area-inset-top\s*\)/.test(cornerRule), 'phone .slope-corner is fixed at the top safe-area inset');
-const cornerBg = [...cornerRule.matchAll(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]*)/gi)].map((m) => m[1].trim().toLowerCase());
-ok(cornerBg.every((v) => /^(?:none|transparent)$/.test(v)), 'phone .slope-corner has no background');
-const cornerBackdrop = [...cornerRule.matchAll(/(?:^|;)\s*(?:-webkit-)?backdrop-filter\s*:\s*([^;]*)/gi)].map((m) => m[1].trim().toLowerCase());
-ok(cornerBackdrop.every((v) => v === 'none'), 'phone .slope-corner has no backdrop-filter');
+const orbRule = phoneRule('#presence-orb') || '';
+ok(/(?:^|;)\s*position\s*:\s*fixed\s*(?:;|$)/.test(orbRule), 'phone #presence-orb is fixed to the viewport');
+ok(/(?:^|;)\s*bottom\s*:[^;]*calc\([^;]*env\(\s*safe-area-inset-bottom\s*\)/.test(orbRule), 'phone #presence-orb bottom clears the rocker and bottom safe-area inset');
+const orbW = parseFloat((orbRule.match(/(?:^|;)\s*width\s*:\s*([\d.]+)px/) || [])[1] || '0');
+const orbH = parseFloat((orbRule.match(/(?:^|;)\s*height\s*:\s*([\d.]+)px/) || [])[1] || '0');
+ok(orbW >= 44 && orbH >= 44, `phone #presence-orb has a >=44px hit target (${orbW}x${orbH})`);
+const orbBackdrop = [...orbRule.matchAll(/(?:^|;)\s*(?:-webkit-)?backdrop-filter\s*:\s*([^;]*)/gi)].map((m) => m[1].trim().toLowerCase());
+ok(orbBackdrop.every((v) => v === 'none'), 'phone #presence-orb has no backdrop-filter');
 // The inline status strip paints the pet canvas at every width and has no phone media rule.
 const inlineStyle = idx.match(/<style[^>]*>([\s\S]*?)<\/style>/i)?.[1] || '';
 const inlineCanvasRules = [...stripMedia(inlineStyle).matchAll(/#status-tint\s*\{\s*background\s*:\s*var\(--bg-canvas\)\s*;?\s*\}/g)];

@@ -44,18 +44,19 @@ fallback. The orb is only a prompt marker, never her body.**
    prompt. This is a usable local conversation and command surface even
    when the shell script is missing, invalid, or throws, or the manifest
    cannot load. Its replies are a tiny scripted rule set, not live AI.
-3. **Orb / Halo (prompt marker only).** An eight-pixel breathing dot sits
-   inside the corner Summon button (`#tb-summon`) at every width; there is no
-   dock. It identifies an invitation to type; it does not represent Airis's
-   body or float above apps. Colour
-   can reflect local state (teal calm, amber attentive). The terminal has
-   its own independent prompt dot. Reduced-motion settings stop breathing.
+3. **Orb (summon widget only).** The single quiet breathing orb
+   (`#presence-orb`) is the summon widget at every width, sitting low
+   bottom-right on desktop and fixed bottom-right just above the rocker on
+   phone (44px hit target); click or tap opens Summon. It identifies an
+   invitation to type; it does not represent Airis's body or float over app
+   work. The terminal has its own independent prompt dot. Reduced-motion
+   settings stop breathing.
 
 The **Whisper Strip** is a quiet, single-line contextual caption with a
 visible reason. It fades after about eight seconds, never scrolls or stacks,
-and stays behind app windows. The **Summon** (`⌘K` / `Ctrl+K`, or the prompt
-button) is an app and command palette. It can launch apps, change the theme,
-and enter the terminal; it is not Airis's full presence.
+and stays behind app windows. The **Summon** (`⌘K` / `Ctrl+K`, or the orb) is an app and command palette.
+It can launch apps, change the theme, and enter the terminal; it is not
+Airis's full presence.
 
 Nothing opens proactively over an app's work area. Persona and Summon open
 on request. The current Lexfall whisper is explicitly labelled as a demo
@@ -134,9 +135,9 @@ the top corner row.
 | | Desktop (≥768px) | Phone (<768px) |
 |---|---|---|
 | Metaphor | The pet focus-slope plane: a flat middle half, windows drawn smaller on the outer slopes, edge icons; Program Manager is the launcher | The same pet focus-slope plane seen through a screen-wide window: `lib/slope.js` `phonePlane(screenW, height)` makes the flat the screen width and each slope 3/4 screen, with `PEEK` px of each slope showing at rest |
-| App area | The whole viewport; the shell's own buttons sit in the top-right corner, below which only edge icons go | The stage between the transparent top corner row and the bottom rocker; `phoneFocus` keeps one window on the flat filling it, the others go down the slopes and are reached by rolling the rocker and tapping them |
-| Prompt marker | Small dot inside the corner Summon button | Same small dot inside `#tb-summon` in the top corner row; there is no dock |
-| Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Same corner button or shortcut, bottom-sheet palette, 5 app results |
+| App area | The whole viewport; the orb summon sits low bottom-right, Program Manager is the launcher and only edge icons go in the top-right | The stage between the reserved (now empty) 44px top band and the bottom rocker; `phoneFocus` keeps one window on the flat filling it, the others go down the slopes and are reached by rolling the rocker and tapping them |
+| Summon widget | Orb low bottom-right | Orb fixed bottom-right just above the rocker, 44px hit target; there is no dock |
+| Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Same orb or shortcut, bottom-sheet palette, 5 app results |
 | Terminal | Independent full-pane text input and replies | Same terminal, touch Send control |
 
 The windows container has one fixed stacking context above the slope plane
@@ -154,14 +155,17 @@ view at `ROLL_SPEED`, with a detent at centre; snap-back never runs while a
 carry/resize or rocker drag is in progress (`snapBackDue`). Program Manager
 is the launcher and always in the plane. The phone refuses half, tile,
 maximise, full (their head buttons are hidden) and edge resizing. There is
-no status bar, home tiles, dock or app sheets. The `.slope-corner` (summon,
-presence switch, trail) is a transparent top row below the top inset; the
-portrait/orb presence sits at that row's empty left end, never over the flat
-window. When a carry ends off centre the view springs back after the hold.
-Desktop (≥768px) is unchanged; in phone touch landscape the corner row and
-stage top use the `max(20px, env(safe-area-inset-top))` floor. In touch
+no status bar, home tiles, dock or app sheets. There is no corner row: the
+44px top band below the top inset stays reserved in the stage geometry but is
+empty. The orb is the only presence and summon widget, fixed bottom-right just
+above the rocker and its safe-area inset on phone (low bottom-right on
+desktop). Program Manager has a fixed shell-owned Control Panel folder at the
+top level holding settings — Trail (toggles the trail panel) and Theme.
+When a carry ends off centre the view springs back after the hold.
+Desktop (≥768px) is unchanged; in phone touch landscape the stage top uses the
+`max(20px, env(safe-area-inset-top))` floor plus the 44px top band. In touch
 landscape at ≥768px (an iPhone on its side) `#stage` keeps that top floor but
-is full-bleed left, right and bottom, as the corner row is; `#windows` and the
+is full-bleed left, right and bottom; `#windows` and the
 `.slope-ground` box are inset by the left, right and bottom safe areas so no
 window sits under the notch or home indicator, and the ground overflows its
 box with a solid deep foot (`.slope-foot`) and lines run on to the bottom, so

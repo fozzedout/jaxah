@@ -14,7 +14,7 @@ var $ = function (id) { return document.getElementById(id); };
 var osEl = $('os'), floor = window.AirisTerminal,
     wins = $('windows'),
     programsWin = $('programs-win'),
-    halo = $('halo'), whisper = $('whisper'),
+    whisper = $('whisper'),
     wWhy = $('whisper-why'), wText = $('whisper-text'),
     summon = $('summon'), summonIn = $('summon-in'), summonOut = $('summon-out');
 
@@ -36,6 +36,8 @@ var PROGRAMS = window.AirisPrograms;
 var programsSetup = PROGRAMS ? PROGRAMS.loadPrograms() : { folders: [], shortcuts: [], order: [] };
 var programsFolderId = null, programsArranging = false, programsNaming = null;
 var programsOver = null, programsDropped = false, programsDrag = null, programsRoot = null;
+/* Shell-owned fixed folder: settings live here, never in user programsSetup. */
+var CONTROL_PANEL = { id: 'control-panel', name: 'Control Panel' };
 
 /* The shell enforces a default layout per app, so an app can't forget a
    mode: whatever the manifest omits, normaliseApp() fills in. */
@@ -118,11 +120,9 @@ function toggleTheme() {
   act('theme', { value: document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light' }, 'human');
 }
 
-/* ── Halo: a single breathing glyph. It carries no state colour — presence
-   lives in the three switchable treatments (bob / portrait / orb). This
-   stub stays because open/close paths call it. ───────────────────────── */
+/* ── Presence state marker. The orb itself is the single presence widget;
+   open/close paths still record the calm/attentive state on #os. ──────── */
 function setHalo(state) {
-  if (halo) halo.className = 'prompt-dot';
   osEl.setAttribute('data-presence', state || 'calm');
 }
 
@@ -359,10 +359,14 @@ function chromeNode(html) {
 }
 function programFolder() {
   if (!programsFolderId) return null;
+  if (programsFolderId === CONTROL_PANEL.id) return CONTROL_PANEL;
   for (var i = 0; i < programsSetup.folders.length; i++) {
     if (programsSetup.folders[i].id === programsFolderId) return programsSetup.folders[i];
   }
   return null;
+}
+function isControlPanel(folder) {
+  return !!folder && folder.id === CONTROL_PANEL.id;
 }
 function chromeMeta(id) {
   if (id === 'programs') {
@@ -795,7 +799,7 @@ function initStageDrag() {
     if (!isPhone() || ev.button !== 0 || rkView.dragging || slopeGesture) return;
     var target = ev.target;
     if (!target || !target.closest) return;
-    if (target.closest('.window, #presence-bob, #rocker')) return;
+    if (target.closest('.window, #rocker')) return;
     if (target !== stage && target !== wins && !target.closest('.slope-ground')) return;
     if (!phonePlaneNow()) return;
     var g = { pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, startPan: pan, drag: false };
@@ -1649,7 +1653,6 @@ function openApp(id) {
 
   wins.appendChild(el);
   openWins[id] = el;
-  el.addEventListener('pointerenter', perkBob);
   ensureSlopeWinOnOpen(id, app);
   focusWin(id);
   renderPrograms();
@@ -1821,6 +1824,7 @@ function syncProgramsChrome() {
 }
 function renameProgramFolder(value) {
   var folder = programFolder();
+  if (isControlPanel(folder)) { programsNaming = null; return; }
   if (folder && value != null && String(value).trim() && value !== folder.name) {
     programsNaming = null;
     updatePrograms(PROGRAMS.renameFolder(programsSetup, folder.id, value));
@@ -1838,7 +1842,8 @@ function renderPrograms() {
   if (!root) return;
   var all = programItems();
   var folder = programFolder();
-  var shown = PROGRAMS.programsIn(programsSetup, all, folder ? folder.id : null);
+  var controlPanel = isControlPanel(folder);
+  var shown = controlPanel ? [] : PROGRAMS.programsIn(programsSetup, all, folder ? folder.id : null);
   var folders = folder ? [] : programsSetup.folders;
   var html = [];
   html.push('<div class="programs-menu">' +
@@ -1849,7 +1854,7 @@ function renderPrograms() {
   if (folder) {
     html.push('<div class="programs-path' + (programsOver === 'folder:' ? ' over' : '') + '" data-drop="folder:">');
     html.push('<button type="button" data-pact="up" aria-label="Up to all programs" title="Up to all programs. Drop an icon here to take it out">◂ All programs</button>');
-    if (programsArranging) {
+    if (programsArranging && !controlPanel) {
       var value = programsNaming !== null ? programsNaming : folder.name;
       html.push('<input aria-label="Folder name" value="' + esc(value) + '" maxlength="40">');
       html.push('<button type="button" data-pact="delete-folder" aria-label="Delete folder ' + esc(folder.name) + '" title="What is in it goes back to all programs">Delete folder</button>');
@@ -1859,6 +1864,12 @@ function renderPrograms() {
     html.push('</div>');
   }
   html.push('<div class="programs-icons">');
+  if (!folder) {
+    html.push('<button type="button" class="program program-folder" data-folder="' + CONTROL_PANEL.id + '" aria-label="Open folder ' + CONTROL_PANEL.name + '">' +
+      '<span class="program-icon" aria-hidden="true">' + GROUP_ICON_SVG + '</span>' +
+      '<span class="program-name">' + CONTROL_PANEL.name + '</span>' +
+      '<span class="program-place">2</span></button>');
+  }
   folders.forEach(function (f) {
     var inside = PROGRAMS.programsIn(programsSetup, all, f.id);
     html.push('<button type="button" class="program program-folder' + (programsOver === 'folder:' + f.id ? ' over' : '') + '" data-drop="folder:' + esc(f.id) + '" data-folder="' + esc(f.id) + '" aria-label="Open folder ' + esc(f.name) + '">' +
@@ -1866,6 +1877,17 @@ function renderPrograms() {
       '<span class="program-name">' + esc(f.name) + '</span>' +
       '<span class="program-place">' + (inside.length || 'empty') + '</span></button>');
   });
+  if (controlPanel) {
+    var themeNow = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    html.push('<button type="button" class="program" data-setting="trail" aria-label="Trail" title="Every action, by whom">' +
+      '<span class="program-icon" aria-hidden="true">≡</span>' +
+      '<span class="program-name">Trail</span>' +
+      '<span class="program-place">' + (trailEl && !trailEl.hidden ? 'open' : '') + '</span></button>');
+    html.push('<button type="button" class="program" data-setting="theme" aria-label="Theme" title="Switch theme">' +
+      '<span class="program-icon" aria-hidden="true">◐</span>' +
+      '<span class="program-name">Theme</span>' +
+      '<span class="program-place">' + esc(themeNow) + '</span></button>');
+  }
   shown.forEach(function (item, i) {
     var app = item.app;
     var running = !!openWins[item.key];
@@ -1888,7 +1910,7 @@ function renderPrograms() {
     }
     html.push('</div>');
   });
-  if (folder && !shown.length) html.push('<p class="programs-note">Nothing in here yet. Drag an icon onto the folder, or choose it under Arrange.</p>');
+  if (folder && !controlPanel && !shown.length) html.push('<p class="programs-note">Nothing in here yet. Drag an icon onto the folder, or choose it under Arrange.</p>');
   html.push('</div>');
   if (programsArranging) {
     html.push('<div class="programs-more">');
@@ -1910,7 +1932,7 @@ function renderPrograms() {
       } else if (kind === 'up') {
         drillPrograms(null);
       } else if (kind === 'delete-folder') {
-        if (!folder) return;
+        if (!folder || isControlPanel(folder)) return;
         programsFolderId = null;
         programsNaming = null;
         updatePrograms(PROGRAMS.removeFolder(programsSetup, folder.id));
@@ -1924,7 +1946,7 @@ function renderPrograms() {
       }
     });
   });
-  if (folder && programsArranging) {
+  if (folder && programsArranging && !controlPanel) {
     var input = root.querySelector('.programs-path input');
     if (input) {
       input.addEventListener('input', function () { programsNaming = input.value; });
@@ -1940,6 +1962,19 @@ function renderPrograms() {
   root.querySelectorAll('[data-program]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       if (!programsDropped) launchProgram(btn.getAttribute('data-program'));
+    });
+  });
+  root.querySelectorAll('[data-setting]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var setting = btn.getAttribute('data-setting');
+      var done = function () { if (isControlPanel(programFolder())) renderPrograms(); };
+      var fail = function (err) { whisperSay(err.message, setting); };
+      if (setting === 'trail') {
+        act('trail', {}, 'human').then(done, fail);
+      } else if (setting === 'theme') {
+        var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        act('theme', { value: next }, 'human').then(done, fail);
+      }
     });
   });
   root.querySelectorAll('[data-foldersel]').forEach(function (sel) {
@@ -2006,12 +2041,10 @@ function openSummon() {
   summonIn.value = '';
   renderSummon('');
   setTimeout(function () { summonIn.focus(); }, 30);
-  bobComeClose(true);
   orbSetOpen(true);
 }
 function closeSummon() {
   summon.hidden = true;
-  bobComeClose(false);
   orbSetOpen(false);
 }
 
@@ -2073,135 +2106,10 @@ summonIn.addEventListener('keydown', function (e) {
 summon.addEventListener('pointerdown', function (e) {
   if (e.target === summon) closeSummon();
 });
-$('tb-summon').addEventListener('click', openSummon);
-
-/* ── Presence: three switchable treatments, monochrome throughout ───────
-   bob      — wandering desktop companion (wide viewport default).
-   portrait — small living face in the corner (narrow viewport default).
-   orb      — quiet breathing orb (content-max / "give me room" default).
-   A small switcher in the shell overrides the default live; the choice
-   persists. No state colours anywhere: all three are neutral ink/teal. */
-var bobEl = $('presence-bob'), bobHit = $('bob-hit');
-var portraitEl = $('presence-portrait'), orbEl = $('presence-orb');
-var presenceSwitches = document.querySelectorAll('.presence-switch');
+/* ── Orb: the single always-shown summon widget. Monochrome, quiet:
+   breathes, dims when idle, leans toward the pointer, grows when near. */
+var orbEl = $('presence-orb');
 var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-var presencePick = null; // explicit user choice; null = follow context
-var roomy = false;
-try {
-  presencePick = localStorage.getItem('airis-os.presence');
-  if (['bob', 'portrait', 'orb'].indexOf(presencePick) === -1) presencePick = null;
-  roomy = localStorage.getItem('airis-os.roomy') === '1';
-} catch (e) {}
-if (roomy) osEl.classList.add('roomy');
-
-function resolvePresence() {
-  if (presencePick) return presencePick;
-  if (roomy) return 'orb';
-  return isPhone() ? 'portrait' : 'bob';
-}
-function applyPresence() {
-  var mode = resolvePresence();
-  if (bobEl) bobEl.hidden = mode !== 'bob';
-  if (portraitEl) portraitEl.hidden = mode !== 'portrait';
-  if (orbEl) orbEl.hidden = mode !== 'orb';
-  for (var s = 0; s < presenceSwitches.length; s++) {
-    var btns = presenceSwitches[s].querySelectorAll('button[data-p]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-p') === mode ? 'true' : 'false');
-    }
-    var rooms = presenceSwitches[s].querySelectorAll('.room-toggle');
-    for (var r = 0; r < rooms.length; r++) rooms[r].setAttribute('aria-pressed', roomy ? 'true' : 'false');
-  }
-}
-function setPresence(pick) {
-  presencePick = pick;
-  try {
-    if (pick) localStorage.setItem('airis-os.presence', pick);
-    else localStorage.removeItem('airis-os.presence');
-  } catch (e) {}
-  applyPresence();
-}
-for (var s = 0; s < presenceSwitches.length; s++) {
-  presenceSwitches[s].addEventListener('click', function (e) {
-    var b = e.target.closest('button');
-    if (!b) return;
-    if (b.classList.contains('room-toggle')) {
-      roomy = !roomy;
-      osEl.classList.toggle('roomy', roomy);
-      try { localStorage.setItem('airis-os.roomy', roomy ? '1' : '0'); } catch (err) {}
-      applyPresence(); // room implies orb until the user picks otherwise
-      return;
-    }
-    var p = b.getAttribute('data-p');
-    if (p) setPresence(p);
-  });
-}
-// Context changes only move the default; an explicit pick sticks.
-if (window.matchMedia) {
-  var mq = window.matchMedia('(max-width: 767.98px)');
-  if (mq.addEventListener) mq.addEventListener('change', function () { applyPresence(); });
-  else if (mq.addListener) mq.addListener(function () { applyPresence(); });
-}
-
-/* Bob perks up when a window gets attention, and comes close for summon. */
-var perkTimer = null;
-function perkBob() {
-  if (!bobEl || bobEl.hidden) return;
-  bobEl.classList.add('perk');
-  clearTimeout(perkTimer);
-  perkTimer = setTimeout(function () { bobEl.classList.remove('perk'); }, 950);
-}
-function bobWander() {
-  if (!bobEl || bobEl.hidden || reducedMotion.matches) return;
-  var stage = $('stage');
-  if (!stage) return;
-  var w = Math.max(80, stage.clientWidth - 90), h = Math.max(80, stage.clientHeight - 110);
-  bobEl.classList.add('walking');
-  bobEl.style.left = (8 + Math.random() * w) + 'px';
-  bobEl.style.top = (8 + Math.random() * h) + 'px';
-  setTimeout(function () { bobEl.classList.remove('walking'); }, 3300);
-}
-setInterval(bobWander, 6000);
-setTimeout(bobWander, 2500);
-function bobComeClose(on) {
-  if (!bobEl) return;
-  if (on && !bobEl.hidden && !reducedMotion.matches) {
-    bobEl.classList.add('come-close');
-    bobEl.style.left = 'calc(50% - 32px)';
-    bobEl.style.top = '6vh';
-    perkBob();
-  } else {
-    bobEl.classList.remove('come-close');
-    if (on) perkBob();
-  }
-}
-if (bobHit) {
-  bobHit.addEventListener('click', function () {
-    summon.hidden ? openSummon() : closeSummon();
-  });
-}
-
-/* Portrait glances: pupils drift toward the pointer or wander idly. */
-function portraitGlance(x, y) {
-  if (!portraitEl || portraitEl.hidden || reducedMotion.matches) return;
-  var r = portraitEl.getBoundingClientRect();
-  var dx = Math.max(-3, Math.min(3, ((x - (r.left + r.width / 2)) / window.innerWidth) * 12));
-  var dy = Math.max(-2.5, Math.min(2.5, ((y - (r.top + r.height / 2)) / window.innerHeight) * 12));
-  portraitEl.style.setProperty('--gx', dx.toFixed(1) + 'px');
-  portraitEl.style.setProperty('--gy', dy.toFixed(1) + 'px');
-}
-setInterval(function () {
-  if (!portraitEl || portraitEl.hidden || reducedMotion.matches) return;
-  portraitEl.style.setProperty('--gx', (Math.random() * 6 - 3).toFixed(1) + 'px');
-  portraitEl.style.setProperty('--gy', (Math.random() * 4 - 2).toFixed(1) + 'px');
-}, 4200);
-if (portraitEl) {
-  portraitEl.addEventListener('click', function () {
-    summon.hidden ? openSummon() : closeSummon();
-  });
-}
-
-/* Orb breathes quietly: dims when idle, leans to the pointer, swells near. */
 var orbIdle = null;
 function orbSetOpen(on) {
   if (!orbEl) return;
@@ -2222,8 +2130,9 @@ if (orbEl) {
   orbWake();
 }
 document.addEventListener('pointermove', function (e) {
-  if (orbEl && !orbEl.hidden) orbWake();
-  if (orbEl && !orbEl.hidden && !reducedMotion.matches) {
+  if (!orbEl) return;
+  orbWake();
+  if (!reducedMotion.matches) {
     var r = orbEl.getBoundingClientRect();
     var dx = (e.clientX - (r.left + r.width / 2)) / 40;
     var dy = (e.clientY - (r.top + r.height / 2)) / 40;
@@ -2231,7 +2140,6 @@ document.addEventListener('pointermove', function (e) {
     dy = Math.max(-4, Math.min(4, dy));
     orbEl.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
   }
-  portraitGlance(e.clientX, e.clientY);
 }, { passive: true });
 
 /* ── routing: #app/<id> deep links (the floor owns #terminal) ────────── */
@@ -2309,14 +2217,11 @@ function renderTrailRow(ev, live) {
   trailList.appendChild(li);
   while (trailList.children.length > 200) trailList.removeChild(trailList.firstChild);
   if (live) trailList.scrollTop = trailList.scrollHeight;
-  var badge = $('tb-trail');
-  if (live && badge && trailEl && trailEl.hidden && ev.actor !== 'human') badge.classList.add('ping');
 }
 function renderTrail() { if (!trailList) return; trailList.innerHTML = ''; trail.slice(-200).forEach(function (ev) { renderTrailRow(ev, false); }); trailList.scrollTop = trailList.scrollHeight; }
 function toggleTrail(force) {
   if (!trailEl) return;
   trailEl.hidden = typeof force === 'boolean' ? !force : !trailEl.hidden;
-  var b = $('tb-trail'); if (b) { b.classList.remove('ping'); b.setAttribute('aria-pressed', trailEl.hidden ? 'false' : 'true'); }
   if (!trailEl.hidden) trailList.scrollTop = trailList.scrollHeight;
 }
 
@@ -3346,7 +3251,6 @@ function boot(manifest) {
   return syncCatalogue().then(function () {
     rebuildApps();
     if (!APPS.length) { floor.fail('Nothing is installed and the catalogue could not install. Try ls.'); return; }
-    applyPresence();
     floor.ready(APPS);
     if (osEl.hidden) return;
     restoreSession();
@@ -3423,8 +3327,7 @@ function restoreSession() {
   }
 }
 
-var trailBtn = $('tb-trail'), trailX = $('trail-x');
-if (trailBtn) trailBtn.addEventListener('click', function () { act('trail', {}, 'human'); });
+var trailX = $('trail-x');
 if (trailX) trailX.addEventListener('click', function () { act('trail', {}, 'human'); });
 var trailDiag = $('trail-diag');
 if (trailDiag) trailDiag.addEventListener('click', function () { act('diagnostic', {}, 'human'); });

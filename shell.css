@@ -1,6 +1,6 @@
 /* Airis OS v1 — shell chrome. One file, no build, no CDN.
    The pet focus-slope look applies at every width; phone portrait adds the
-   rocker and the top corner row.
+   rocker and the empty top band above the stage.
    Secondary widening at 1024px (windows gain default sizes via clamp). */
 
 :root {
@@ -117,11 +117,28 @@ button { font: inherit; color: inherit; }
 .harness button { flex: none; cursor: pointer; }
 .harness iframe { flex: 1 1 0; min-height: 0; }
 
-/* Taskbar buttons moved to the pet's corner; the taskbar itself is gone. */
-#tb-summon {
-  width: 38px; height: 38px; border-radius: 11px; border: 1px solid var(--tile-border);
-  background: var(--tile); cursor: pointer; display: grid; place-items: center;
+/* Orb: quiet breathing presence and the only summon widget. Dims when idle,
+   leans toward the pointer, grows when approached. Low bottom-right; on phone
+   it sits just above the rocker (see the phone block). */
+#presence-orb {
+  position: absolute; z-index: 40; width: 46px; height: 46px; padding: 0;
+  right: calc(16px + env(safe-area-inset-right)); bottom: calc(var(--taskbar-h) + 16px + env(safe-area-inset-bottom));
+  display: grid; place-items: center;
+  border-radius: 50%; cursor: pointer;
+  background: transparent; border: 1px solid transparent;
+  transition: opacity 1.5s ease, transform .25s ease-out;
 }
+#presence-orb span {
+  display: block; width: 22px; height: 22px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(232, 241, 240, .95), rgba(94, 234, 212, .55) 60%, transparent 75%);
+  box-shadow: 0 0 18px rgba(94, 234, 212, .45);
+  animation: orb-breathe 5s ease-in-out infinite;
+  transition: transform .3s ease;
+}
+@keyframes orb-breathe { 50% { transform: scale(1.18); opacity: .75; } }
+#presence-orb.dim { opacity: .35; }
+#presence-orb.near span { transform: scale(1.7); }
+#presence-orb.open span { transform: scale(2.4); opacity: .9; }
 
 /* Whisper strip: one line, fades if ignored, never demands anything */
 #whisper {
@@ -140,15 +157,6 @@ button { font: inherit; color: inherit; }
 #whisper-x { border: none; background: transparent; cursor: pointer; color: var(--faint);
   font-size: 16px; min-width: 32px; min-height: 32px; border-radius: 50%; }
 #whisper-x:hover { color: var(--ink); background: var(--tile); }
-
-/* The summon dots breathe; they carry no state colour. Presence lives in
-   the three switchable treatments below, all monochrome by design. */
-.prompt-dot {
-  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--teal); box-shadow: 0 0 8px rgba(94, 234, 212, .8);
-  animation: prompt-breathe 4s ease-in-out infinite;
-}
-@keyframes prompt-breathe { 50% { opacity: .45; } }
 
 /* Summon: centred palette (desktop) */
 #summon {
@@ -416,13 +424,10 @@ button { font: inherit; color: inherit; }
   .slope-btn:focus-visible,
   .programs :is(button, input, select):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 
-  /* The pet's own window buttons, with no bar to sit in: the far corner, below which only icons go. */
-  .slope-corner { position: absolute; top: 0; right: 0; height: 32px; display: flex; z-index: var(--z-fabric); }
   /* Full screen is the room's alone: the pet's buttons wait with the slope underneath. */
   .window[data-full],
   .window[data-slope][data-full].focused,
   .window[data-full]:has(> .slope-head.active) { border-color: transparent; border-radius: 0; box-shadow: none; }
-  #os:has(.window[data-full]) .slope-corner { visibility: hidden; }
 
   /* Program Manager (PetPrograms.tsx): icons, and folders he drills into. */
   .programs { display: flex; flex-direction: column; height: 100%; background: var(--bg-surface); color: var(--fg-primary); }
@@ -609,21 +614,17 @@ button { font: inherit; color: inherit; }
   .window[data-slope="dock"] > .harness { pointer-events: none; }
   .slope-icon-close { min-width: 44px; min-height: 44px; }
 
-  .slope-corner {
+  /* The one presence widget: low bottom-right, just above the rocker and
+     its safe-area inset, with a 44px hit target. No backdrop-filter. */
+  #presence-orb {
     position: fixed;
-    top: env(safe-area-inset-top);
-    right: 0;
-    left: 0;
+    z-index: 40;
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(56px + env(safe-area-inset-bottom) + 8px);
+    width: 44px;
     height: 44px;
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 8px;
-    padding: 0 8px;
-    background: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    z-index: 20;
   }
   #whisper { top: calc(44px + env(safe-area-inset-top) + 8px); bottom: auto; }
 
@@ -653,7 +654,6 @@ button { font: inherit; color: inherit; }
   }
   @media (max-width: 767.98px) {
     #stage { top: calc(44px + max(20px, env(safe-area-inset-top))); }
-    .slope-corner { top: max(20px, env(safe-area-inset-top)); }
     #whisper { top: calc(44px + max(20px, env(safe-area-inset-top)) + 8px); }
   }
 }
@@ -663,133 +663,18 @@ button { font: inherit; color: inherit; }
   #summon-box { width: 620px; }
 }
 
-/* ── Presence: three switchable treatments, monochrome throughout ─────── */
-.presence-switch {
-  display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px;
-  background: transparent; border: 1px solid var(--tile-border); flex: none;
-}
-.presence-switch button {
-  border: none; background: transparent; cursor: pointer;
-  min-width: 32px; min-height: 32px; border-radius: 999px;
-  color: var(--dim); font-size: 14px; line-height: 1;
-}
-.presence-switch button:hover { background: var(--tile); color: var(--ink); }
-.presence-switch button[aria-pressed="true"] {
-  background: var(--tile); color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--tile-border);
-}
-.room-toggle[aria-pressed="true"] { color: var(--teal); }
-
-/* Bob: wandering desktop companion. Small, above tiles and windows,
-   pointer-transparent except for its own hit target. */
-#presence-bob {
-  position: absolute; z-index: 40; width: 64px; height: 64px;
-  left: 60%; top: 55%; pointer-events: none;
-  transition: left 3.2s ease-in-out, top 3.2s ease-in-out;
-}
-#bob-hit {
-  pointer-events: auto; width: 64px; height: 64px; padding: 0;
-  border: none; background: transparent; cursor: pointer; border-radius: 50%;
-}
-#presence-bob svg { width: 64px; height: 64px; overflow: visible; }
-.bob-shadow { fill: rgba(0, 0, 0, .35); }
-.bob-shell { fill: rgba(232, 241, 240, .92); }
-html[data-theme="light"] .bob-shell { fill: rgba(16, 42, 40, .88); }
-.bob-eye { fill: #0b1e24; }
-html[data-theme="light"] .bob-eye { fill: #f4faf9; }
-.bob-glint { fill: rgba(94, 234, 212, .9); }
-.bob-mouth { fill: #0b1e24; opacity: .7; }
-html[data-theme="light"] .bob-mouth { fill: #f4faf9; }
-.bob-foot { fill: rgba(159, 184, 180, .9); }
-.bob-body { transform-box: fill-box; transform-origin: 50% 90%; animation: bob-breathe 3.4s ease-in-out infinite; }
-@keyframes bob-breathe { 50% { transform: translateY(-2px) scaleY(1.02); } }
-#presence-bob.walking .bob-body { animation: bob-walk .5s ease-in-out infinite; }
-@keyframes bob-walk { 50% { transform: translateY(-4px); } }
-#presence-bob.perk .bob-body { animation: bob-perk .45s ease-out 2; }
-@keyframes bob-perk { 50% { transform: translateY(-7px) scale(1.06); } }
-#presence-bob.perk .bob-eye { r: 5.6; }
-#presence-bob.come-close { transition: left 1.2s ease, top 1.2s ease; }
-
-/* Portrait: small living face pinned to the corner (mobile default). */
-#presence-portrait {
-  position: absolute; z-index: 40; width: 60px; height: 60px; padding: 0;
-  right: 14px; bottom: calc(var(--taskbar-h) + 54px);
-  border-radius: 50%; cursor: pointer;
-  background: var(--glass); border: 1px solid var(--tile-border);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .4);
-}
-#presence-portrait svg { width: 100%; height: 100%; display: block; }
-.pf-face { fill: rgba(232, 241, 240, .12); stroke: var(--tile-border); }
-.pf-eye { fill: rgba(232, 241, 240, .92); transform-box: fill-box; transform-origin: center;
-  animation: pf-blink 5.2s ease-in-out infinite; }
-@keyframes pf-blink { 0%, 93%, 100% { transform: scaleY(1); } 95.5% { transform: scaleY(.08); } }
-.pf-pupil { fill: #0b1e24; }
-html[data-theme="light"] .pf-pupil { fill: #102a28; }
-.pf-pupils { transform: translate(var(--gx, 0px), var(--gy, 0px)); transition: transform .5s ease; }
-.pf-mouth { stroke: var(--dim); stroke-width: 2; fill: none; stroke-linecap: round; }
-#presence-portrait:hover { border-color: var(--teal); }
-
-/* Orb: quiet breathing presence (content-max default). Dims when idle,
-   leans toward the pointer, grows when approached. */
-#presence-orb {
-  position: absolute; z-index: 40; width: 46px; height: 46px; padding: 0;
-  right: 16px; bottom: calc(var(--taskbar-h) + 16px);
-  border-radius: 50%; cursor: pointer;
-  background: transparent; border: 1px solid transparent;
-  transition: opacity 1.5s ease, transform .25s ease-out;
-}
-#presence-orb span {
-  display: block; width: 22px; height: 22px; margin: auto; border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, rgba(232, 241, 240, .95), rgba(94, 234, 212, .55) 60%, transparent 75%);
-  box-shadow: 0 0 18px rgba(94, 234, 212, .45);
-  animation: orb-breathe 5s ease-in-out infinite;
-  transition: transform .3s ease;
-}
-@keyframes orb-breathe { 50% { transform: scale(1.18); opacity: .75; } }
-#presence-orb.dim { opacity: .35; }
-#presence-orb.near span { transform: scale(1.7); }
-#presence-orb.open span { transform: scale(2.4); opacity: .9; }
-
-/* Phone: the corner presences sit in the empty left end of the corner row,
-   never over a window on the flat (they would hide its bottom-right controls).
-   Follows the treatment rules so it wins the cascade. */
-@media (max-width: 767.98px) {
-  #presence-portrait, #presence-orb {
-    position: fixed; z-index: 20; left: 8px; right: auto; bottom: auto;
-    top: calc(env(safe-area-inset-top) + 2px); width: 40px; height: 40px;
-    /* No glass here: nothing with a backdrop-filter may reach the top 6px band (pwa.insets). */
-    backdrop-filter: none; -webkit-backdrop-filter: none;
-  }
-  #presence-portrait { background: var(--bg-elevated); }
-  #presence-orb { background: transparent; }
-}
-@media (orientation: landscape) and (hover: none) and (pointer: coarse) and (max-width: 767.98px) {
-  #presence-portrait, #presence-orb { top: calc(max(20px, env(safe-area-inset-top)) + 2px); }
-}
-
-/* Reduced motion comes last so it beats every treatment transition and
-   hover scale above (Bob's wander, orb lean/swell, pupil glance). */
+/* Reduced motion comes last so it beats the orb's transition and hover/swell. */
 @media (prefers-reduced-motion: reduce) {
-  .prompt-dot { animation: none; }
   #whisper { transition: none; }
-  #presence-bob { transition: none; }
-  #presence-bob.come-close { transition: none; }
-  .bob-body, .pf-eye, #presence-orb span { animation: none !important; }
+  #presence-orb span { animation: none !important; }
   #presence-orb { transition: none; }
   #presence-orb span { transition: none; }
   #presence-orb.near span, #presence-orb.open span { transform: none; }
-  .pf-pupils { transition: none; }
   * { scroll-behavior: auto !important; }
 }
 
 /* ── Trail: the shared record (every action, with who did it) ──────────
    Sits above windows (it is about them) and below Summon. */
-#tb-trail { border: 1px solid transparent; background: transparent; color: var(--dim);
-  border-radius: 10px; min-width: 34px; height: 34px; cursor: pointer; font-size: 16px; position: relative; }
-#tb-trail:hover, #tb-trail[aria-pressed="true"] { background: var(--tile); border-color: var(--tile-border); color: var(--ink); }
-#tb-trail.ping::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
-  border-radius: 50%; background: var(--teal); }
 #trail {
   position: absolute; z-index: 45; right: 10px; top: 10px; bottom: calc(var(--taskbar-h) + 10px);
   width: min(380px, calc(100vw - 20px)); display: flex; flex-direction: column;

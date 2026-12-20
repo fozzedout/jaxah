@@ -14,6 +14,7 @@
            files: {path:{path,name,type,size,created,modified,content}},
            launch: null|{app,path,at} }
   Write stores formatted documents as type "write" with HTML content.
+  Write files may carry `scrapbook: [{id,kind,label,text,added,folder?}]`.
 -->
 <style>
   :root {
@@ -54,7 +55,8 @@
   button.primary:hover { filter: brightness(1.08); }
   button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
   button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
-  .sheet { flex: 1; min-height: 0; overflow: auto; padding: 18px; background: var(--field); }
+  .main { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  .sheet { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 18px; background: var(--field); }
   #editor {
     min-height: 100%; max-width: 760px; margin: 0 auto; padding: 26px 30px;
     background: white; color: #1a1216; border: 1px solid rgba(80,40,30,.16);
@@ -86,6 +88,10 @@
     width: 100%; min-height: 34px; padding: 0 10px; border-radius: 8px;
     border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
   }
+  .dialog .body textarea {
+    width: 100%; min-height: 120px; padding: 8px 10px; border-radius: 8px; resize: vertical;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
+  }
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
   .file-row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
@@ -94,6 +100,83 @@
   }
   .file-row:hover { border-color: var(--accent); }
   .file-row span:last-child { color: var(--muted); font-size: 11px; flex: none; }
+  #scrap {
+    flex: none; width: 280px; min-width: 0; display: flex; flex-direction: column;
+    background: var(--surface); border-left: 1px solid var(--border);
+    color: var(--fg); overflow: hidden; position: relative; z-index: 5;
+  }
+  #scrap.collapsed { width: 44px; }
+  #scrap.collapsed .scrap-head { flex-direction: column; align-items: center; height: 100%; padding: 4px 0; gap: 8px; }
+  #scrap.collapsed .scrap-title, #scrap.collapsed .scrap-spacer, #scrap.collapsed .scrap-close { display: none; }
+  #scrap.collapsed .scrap-body { display: none; }
+  #scrap.collapsed .scrap-count { writing-mode: vertical-rl; text-orientation: mixed; min-width: 0; width: 24px; height: auto; padding: 6px 0; }
+  .scrap-head {
+    display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px;
+    border-bottom: 1px solid var(--border); flex: none; min-height: 48px;
+  }
+  .scrap-title { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: var(--muted); white-space: nowrap; }
+  .scrap-count {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px;
+    padding: 0 6px; border-radius: 10px; background: var(--elev); border: 1px solid var(--border);
+    color: var(--fg2); font-size: 11px; flex: none;
+  }
+  .scrap-spacer { flex: 1; }
+  #scrap button { min-height: 44px; }
+  .scrap-head button { min-width: 44px; padding: 0 8px; }
+  .scrap-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; flex: 1; overflow: hidden; }
+  #scrapFilter {
+    width: 100%; min-height: 44px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
+  }
+  .scrap-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .scrap-actions button { flex: 1 1 auto; padding: 0 8px; font-size: 11.5px; }
+  .scrap-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+  .clip-item { flex: none; border: 1px solid var(--border); background: var(--elev); border-radius: 8px; overflow: hidden; }
+  .clip-row {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
+    padding: 0 10px; border: 0; background: transparent; color: var(--fg);
+    border-radius: 0; text-align: left; font-weight: 500; cursor: pointer;
+  }
+  .clip-row:hover { background: var(--subtle); }
+  .clip-icon { flex: none; font-size: 14px; }
+  .clip-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
+  .clip-detail { border-top: 1px solid var(--border); padding: 8px 10px; display: grid; gap: 8px; }
+  .clip-text {
+    margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+    max-height: calc(1.45em * 10); overflow: auto; font: 12.5px/1.45 var(--font);
+    color: var(--fg2); background: var(--surface); border-radius: 6px; padding: 6px 8px;
+  }
+  .clip-actions { display: flex; gap: 6px; }
+  .clip-actions button { flex: 1; }
+  .scrap-empty { color: var(--muted); font-size: 12.5px; padding: 14px 6px; text-align: center; }
+  .clip-folder { flex: none; display: flex; flex-direction: column; gap: 6px; }
+  .folder-head {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
+    padding: 0 10px; border: 1px solid var(--border); background: var(--surface);
+    color: var(--fg); border-radius: 8px; text-align: left; font-weight: 700;
+  }
+  .folder-head:hover { border-color: var(--control); }
+  .folder-chev { flex: none; width: 14px; color: var(--muted); }
+  .folder-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
+  .folder-count { flex: none; color: var(--muted); font-size: 11px; }
+  .folder-items { display: flex; flex-direction: column; gap: 6px; }
+  #scrap.dragover { box-shadow: inset 0 0 0 2px var(--gold); background: var(--elev); }
+  #scrapClose { display: none; }
+  @media (max-width: 600px) {
+    #scrap {
+      position: fixed; top: 0; bottom: 0; right: 0; left: auto; width: min(320px, 88vw);
+      z-index: 15; display: none; border-left: 1px solid var(--strong);
+      box-shadow: -16px 0 44px rgba(0,0,0,.45);
+    }
+    #scrap.open { display: flex; }
+    #scrap.collapsed { width: min(320px, 88vw); }
+    #scrap.collapsed .scrap-head { flex-direction: row; align-items: center; height: auto; padding: 4px 6px 4px 10px; }
+    #scrap.collapsed .scrap-title, #scrap.collapsed .scrap-spacer { display: inline; }
+    #scrap.collapsed .scrap-body { display: flex; }
+    #scrap.collapsed .scrap-count { writing-mode: horizontal-tb; width: auto; height: 20px; padding: 0 6px; }
+    #scrapCollapse { display: none; }
+    #scrapClose { display: inline-flex; align-items: center; justify-content: center; }
+  }
 </style>
 </head>
 <body>
@@ -117,9 +200,32 @@
     <button type="button" data-cmd="left" title="Align left">⇤</button>
     <button type="button" data-cmd="center" title="Align centre">↔</button>
     <button type="button" data-cmd="right" title="Align right">⇥</button>
+    <span class="sep"></span>
+    <button id="scrapToggle" type="button" aria-pressed="true" aria-controls="scrap">Scrapbook</button>
   </div>
-  <div class="sheet">
-    <div id="editor" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Document"><p><br></p></div>
+  <div class="main">
+    <div class="sheet">
+      <div id="editor" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Document"><p><br></p></div>
+    </div>
+    <aside id="scrap" aria-label="Scrapbook">
+      <header class="scrap-head">
+        <span class="scrap-title">SCRAPBOOK</span>
+        <span id="scrapCount" class="scrap-count" aria-label="0 clips">0</span>
+        <span class="scrap-spacer"></span>
+        <button id="scrapCollapse" type="button" aria-expanded="true" aria-label="Collapse scrapbook">›</button>
+        <button id="scrapClose" type="button" aria-label="Close scrapbook">✕</button>
+      </header>
+      <div class="scrap-body">
+        <input id="scrapFilter" type="search" placeholder="Filter clips" aria-label="Filter clips">
+        <div class="scrap-actions">
+          <button id="scrapAdd" type="button">+ Add</button>
+          <button id="scrapClipSel" type="button">Clip selection</button>
+          <button id="scrapSparkles" type="button" title="Group clips by local keyword match (no AI)" aria-label="Group clips by local keyword">✨</button>
+          <button id="scrapBusy" type="button">Busy demo</button>
+        </div>
+        <div id="scrapList" class="scrap-list"></div>
+      </div>
+    </aside>
   </div>
   <div class="statusbar">
     <span><b id="pathLabel">Untitled</b></span>
@@ -234,11 +340,11 @@
     return transact(function (s) { if (s.launch && s.launch.at === l.at) s.launch = null; })
       .then(function () { return openPath(l.path, true); }).then(function () { return true; }, function () { return false; });
   }
-  function fileEntry(path, content, existing, now) {
+  function fileEntry(path, content, existing, now, scrapbook) {
     return {
       path: path, name: basename(path), type: 'write',
       size: byteLength(content), created: existing ? existing.created : now, modified: now,
-      content: content
+      content: content, scrapbook: clone(scrapbook || [])
     };
   }
 
@@ -251,8 +357,21 @@
   var dlgTitle = document.getElementById('dlgTitle');
   var dlgBody = document.getElementById('dlgBody');
   var dlgActions = document.getElementById('dlgActions');
+  var scrapEl = document.getElementById('scrap');
+  var scrapCount = document.getElementById('scrapCount');
+  var scrapFilter = document.getElementById('scrapFilter');
+  var scrapList = document.getElementById('scrapList');
+  var scrapToggle = document.getElementById('scrapToggle');
+  var scrapCollapse = document.getElementById('scrapCollapse');
+  var scrapClose = document.getElementById('scrapClose');
+  var scrapSparkles = document.getElementById('scrapSparkles');
   var currentPath = null;
   var baseline = '';
+  var scrap = [];
+  var expandedIds = {};
+  var folderCollapsed = {};
+  var lastCaretRange = null;
+  var lastSelText = '';
 
   function sanitizeHtml(html) {
     var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
@@ -292,8 +411,8 @@
       dlgActions.appendChild(b);
     });
     overlay.hidden = false;
-    var first = dlgBody.querySelector('input');
-    if (first) { first.focus(); first.select(); }
+    var first = dlgBody.querySelector('input, textarea');
+    if (first) { first.focus(); if (first.select) first.select(); }
   }
   overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDialog(); });
   function promptPath(title, initial, onOk) {
@@ -323,6 +442,9 @@
   function resetEditor() {
     currentPath = null; baseline = emptyDocHtml();
     editor.innerHTML = '<p><br></p>';
+    scrap = []; expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; lastSelText = '';
+    if (scrapFilter) scrapFilter.value = '';
+    renderScrap();
     editor.focus(); refreshStatus();
   }
   function openPath(path, force) {
@@ -335,6 +457,10 @@
       currentPath = path;
       baseline = sanitizeHtml(f.content);
       editor.innerHTML = baseline;
+      scrap = Array.isArray(f.scrapbook) ? clone(f.scrapbook) : [];
+      expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; lastSelText = '';
+      scrapFilter.value = '';
+      renderScrap();
       refreshStatus();
       return true;
     });
@@ -346,7 +472,7 @@
     return transact(function (s) {
       ensureParents(s, path);
       var now = Date.now();
-      s.files[path] = fileEntry(path, html, s.files[path], now);
+      s.files[path] = fileEntry(path, html, s.files[path], now, scrap);
       if (s.folders[dirname(path)]) s.folders[dirname(path)].modified = now;
     }).then(function () {
       currentPath = path; baseline = html; refreshStatus();
@@ -379,6 +505,467 @@
       });
     }, [{ label: 'Cancel', onClick: closeDialog }]);
   }
+
+  // ── scrapbook ───────────────────────────────────────────────────────────
+  function kindIcon(kind) {
+    return kind === 'file' ? '📄' : kind === 'link' ? '🔗' : '✂️';
+  }
+  function detectKind(text) {
+    var t = String(text || '').trim();
+    if (/^https?:\/\/\S+$/.test(t)) return 'link';
+    if (storeCache && storeCache.files && storeCache.files[t]) return 'file';
+    var np = normPath(t);
+    if (np && storeCache && storeCache.files && storeCache.files[np]) return 'file';
+    if (/^\/\S+\.\w+$/.test(t)) return 'file';
+    return 'text';
+  }
+  function clipLabel(text, kind) {
+    var t = String(text || ''), label;
+    if (kind === 'link') {
+      try {
+        var u = new URL(t.trim());
+        label = u.host + (u.pathname && u.pathname !== '/' ? u.pathname : '');
+      } catch (e) { label = t; }
+    } else {
+      label = t.split(/\r?\n/)[0] || '';
+    }
+    label = label.replace(/\s+/g, ' ').trim();
+    if (!label) label = '(empty)';
+    if (label.length > 80) label = label.slice(0, 79) + '…';
+    return label;
+  }
+  function makeClip(text, kind) {
+    var t = String(text == null ? '' : text).replace(/^\s+|\s+$/g, '');
+    var k = kind || detectKind(t);
+    return {
+      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      kind: k, label: clipLabel(t, k), text: t, added: Date.now()
+    };
+  }
+  var SCRAP_SAVE_CHAIN = Promise.resolve();
+  function persistScrap() {
+    var path = currentPath;
+    if (path === null) return Promise.resolve();
+    var snap = clone(scrap);
+    SCRAP_SAVE_CHAIN = SCRAP_SAVE_CHAIN.catch(function () {}).then(function () {
+      return transact(function (s) {
+        if (!s.files || !s.files[path]) return;
+        s.files[path].scrapbook = snap;
+      });
+    }).catch(function (e) { flash(e.message || String(e)); });
+    return SCRAP_SAVE_CHAIN;
+  }
+  function addClip(text, kind) {
+    var t = String(text == null ? '' : text).replace(/^\s+|\s+$/g, '');
+    if (!t) return null;
+    var entry = makeClip(t, kind);
+    scrap.push(entry);
+    renderScrap();
+    persistScrap();
+    publish();
+    return entry;
+  }
+  function removeClip(id) {
+    var next = scrap.filter(function (e) { return e.id !== id; });
+    if (next.length === scrap.length) return;
+    scrap = next;
+    delete expandedIds[id];
+    renderScrap();
+    persistScrap();
+    publish();
+  }
+  var STOPWORDS = {};
+  ('about above after again against along also although always among another around because been before being below between both cannot could does doing done down during each either else ever every example from further have having here herself himself however http https into itself just last like made make many might more most much must near need neither never new next once only other ours ourselves over perhaps quite rather really same since some still such than that their theirs them themselves then there these they this those through thus under until upon very well were what when where whether which while whom whose will with within without would your yours yourself yourselves').split(' ').forEach(function (w) { STOPWORDS[w] = true; });
+  var BUSY_TEXTS = [
+    'Hotel occupancy near the north Tech Corridor interchange hit 82% last quarter, with weekend rates climbing.',
+    'Three hotel operators asked the board for a shared shuttle stop and clearer curb rules.',
+    'Hotel room tax receipts are earmarked for the transit plaza and signage.',
+    'Budget hotel conversions downtown need facade review before permits are issued.',
+    'Interviews with two hotel managers flagged late-night noise around the station.',
+    'A boutique hotel proposal includes ground-floor retail and covered bike parking.',
+    'Transit ridership grew 11% after the express bus opened along the corridor.',
+    'Transit agency staff want signal priority at the eastern junctions.',
+    'Night transit service ends too early for hospital and hotel shift workers.',
+    'Public transit funding depends on the county budget vote in March.',
+    'Rapid transit alternatives will be compared at the next open house.',
+    'Average rent for one-bedroom units rose faster near the planned station.',
+    'Rent stabilization advocates packed the hearing on Tuesday evening.',
+    'Commercial rent surveys show older warehouse space is still the cheapest option.',
+    'Landlords say rent increases barely cover insurance and repair costs.',
+    'Students reported rent pressure near campus and asked for more shared housing.',
+    'Startup founders said permitting delays are worse than finding office space.',
+    'A seed-stage startup incubator could occupy the old library annex.',
+    'Startup lease terms often ask for flexible space in the corridor.',
+    'Investors toured three startup labs and met the workforce training team.',
+    'Zoning rules currently cap building height at four storeys along Main Street.',
+    'Residents asked for zoning changes that require ground-floor shops and trees.',
+    'The planning office will publish a draft zoning map after the workshops.',
+    'Mixed-use zoning could unlock vacant lots behind the bus depot.',
+    'Interviews with shop owners revealed confusion about the new zoning overlay.',
+    'The capital budget includes money for a pedestrian bridge and drainage work.',
+    'Budget shortfalls could delay the streetscape project by one full year.',
+    'Field interviews confirmed that commuters want safer crossings and lighting.',
+    'Open space advocates want a linear park connecting the neighbourhoods.',
+    'Parking counts at midday suggest shared garages can absorb new growth.'
+  ];
+  var BUSY_LINKS = [
+    'https://example.org/corridor/hotel-capacity-study',
+    'https://example.com/reports/hotel-tax-receipts-2026',
+    'https://example.org/transit/ridership-dashboard',
+    'https://example.com/transit/station-area-plan',
+    'https://example.org/housing/rent-survey-2026',
+    'https://example.com/zoning/draft-map-notes',
+    'https://example.org/startups/incubator-brief',
+    'https://example.com/corridor/budget-summary',
+    'https://example.org/interviews/shop-owner-notes',
+    'https://example.com/transit/bus-route-map',
+    'https://example.org/housing/rent-listings',
+    'https://example.com/zoning/height-limits',
+    'https://example.org/hotels/shuttle-stop',
+    'https://example.com/startups/founder-survey'
+  ];
+  var BUSY_FILES = [
+    '/Documents/Corridor/hotel-occupancy-data.pdf',
+    '/Documents/Corridor/hotel-tax-receipts.xlsx',
+    '/Documents/Corridor/transit-ridership-chart.pdf',
+    '/Documents/Corridor/transit-station-area-plan.pdf',
+    '/Documents/Corridor/rent-survey-2026.pdf',
+    '/Documents/Corridor/startup-incubator-brief.pdf',
+    '/Documents/Corridor/zoning-draft-map.png',
+    '/Documents/Corridor/budget-summary-2026.pdf',
+    '/Documents/Corridor/interview-notes-shops.pdf',
+    '/Documents/Corridor/parking-counts.csv',
+    '/Documents/Corridor/open-space-survey.pdf',
+    '/Documents/Corridor/streetscape-costs.xlsx'
+  ];
+  // Folder name: the plural only when the clips themselves use it (hotels → Hotels, transit → Transit).
+  function folderName(token, members) {
+    var plural = token + 's', usesPlural = members.some(function (x) {
+      return (' ' + String((x.entry.label || '') + ' ' + (x.entry.text || '')).toLowerCase().replace(/[^a-z]+/g, ' ') + ' ').indexOf(' ' + plural + ' ') !== -1;
+    });
+    var p = usesPlural ? plural : token;
+    return p.charAt(0).toUpperCase() + p.slice(1);
+  }
+  function groupTokens(e) {
+    if (e.kind !== 'text' && e.kind !== 'link') return [];
+    var parts = [String(e.label || ''), String(e.text || '')];
+    if (e.kind === 'link') {
+      try { parts.push(new URL(String(e.text || '').trim()).hostname); } catch (err) {}
+    }
+    var seen = {}, out = [];
+    String(parts.join(' ')).toLowerCase().replace(/[^a-z]+/g, ' ').split(' ').forEach(function (w) {
+      if (w.length < 4 || STOPWORDS[w]) return;
+      var t = w.replace(/s$/, '');
+      if (!t || STOPWORDS[t] || seen[t]) return;
+      seen[t] = true; out.push(t);
+    });
+    return out;
+  }
+  function groupClips() {
+    var eligible = [];
+    scrap.forEach(function (e) {
+      if (e.kind === 'text' || e.kind === 'link') eligible.push({ entry: e, tokens: groupTokens(e), open: true });
+    });
+    var folders = 0, grouped = 0;
+    while (true) {
+      var counts = {};
+      eligible.forEach(function (x) {
+        if (!x.open) return;
+        x.tokens.forEach(function (t) { counts[t] = (counts[t] || 0) + 1; });
+      });
+      var best = null, bestN = 0;
+      Object.keys(counts).forEach(function (t) {
+        var n = counts[t];
+        if (n < 2) return;
+        if (n > bestN || (n === bestN && (best === null || t < best))) { best = t; bestN = n; }
+      });
+      if (best === null) break;
+      var name = folderName(best, eligible.filter(function (x) { return x.open && x.tokens.indexOf(best) !== -1; })), assigned = 0;
+      eligible.forEach(function (x) {
+        if (!x.open || x.tokens.indexOf(best) === -1) return;
+        x.entry.folder = name; x.open = false; assigned++;
+      });
+      if (!assigned) break;
+      folders++; grouped += assigned;
+    }
+    folderCollapsed = {};
+    renderScrap(); persistScrap(); publish();
+    flash('Grouped ' + grouped + ' clips into ' + folders + ' folders (local keyword match, no AI)');
+  }
+  function ungroupClips() {
+    scrap.forEach(function (e) { delete e.folder; });
+    folderCollapsed = {};
+    renderScrap(); persistScrap(); publish();
+  }
+  function loadBusyDemo() {
+    if (scrap.length > 40 && !window.confirm('Scrapbook has ' + scrap.length + ' clips. Add 56 demo clips?')) return;
+    BUSY_TEXTS.forEach(function (t) { scrap.push(makeClip(t, 'text')); });
+    BUSY_LINKS.forEach(function (u) { scrap.push(makeClip(u, 'link')); });
+    BUSY_FILES.forEach(function (p) { scrap.push(makeClip(p, 'file')); });
+    renderScrap(); persistScrap(); publish();
+  }
+  function entryMatches(e, q) {
+    if (!q) return true;
+    return (String(e.label || '') + '\n' + String(e.text || '')).toLowerCase().indexOf(q) !== -1;
+  }
+  function hasAnyFolder() {
+    return scrap.some(function (e) { return !!e.folder; });
+  }
+  function updateSparklesButton() {
+    var grouped = hasAnyFolder();
+    scrapSparkles.textContent = grouped ? 'Ungroup' : '✨';
+    scrapSparkles.setAttribute('aria-label', grouped ? 'Ungroup clips' : 'Group clips by local keyword');
+    scrapSparkles.title = grouped ? 'Ungroup clips (remove folders)' : 'Group clips by local keyword match (no AI)';
+  }
+  function buildClipItem(e) {
+    var item = document.createElement('div');
+    item.className = 'clip-item';
+    var expanded = !!expandedIds[e.id];
+    var row = document.createElement('button');
+    row.type = 'button'; row.className = 'clip-row';
+    row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    var icon = document.createElement('span');
+    icon.className = 'clip-icon'; icon.textContent = kindIcon(e.kind);
+    var label = document.createElement('span');
+    label.className = 'clip-label';
+    label.textContent = e.label || clipLabel(e.text, e.kind);
+    row.append(icon, label);
+    row.addEventListener('click', function () {
+      if (expandedIds[e.id]) delete expandedIds[e.id];
+      else expandedIds[e.id] = true;
+      renderScrap();
+    });
+    item.appendChild(row);
+    if (expanded) {
+      var detail = document.createElement('div');
+      detail.className = 'clip-detail';
+      var textEl = document.createElement('div');
+      textEl.className = 'clip-text';
+      textEl.textContent = e.text;
+      var actions = document.createElement('div');
+      actions.className = 'clip-actions';
+      var insertBtn = document.createElement('button');
+      insertBtn.type = 'button'; insertBtn.textContent = 'Insert';
+      insertBtn.addEventListener('click', function () { insertAtCaret(e.text); });
+      var removeBtn = document.createElement('button');
+      removeBtn.type = 'button'; removeBtn.textContent = 'Remove';
+      removeBtn.addEventListener('click', function () { removeClip(e.id); });
+      actions.append(insertBtn, removeBtn);
+      detail.append(textEl, actions);
+      item.appendChild(detail);
+    }
+    return item;
+  }
+  function appendFolder(sectionName, collapseKey, entries, showIcon) {
+    var wrap = document.createElement('div');
+    wrap.className = 'clip-folder';
+    var collapsed = !!folderCollapsed[collapseKey];
+    var head = document.createElement('button');
+    head.type = 'button'; head.className = 'folder-head';
+    head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    var chev = document.createElement('span');
+    chev.className = 'folder-chev'; chev.textContent = collapsed ? '▸' : '▾';
+    var name = document.createElement('span');
+    name.className = 'folder-name';
+    name.textContent = (showIcon ? '📁 ' : '') + sectionName;
+    var count = document.createElement('span');
+    count.className = 'folder-count';
+    count.textContent = String(entries.length);
+    head.append(chev, name, count);
+    head.addEventListener('click', function () {
+      if (folderCollapsed[collapseKey]) delete folderCollapsed[collapseKey];
+      else folderCollapsed[collapseKey] = true;
+      renderScrap();
+    });
+    wrap.appendChild(head);
+    if (!collapsed) {
+      var body = document.createElement('div');
+      body.className = 'folder-items';
+      entries.forEach(function (e) { body.appendChild(buildClipItem(e)); });
+      wrap.appendChild(body);
+    }
+    scrapList.appendChild(wrap);
+  }
+  function renderScrap() {
+    if (!scrapCount) return;
+    scrapCount.textContent = String(scrap.length);
+    scrapCount.setAttribute('aria-label', scrap.length + ' clips');
+    updateSparklesButton();
+    var q = String(scrapFilter.value || '').trim().toLowerCase();
+    scrapList.replaceChildren();
+    if (!scrap.length) {
+      var empty = document.createElement('div');
+      empty.className = 'scrap-empty';
+      empty.textContent = 'Drag selected text here, or use + Add.';
+      scrapList.appendChild(empty);
+      return;
+    }
+    var items = scrap.filter(function (e) { return entryMatches(e, q); });
+    if (!items.length) {
+      var none = document.createElement('div');
+      none.className = 'scrap-empty';
+      none.textContent = 'No clips match';
+      scrapList.appendChild(none);
+      return;
+    }
+    if (!hasAnyFolder()) {
+      items.forEach(function (e) { scrapList.appendChild(buildClipItem(e)); });
+      return;
+    }
+    var groups = {}, unfiled = [];
+    items.forEach(function (e) {
+      if (e.folder) (groups[e.folder] = groups[e.folder] || []).push(e);
+      else unfiled.push(e);
+    });
+    Object.keys(groups).sort().forEach(function (name) {
+      if (groups[name].length) appendFolder(name, name, groups[name], true);
+    });
+    if (unfiled.length) appendFolder('Unfiled', '__unfiled', unfiled, false);
+  }
+  function selectionInsideEditor() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    var r = sel.getRangeAt(0);
+    if (!editor.contains(r.startContainer) || !editor.contains(r.endContainer)) return null;
+    return sel;
+  }
+  function captureCaret() {
+    var sel = selectionInsideEditor();
+    if (!sel) return;
+    lastCaretRange = sel.getRangeAt(0).cloneRange();
+    var txt = sel.toString();
+    if (txt) lastSelText = txt;
+  }
+  function insertAtCaret(text) {
+    text = String(text == null ? '' : text);
+    editor.focus();
+    var sel = window.getSelection();
+    var range = null;
+    if (lastCaretRange && editor.contains(lastCaretRange.startContainer) && editor.contains(lastCaretRange.endContainer)) {
+      range = lastCaretRange.cloneRange();
+    } else if (sel && sel.rangeCount) {
+      var cur = sel.getRangeAt(0);
+      if (editor.contains(cur.startContainer) && editor.contains(cur.endContainer)) range = cur.cloneRange();
+    }
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+    }
+    if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    var inserted = false;
+    try { inserted = document.execCommand('insertText', false, text); } catch (e) {}
+    if (!inserted) {
+      range.deleteContents();
+      var tn = document.createTextNode(text);
+      range.insertNode(tn);
+      range.setStartAfter(tn); range.collapse(true);
+      if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    }
+    captureCaret();
+    refreshStatus();
+  }
+  var narrowQuery = window.matchMedia('(max-width: 600px)');
+  var scrapOpen = !narrowQuery.matches;
+  function applyScrapState() {
+    var narrow = narrowQuery.matches;
+    if (narrow) {
+      scrapEl.classList.toggle('open', scrapOpen);
+      scrapEl.classList.remove('collapsed');
+    } else {
+      scrapEl.classList.remove('open');
+      scrapEl.classList.toggle('collapsed', !scrapOpen);
+    }
+    scrapToggle.setAttribute('aria-pressed', scrapOpen ? 'true' : 'false');
+    scrapCollapse.setAttribute('aria-expanded', scrapOpen ? 'true' : 'false');
+    scrapCollapse.setAttribute('aria-label', scrapOpen ? 'Collapse scrapbook' : 'Expand scrapbook');
+    scrapCollapse.textContent = scrapOpen ? '›' : '‹';
+  }
+  function setScrapOpen(open) {
+    scrapOpen = !!open;
+    applyScrapState();
+  }
+  scrapToggle.addEventListener('click', function () { setScrapOpen(!scrapOpen); });
+  scrapCollapse.addEventListener('click', function () { setScrapOpen(!scrapOpen); });
+  scrapClose.addEventListener('click', function () { setScrapOpen(false); });
+  scrapFilter.addEventListener('input', renderScrap);
+  document.getElementById('scrapAdd').addEventListener('click', function () {
+    var ta = document.createElement('textarea');
+    ta.rows = 5;
+    ta.placeholder = 'Paste or type a clip…';
+    ta.setAttribute('aria-label', 'Clip text');
+    openDialog('Add clip', function (body) {
+      var p = document.createElement('p');
+      p.textContent = 'The kind (text, link or file) is detected automatically.';
+      body.append(p, ta);
+    }, [
+      { label: 'Cancel', onClick: closeDialog },
+      { label: 'Add', primary: true, onClick: function () {
+        var v = ta.value;
+        if (!v.trim()) { ta.focus(); return; }
+        closeDialog();
+        addClip(v);
+      } }
+    ]);
+  });
+  var clipSelBtn = document.getElementById('scrapClipSel');
+  clipSelBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  clipSelBtn.addEventListener('click', function () {
+    var sel = selectionInsideEditor();
+    var text = sel ? sel.toString() : '';
+    if (!text || !text.trim()) text = lastSelText;
+    if (!text || !text.trim()) { flash('Select text in the document first'); return; }
+    if (addClip(text)) lastSelText = '';
+  });
+  scrapSparkles.addEventListener('click', function () {
+    if (hasAnyFolder()) ungroupClips(); else groupClips();
+  });
+  document.getElementById('scrapBusy').addEventListener('click', loadBusyDemo);
+  document.addEventListener('selectionchange', captureCaret);
+  editor.addEventListener('blur', captureCaret);
+  editor.addEventListener('dragstart', function (e) {
+    var sel = window.getSelection();
+    var text = sel ? sel.toString() : '';
+    if (!e.dataTransfer || !text) return;
+    e.dataTransfer.effectAllowed = 'copyMove';
+    var existing = '';
+    try { existing = e.dataTransfer.getData('text/plain'); } catch (err) {}
+    if (!existing) {
+      try { e.dataTransfer.setData('text/plain', text); } catch (err2) {}
+    }
+  });
+  function scrapDropText(dt) {
+    if (!dt) return '';
+    var uri = dt.getData('text/uri-list');
+    if (uri) {
+      var line = uri.split(/\r?\n/).filter(function (l) { return l.trim() && l.charAt(0) !== '#'; })[0];
+      if (line) return line.trim();
+    }
+    return String(dt.getData('text/plain') || '').trim();
+  }
+  scrapEl.addEventListener('dragenter', function (e) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    scrapEl.classList.add('dragover');
+  });
+  scrapEl.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    scrapEl.classList.add('dragover');
+  });
+  scrapEl.addEventListener('dragleave', function (e) {
+    if (!scrapEl.contains(e.relatedTarget)) scrapEl.classList.remove('dragover');
+  });
+  scrapEl.addEventListener('drop', function (e) {
+    e.preventDefault();
+    scrapEl.classList.remove('dragover');
+    var text = scrapDropText(e.dataTransfer);
+    if (text) addClip(text);
+  });
+  if (narrowQuery.addEventListener) narrowQuery.addEventListener('change', applyScrapState);
+  else if (narrowQuery.addListener) narrowQuery.addListener(applyScrapState);
+  renderScrap();
+  applyScrapState();
 
   document.getElementById('newBtn').addEventListener('click', function () {
     if (dirty() && !window.confirm('Discard unsaved changes?')) return;
@@ -420,7 +1007,8 @@
     { name: 'new', args: {}, effect: 'write', agent: true },
     { name: 'open', args: { path: 'string' }, effect: 'read', agent: true },
     { name: 'save', args: { path: 'string', html: 'string' }, effect: 'write', agent: true },
-    { name: 'list', args: {}, effect: 'read', agent: true }
+    { name: 'list', args: {}, effect: 'read', agent: true },
+    { name: 'clip', args: { text: 'string' }, effect: 'write', agent: true }
   ];
   var lastPublish = '';
   function publish() {
@@ -428,6 +1016,7 @@
     var payload = {
       state: {
         path: currentPath, dirty: dirty(), words: wordCount(),
+        scrapCount: scrap.length,
         preview: (editor.textContent || '').slice(0, 300)
       },
       actions: ACTIONS
@@ -458,6 +1047,11 @@
         return { files: Object.keys(store.files).map(function (k) { return store.files[k]; })
           .filter(function (f) { return f.type === 'write'; }).map(function (f) { return { path: f.path, size: f.size, modified: f.modified }; }) };
       });
+    }
+    if (action === 'clip') {
+      if (typeof args.text !== 'string') throw new Error('text must be a string');
+      addClip(args.text);
+      return { count: scrap.length };
     }
     throw new Error('unknown action: ' + action);
   }

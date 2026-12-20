@@ -37,7 +37,7 @@ async function desktopTop(page, label) {
 }
 
 // Touch landscape on a notched phone: #stage is full-bleed left/right/bottom below the top
-// dead-zone floor (as the corner row is), the window layer keeps out of the notch and home
+// dead-zone floor, the window layer keeps out of the notch and home
 // indicator, and the ground covers the whole stage with a viewBox widened by the window
 // layer's insets so its grid path runs to the screen edges.
 async function landscapeEdges(page, label, ins) {
@@ -51,12 +51,12 @@ async function landscapeEdges(page, label, ins) {
     return { w: innerWidth, h: innerHeight, stage: box(document.getElementById('stage')), wins: box(document.getElementById('windows')),
       ground: box(g), viewBox: vb ? { x: vb.x, y: vb.y, width: vb.width, height: vb.height } : null,
       bbox: bb ? { x: bb.x, y: bb.y, width: bb.width, height: bb.height } : null,
-      programs: box(pm), corner: box(document.querySelector('.slope-corner')) };
+      programs: box(pm), orb: box(document.getElementById('presence-orb')) };
   });
   const near = (a, b) => a != null && Math.abs(a - b) < 0.5;
   ok(r.stage && near(r.stage.left, 0) && near(r.stage.right, r.w) && near(r.stage.bottom, r.h), `${label}: #stage is full-bleed left, right and bottom: ${JSON.stringify(r.stage)}`);
   ok(r.stage && r.stage.top >= Math.max(20, ins.top) - 0.5, `${label}: #stage keeps the top dead-zone floor (${r.stage?.top})`);
-  ok(r.corner && near(r.corner.right, r.w), `${label}: corner row reaches the right edge`);
+  ok(r.orb && r.orb.width >= 44 && r.orb.height >= 44 && r.orb.bottom <= r.h - ins.bottom + 0.5 && r.orb.right <= r.w - ins.right + 0.5, `${label}: orb is visible inside the safe area above the bottom inset: ${JSON.stringify(r.orb)}`);
   ok(r.wins && near(r.wins.left, ins.left) && near(r.wins.right, r.w - ins.right) && near(r.wins.bottom, r.h - ins.bottom), `${label}: window layer keeps out of the notch and home indicator: ${JSON.stringify(r.wins)}`);
   ok(r.ground && near(r.ground.left, 0) && near(r.ground.right, r.w) && near(r.ground.bottom, r.h), `${label}: ground box is full-bleed like #stage: ${JSON.stringify(r.ground)}`);
   ok(r.ground && r.wins && r.stage && r.viewBox && near(r.viewBox.x, -r.wins.left) && near(r.viewBox.width, r.stage.right - r.stage.left), `${label}: ground viewBox x is -(window layer left) and width is stage width: ${JSON.stringify(r.viewBox)}`);
@@ -92,18 +92,17 @@ async function phonePlane(page, label, inset) {
     const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; };
     const rocker = document.getElementById('rocker');
     const stage = document.getElementById('stage');
-    const corner = document.querySelector('.slope-corner');
-    const summon = document.querySelector('.slope-corner #tb-summon');
+    const orb = document.getElementById('presence-orb');
     const ground = document.querySelector('.slope-ground');
     const pm = document.querySelector('[data-slope-id="programs"]');
     return {
       innerWidth, innerHeight,
+      touchLandscape: matchMedia('(orientation: landscape) and (hover: none) and (pointer: coarse)').matches,
       rockerDisplay: rocker ? getComputedStyle(rocker).display : null,
       rocker: rocker ? rect(rocker) : null,
       stage: stage ? rect(stage) : null,
-      corner: corner ? rect(corner) : null,
-      summonVisible: vis(summon),
-      summon: summon ? rect(summon) : null,
+      orbVisible: vis(orb),
+      orb: orb ? rect(orb) : null,
       groundVisible: vis(ground),
       ground: ground ? rect(ground) : null,
       pmVisible: vis(pm),
@@ -117,8 +116,12 @@ async function phonePlane(page, label, inset) {
     ok(layout.rocker.height >= 56, `${label}: #rocker height >= 56 (${layout.rocker.height})`);
   }
   ok(layout.stage && layout.rocker && layout.stage.bottom <= layout.rocker.top + 0.5, `${label}: #stage ends above the rocker (${layout.stage?.bottom} <= ${layout.rocker?.top})`);
-  ok(layout.corner && layout.summonVisible && layout.summon.top >= inset - 0.5, `${label}: .slope-corner #tb-summon visible below inset (${layout.summon?.top} >= ${inset})`);
-  ok(layout.stage && layout.corner && layout.stage.top >= layout.corner.bottom - 0.5, `${label}: #stage starts below the corner row (${layout.stage?.top} >= ${layout.corner?.bottom})`);
+  ok(layout.orbVisible && layout.orb, `${label}: #presence-orb is visible`);
+  ok(layout.orb && layout.orb.bottom <= layout.rocker.top + 0.5, `${label}: #presence-orb sits above the rocker, clear of the bottom inset (${layout.orb?.bottom} <= ${layout.rocker?.top})`);
+  ok(layout.orb && layout.orb.width >= 44 && layout.orb.height >= 44, `${label}: #presence-orb hit target is >= 44px (${layout.orb?.width}x${layout.orb?.height})`);
+  ok(layout.orb && layout.orb.left >= 0 && layout.orb.right <= layout.innerWidth + 0.5, `${label}: #presence-orb stays inside the screen (${layout.orb?.left}..${layout.orb?.right})`);
+  const stageFloor = (layout.touchLandscape ? Math.max(20, inset) : inset) + 44;
+  ok(layout.stage && Math.abs(layout.stage.top - stageFloor) <= 0.5, `${label}: #stage starts below the 44px top band (${layout.stage?.top} vs ${stageFloor})`);
   ok(layout.groundVisible && layout.ground.width > layout.innerWidth, `${label}: slope ground is wider than the screen (${layout.ground?.width} > ${layout.innerWidth})`);
   ok(layout.pmVisible && layout.pmSlope === 'flat' && layout.pm.left >= 0 && layout.pm.right <= layout.innerWidth, `${label}: Program Manager is visible on the flat inside the screen: ${JSON.stringify({ slope: layout.pmSlope, ...layout.pm })}`);
 
@@ -143,14 +146,14 @@ async function phonePlane(page, label, inset) {
   const app = await page.evaluate(() => {
     const win = document.querySelector('.window[data-app-id]');
     const pm = document.querySelector('[data-slope-id="programs"]');
-    const corner = document.querySelector('.slope-corner');
+    const stage = document.getElementById('stage');
     const rocker = document.getElementById('rocker');
     if (!win) return { exists: false, pmSlope: pm?.getAttribute('data-slope') };
     const head = win.querySelector('.slope-head');
     const title = win.querySelector('.w-title');
     const wr = win.getBoundingClientRect();
     const hr = head ? head.getBoundingClientRect() : null;
-    const cr = corner ? corner.getBoundingClientRect() : null;
+    const sr = stage ? stage.getBoundingClientRect() : null;
     const rr = rocker ? rocker.getBoundingClientRect() : null;
     return {
       exists: true,
@@ -159,7 +162,7 @@ async function phonePlane(page, label, inset) {
       headTop: hr?.top, winTop: wr.top, winBottom: wr.bottom,
       titleDisplay: title ? getComputedStyle(title).display : null,
       pmSlope: pm?.getAttribute('data-slope'),
-      cornerBottom: cr?.bottom, rockerTop: rr?.top,
+      stageTop: sr?.top, rockerTop: rr?.top,
     };
   });
   ok(app.exists, `${label}: clicking a Program Manager icon opens a .window[data-app-id]`);
@@ -168,7 +171,7 @@ async function phonePlane(page, label, inset) {
     ok(app.headVisible && Math.abs(app.headTop - app.winTop) <= 2, `${label}: the window has a visible .slope-head at its top (${app.headTop} vs ${app.winTop})`);
     ok(app.titleDisplay === 'none', `${label}: the window .w-title is display:none (${app.titleDisplay})`);
     ok(app.pmSlope !== 'flat', `${label}: Program Manager is no longer on the flat (${app.pmSlope})`);
-    ok(app.winTop >= app.cornerBottom - 0.5 && app.winBottom <= app.rockerTop + 0.5, `${label}: the window sits between the corner row and the rocker (${app.winTop}..${app.winBottom} in ${app.cornerBottom}..${app.rockerTop})`);
+    ok(app.winTop >= app.stageTop - 0.5 && app.winBottom <= app.rockerTop + 0.5, `${label}: the window sits between the stage top and the rocker (${app.winTop}..${app.winBottom} in ${app.stageTop}..${app.rockerTop})`);
   }
 }
 
