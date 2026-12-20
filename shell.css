@@ -322,7 +322,6 @@ button { font: inherit; color: inherit; }
   }
   .slope-head.active { color: var(--fg-primary); }
   .slope-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .slope-vtitle { display: none; }
   .slope-place {
     flex: 1;
     min-width: 0;
@@ -560,34 +559,6 @@ button { font: inherit; color: inherit; }
   .slope-head .slope-btn { min-width: 40px; }
   /* Left slope's inner edge is its right: mirror the head so mark and name face the strip. */
   .window[data-side="L"] .slope-head { flex-direction: row-reverse; }
-  /* A parked slope window's full name, vertical in the visible strip at rest. Right reads top
-     to bottom (book spine); left mirrors it bottom to top, so neither is upside-down. */
-  #stage[data-rest] .window[data-slope="slope"][data-side] > .slope-vtitle {
-    display: flex;
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: var(--vtitle-w, 19px);
-    align-items: center;
-    justify-content: center;
-    background: var(--bg-elevated);
-    color: var(--fg-primary);
-    pointer-events: none;
-    z-index: 5;
-  }
-  .window[data-side="L"] > .slope-vtitle { right: 0; }
-  .window[data-side="R"] > .slope-vtitle { left: 0; }
-  .slope-vtitle > span {
-    display: block;
-    writing-mode: vertical-rl;
-    text-orientation: mixed;
-    white-space: nowrap;
-    line-height: 1;
-    font-size: 12px;
-    font-weight: 600;
-    transform: scale(var(--vtitle-inv, 1));
-  }
-  .window[data-side="L"] > .slope-vtitle > span { transform: scale(var(--vtitle-inv, 1)) rotate(180deg); }
   .window[data-slope="slope"],
   .window[data-slope="dock"] { touch-action: none; }
   .window[data-slope="slope"] > iframe,

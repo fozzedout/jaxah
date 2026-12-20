@@ -312,8 +312,6 @@ function putSlope(el, p, lifted) {
   el.style.height = h + 'px';
   el.style.setProperty('--room-w', p.width + 'px');
   el.style.setProperty('--room-h', p.height + 'px');
-  el.style.setProperty('--vtitle-w', (S.STRIP / sc - 1) + 'px');
-  el.style.setProperty('--vtitle-inv', String(1 / sc));
   if (isPhone()) {
     var left = p.x - (w * sc) / 2;
     var top = p.y - (h * sc) / 2;
@@ -378,7 +376,6 @@ function clearSlopeChrome(el) {
   for (var i = el.children.length - 1; i >= 0; i--) {
     var c = el.children[i];
     if (c.classList.contains('slope-head') || c.classList.contains('slope-edge') ||
-        c.classList.contains('slope-vtitle') ||
         c.classList.contains('slope-icon') || c.classList.contains('slope-icon-close')) {
       el.removeChild(c);
     }
@@ -483,10 +480,6 @@ function renderSlopeChrome(id, el, mode) {
     });
   });
   el.insertBefore(head, el.firstChild);
-  if (mode === 'slope') {
-    var vtitle = chromeNode('<div class="slope-vtitle" aria-hidden="true"><span>' + esc(text) + '</span></div>');
-    el.insertBefore(vtitle, el.firstChild);
-  }
   if (mode === 'flat' && !full) {
     SLOPE_EDGES.forEach(function (e) {
       var handle = document.createElement('div');
@@ -936,7 +929,7 @@ function resetSlopeWindowStyles(el) {
   el.removeAttribute('data-lifted');
   el.removeAttribute('data-full');
   el.style.removeProperty('visibility');
-  ['transform', '--room-w', '--room-h', '--vtitle-w', '--vtitle-inv', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
+  ['transform', '--room-w', '--room-h', 'left', 'top', 'width', 'height', 'z-index'].forEach(function (prop) {
     el.style.removeProperty(prop);
   });
   clearSlopeChrome(el);
