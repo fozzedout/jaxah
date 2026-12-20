@@ -120,6 +120,15 @@
       </div>
     </main>
 
+    <!-- Phone rocker: roll the view between the flat and the two slopes. -->
+    <div id="rocker" role="group" aria-label="Roll the view">
+      <button type="button" class="rk-end" data-side="L" aria-label="Left slope, 0 items">0</button>
+      <div class="rk-track" role="slider" tabindex="0" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0">
+        <span class="rk-thumb" aria-hidden="true"></span>
+      </div>
+      <button type="button" class="rk-end" data-side="R" aria-label="Right slope, 0 items">0</button>
+    </div>
+
     <div class="slope-corner" role="group" aria-label="Airis">
       <button id="tb-summon" aria-label="Summon Airis"><span id="halo" class="prompt-dot" aria-hidden="true"></span></button>
       <span class="presence-switch" role="group" aria-label="Presence">

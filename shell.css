@@ -55,6 +55,32 @@ button { font: inherit; color: inherit; }
 #statusbar { display: none; }
 #dock { display: none; }
 
+/* Phone rocker: hidden until rocker mode puts it above the bottom edge. */
+#rocker {
+  display: none;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
+  height: calc(56px + env(safe-area-inset-bottom));
+  padding: 0 8px env(safe-area-inset-bottom);
+  align-items: center; gap: 8px;
+  background: var(--band); border-top: 1px solid var(--tile-border);
+}
+#rocker .rk-end {
+  flex: none; min-width: 44px; min-height: 44px; padding: 0 8px;
+  border: 1px solid var(--tile-border); border-radius: 12px;
+  background: var(--tile); color: var(--ink);
+  font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+#rocker .rk-track {
+  position: relative; flex: 1; min-width: 0; height: 44px;
+  border: 1px solid var(--tile-border); border-radius: 999px;
+  background: var(--tile); touch-action: none; cursor: grab;
+}
+#rocker .rk-thumb {
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 56px; min-width: 56px; height: 44px;
+  border-radius: 999px; background: var(--dim); pointer-events: none;
+}
+
 /* App tiles */
 #icon-grid {
   position: absolute; top: 22px; left: 22px;
@@ -530,7 +556,9 @@ button { font: inherit; color: inherit; }
 /* ── Phone (<768px): home-screen grid, one app at a time ─────────────── */
 @media (max-width: 767.98px) {
   /* The home header is transparent over the image; sheet titles remain opaque. */
-  #stage { inset: 0; }
+  #stage { inset: 0; overflow: hidden; }
+  html[data-rocker] #stage { bottom: calc(56px + env(safe-area-inset-bottom)); }
+  html[data-app-open] #stage { top: calc(44px + env(safe-area-inset-top)); }
   :root { --sb-h: calc(60px + env(safe-area-inset-top)); }
   body {
     background:
@@ -548,7 +576,16 @@ button { font: inherit; color: inherit; }
   #sb-time { font-variant-numeric: tabular-nums; min-width: 44px; }
   #sb-theme { border: none; background: none; font-size: 15px; min-width: 44px; min-height: 44px; }
   #taskbar { display: none; }
-  .slope-head, .slope-corner, .slope-ground, .slope-ghost, #programs-win { display: none; }
+  .slope-head, .slope-corner, .slope-ghost, #programs-win, .slope-edge { display: none; }
+  html[data-rocker] #rocker { display: flex; }
+  .slope-ground { display: none; }
+  html[data-rocker] .slope-ground {
+    display: block; position: absolute; top: 0; left: 0; height: 100%;
+    transform: translateX(calc(-1 * var(--pan)));
+    pointer-events: none; z-index: 0;
+  }
+  .slope-ground path { fill: none; stroke: var(--tile-border); stroke-width: 1.5; }
+  .slope-deep { stop-color: color-mix(in srgb, black 45%, var(--bg0)); }
 
   #icon-grid {
     top: 0; left: 0; right: 0; bottom: 0; max-height: none;
@@ -562,15 +599,57 @@ button { font: inherit; color: inherit; }
   /* One app at a time: window becomes a full-screen sheet */
   .window {
     /* 1px top offset: no dialog wrapper may sit at the very top edge (only #status-tint). */
-    position: absolute; inset: 1px 0 0 0 !important; width: auto !important; height: auto !important;
+    position: absolute; inset: 1px 0 0 0; width: auto; height: auto;
     border-radius: 0; border: none; padding-top: calc(55px + env(safe-area-inset-top)); padding-bottom: env(safe-area-inset-bottom);
     min-width: 0; min-height: 0;
     /* No glass or containing-block effects: the fixed title owns the top edge. */
     background: var(--bg0); backdrop-filter: none; -webkit-backdrop-filter: none;
   }
-  .window.max { inset: 1px 0 0 0 !important; }
+  .window.max { inset: 1px 0 0 0; }
+  .window[data-slope] {
+    display: block;
+    position: absolute; inset: 0 auto auto 0;
+    width: auto; height: auto; padding: 0;
+    border-radius: var(--radius); border: none;
+    box-shadow: 0 0 0 1px var(--tile-border), 0 16px 44px rgba(0, 0, 0, .5);
+    overflow: hidden; transform-origin: 0 0; min-width: 0; min-height: 0;
+    background: var(--bg0);
+  }
+  .window[data-slope="slope"], .window[data-slope="dock"] { touch-action: none; }
+  .window[data-slope="slope"] > iframe,
+  .window[data-slope="dock"] > iframe,
+  .window[data-slope="slope"] > .harness,
+  .window[data-slope="dock"] > .harness { pointer-events: none; }
+  .window[data-slope="dock"] > .slope-icon {
+    position: absolute; inset: 0; z-index: 5;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    width: 100%; height: 100%; padding: 8px 6px; border: 0; overflow: hidden;
+    background: var(--bg1); color: var(--ink); font-size: 13px; text-align: center;
+    cursor: grab; touch-action: none;
+  }
+  .window[data-slope="dock"] .slope-icon .slope-mark { font-size: 32px; line-height: 1; }
+  .window[data-slope="dock"] .slope-icon-words { display: flex; flex-direction: column; align-items: center; max-width: 100%; min-width: 0; line-height: 1.3; }
+  .window[data-slope="dock"] .slope-icon-words > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .window[data-slope="dock"] .slope-icon-words > span { color: var(--dim); }
+  .window[data-slope="dock"] > .slope-icon-close {
+    position: absolute; top: 2px; right: 2px; z-index: 6;
+    min-width: 44px; min-height: 44px; border: 0; border-radius: 10px;
+    background: var(--bg-elevated, var(--bg1)); color: var(--dim); cursor: pointer;
+    display: inline-grid; place-items: center;
+  }
+  .window[data-slope="dock"] > .slope-icon-close .hud-icon { width: 16px; height: 16px; }
   /* Fixed edge header: 56px of controls plus the top inset; window padding reserves its space. */
   .w-title { position: fixed; top: 0; left: 0; right: 0; z-index: 1; height: calc(56px + env(safe-area-inset-top)); cursor: default; padding-top: env(safe-area-inset-top); background: var(--band); }
+  .window[data-slope="slope"] > .w-title,
+  .window[data-lifted] > .w-title {
+    position: absolute; top: 0; left: 0; right: 0;
+    height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top);
+  }
+  .window[data-slope="slope"] > .w-title .w-btns button,
+  .window[data-slope="slope"] > .w-title .w-btns a.w-ext,
+  .window[data-slope="dock"] > .w-title .w-btns button,
+  .window[data-slope="dock"] > .w-title .w-btns a.w-ext { pointer-events: none; }
+  .window[data-slope="flat"]:not([data-lifted]) > .w-title { cursor: grab; }
   .w-btns button, .w-btns a.w-ext { min-width: 48px; min-height: 48px; }
   /* .w-btns prefix: must outrank `.w-btns button { display: inline-grid }` above. */
   .w-btns .w-min { display: none; } /* no minimise on phone: ⌄ closes instead */
@@ -590,6 +669,7 @@ button { font: inherit; color: inherit; }
     background: var(--glass); border: 1px solid var(--tile-border);
     backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   }
+  html[data-rocker] #dock { bottom: calc(66px + env(safe-area-inset-bottom)); }
   #dock-apps { display: flex; flex: 1; justify-content: space-around; }
   #dock-apps button, #dock-summon {
     border: none; background: transparent; cursor: pointer; font-size: 24px;
@@ -622,7 +702,7 @@ button { font: inherit; color: inherit; }
   @media (max-width: 767.98px) {
     #statusbar { padding-top: calc(8px + max(20px, env(safe-area-inset-top))); }
     #icon-grid { padding-top: calc(52px + max(20px, env(safe-area-inset-top))); }
-    .window { padding-top: calc(55px + max(20px, env(safe-area-inset-top))); }
+    html[data-app-open] #stage { top: calc(44px + max(20px, env(safe-area-inset-top))); }
     .w-title { height: calc(56px + max(20px, env(safe-area-inset-top))); padding-top: max(20px, env(safe-area-inset-top)); }
     #whisper { top: calc(56px + max(20px, env(safe-area-inset-top)) + 8px); }
   }
