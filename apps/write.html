@@ -129,6 +129,7 @@
     border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
   }
   #scrap button[disabled] { opacity: .5; cursor: default; }
+  #scrapAiStop[hidden] { display: none; }
   .ai-filter-row { display: flex; gap: 6px; align-items: stretch; }
   .ai-filter-row input { flex: 1; min-width: 0; }
   .ai-filter-row button { flex: none; padding: 0 12px; }
@@ -284,6 +285,7 @@
         <div class="scrap-actions ai-actions">
           <button id="scrapSuggest" type="button">Suggest folders</button>
           <button id="scrapSummarise" type="button">Summarise</button>
+          <button id="scrapAiStop" type="button" hidden>Stop</button>
         </div>
         <div id="aiDigest" class="ai-digest" hidden>
           <div class="ai-digest-head">
@@ -457,6 +459,7 @@
   var aiFilterClear = document.getElementById('aiFilterClear');
   var scrapSuggest = document.getElementById('scrapSuggest');
   var scrapSummarise = document.getElementById('scrapSummarise');
+  var scrapAiStop = document.getElementById('scrapAiStop');
   var aiDigest = document.getElementById('aiDigest');
   var aiDigestModel = document.getElementById('aiDigestModel');
   var aiDigestText = document.getElementById('aiDigestText');
@@ -472,6 +475,7 @@
   var selectedClipIds = {};
   var aiFilter = null;
   var aiBusy = false;
+  var aiRun = null;
   var folderFilterSig = null;
   var docEpoch = 0;
 
@@ -542,6 +546,11 @@
     flashTimer = setTimeout(refreshStatus, 2400);
   }
   function resetAiState() {
+    if (aiRun) {
+      aiRun.stopped = true;
+      aiRun = null;
+      setAiBusy(false);
+    }
     aiFilter = null;
     selectedClipIds = {};
     hideDigest();
@@ -820,9 +829,19 @@
     renderScrap(); persistScrap(); publish();
   }
   // ── AI scrapbook actions via the free queue ────────────────────────────
+  // Measured on the 56-clip Busy demo with the 1.2B 'fast' model: one big
+  // JSON prompt listing all clips was unusable (2 of 56 clips filed), while
+  // one clip per call scored 29/30 on yes/no and 25/30 on folder choice
+  // (~0.1 s per call on the GPU). The accurate thinking model finished 7
+  // clips in 914 of 1536 tokens (~10 s); 15 clips ran out of tokens.
   var AI_MSG_LIMIT = 3799;
   var FAST_TIMEOUT = 60000;
   var ACCURATE_TIMEOUT = 90000;
+  var TOPIC_MAX = 12;
+  var TOPIC_CLIP_CHARS = 60;
+  var CLIP_PROMPT_CHARS = 300;
+  var FOLDER_MIN = 2;
+  var SUMMARY_MAX_CLIPS = 8; // measured: 7 clips used 914 of 1536 tokens; 15 ran out
 
   function collapseWs(s) {
     return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -838,7 +857,7 @@
     return 'The free queue refused that (' + status + ')' + tail + '.';
   }
   function laneChat(tier, message, timeoutMs) {
-    var body = { messages: [{ role: 'user', content: message }], tier: tier };
+    var body = { messages: [{ role: 'user', content: message }], tier: tier, task: 'tool' };
     return streamCall('net.stream', {
       url: '/api/free/chat',
       method: 'POST',
@@ -861,7 +880,7 @@
       }
       return {
         data: data, reply: data.reply, model: String(data.model || ''),
-        route: String(data.route || '')
+        route: String(data.route || ''), truncated: !!data.truncated
       };
     }, function (err) {
       var msg = String((err && err.message) || err);
@@ -875,23 +894,22 @@
   }
   // Number the given clips 1..N, shrinking per-clip text evenly so the whole
   // user message fits under 3800 chars. If even 40 chars per clip is too long,
-  // only the first clips that fit are sent.
-  function buildClipMessage(instruction, list) {
-    var header = instruction + '\n\nClips:\n';
-    var entries = list.map(function (e, i) {
-      var kind = e.kind || 'text';
-      var label = collapseWs(e.label || clipLabel(e.text, kind));
-      var prefix = (i + 1) + '. [' + kind + '] ' + (kind === 'file' ? '' : label + ': ');
-      var body = collapseWs(e.text);
-      if (!body) body = '(empty)';
-      return { e: e, prefix: prefix, body: body };
-    });
-    var n = entries.length;
-    if (!n) return { message: header, clips: [], omitted: 0, total: 0 };
+  // only the first clips that fit are sent. maxBodyChars caps each clip before
+  // the budget pass (used to keep topic-naming snippets short).
+  function buildClipMessage(instruction, list, maxBodyChars) {
+    var header = instruction + '\n\n';
     function truncated(s, cap) {
       if (s.length <= cap) return s;
       return s.slice(0, Math.max(1, cap - 1)) + '…';
     }
+    var entries = list.map(function (e, i) {
+      var body = collapseWs(e.text);
+      if (!body) body = '(empty)';
+      if (maxBodyChars && body.length > maxBodyChars) body = truncated(body, maxBodyChars);
+      return { e: e, prefix: (i + 1) + '. ', body: body };
+    });
+    var n = entries.length;
+    if (!n) return { message: header, clips: [], omitted: 0, total: 0 };
     function totalFor(count, cap) {
       if (count <= 0) return 0;
       var sum = header.length + (count - 1);
@@ -937,10 +955,6 @@
       total: n
     };
   }
-  function truncNote(m) {
-    if (!m || !m.omitted) return '';
-    return ' Only the first ' + m.clips.length + ' of ' + m.total + ' clips fit in one message.';
-  }
   function extractJsonObject(raw) {
     var s = String(raw || '').replace(/```[a-zA-Z0-9_-]*\s*/g, '');
     var start = s.indexOf('{');
@@ -962,54 +976,38 @@
       return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : null;
     } catch (e) { return null; }
   }
-  function isClipNumber(v, n) {
-    return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= 1 && v <= n;
-  }
-  function parseFoldersReply(reply, clips) {
+  function parseTopicsReply(reply) {
     var obj = extractJsonObject(reply);
-    if (!obj || !Array.isArray(obj.folders)) return null;
-    var n = clips.length;
-    var folders = [];
-    obj.folders.forEach(function (f) {
-      if (!f || typeof f.name !== 'string') return;
-      var name = f.name.trim().slice(0, 40).trim();
+    if (!obj || !Array.isArray(obj.topics)) return null;
+    var topics = [], seen = {};
+    obj.topics.forEach(function (raw) {
+      if (topics.length >= TOPIC_MAX || typeof raw !== 'string') return;
+      var name = raw.trim().replace(/\s+/g, ' ').slice(0, 40).trim();
       if (!name) return;
-      if (!Array.isArray(f.clips)) return;
-      var idxs = [];
-      f.clips.forEach(function (v) {
-        if (!isClipNumber(v, n)) return;
-        if (idxs.indexOf(v - 1) === -1) idxs.push(v - 1);
-      });
-      if (!idxs.length) return;
-      folders.push({ name: name, idxs: idxs });
+      var key = name.toLowerCase().replace(/s$/, '');
+      if (seen[key]) return;
+      seen[key] = true;
+      topics.push(name.charAt(0).toUpperCase() + name.slice(1));
     });
-    if (!folders.length) return null;
-    var claimed = {};
-    folders.forEach(function (f) {
-      f.idxs.forEach(function (idx) {
-        if (!Object.prototype.hasOwnProperty.call(claimed, idx)) claimed[idx] = f.name;
-      });
-    });
-    var byId = {};
-    Object.keys(claimed).forEach(function (idxStr) {
-      var clip = clips[Number(idxStr)];
-      if (clip) byId[clip.id] = claimed[idxStr];
-    });
-    return byId;
+    return topics.length >= 2 ? topics : null;
   }
-  function parseMatchesReply(reply, clips) {
-    var obj = extractJsonObject(reply);
-    if (!obj || !Array.isArray(obj.matches)) return null;
-    var n = clips.length, out = [], seen = {};
-    obj.matches.forEach(function (v) {
-      if (!isClipNumber(v, n)) return;
-      var id = clips[v - 1].id;
-      if (seen[id]) return;
-      seen[id] = true;
-      out.push(id);
-    });
-    if (obj.matches.length && !out.length) return null;
-    return out;
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  function matchTopic(reply, topics) {
+    var raw = String(reply == null ? '' : reply);
+    var cleaned = raw.replace(/[^A-Za-z ]+/g, '').replace(/ +/g, ' ').trim().toLowerCase();
+    for (var i = 0; i < topics.length; i++) {
+      if (topics[i].toLowerCase() === cleaned) return topics[i];
+    }
+    var lower = raw.toLowerCase(), hits = [];
+    for (var j = 0; j < topics.length; j++) {
+      var t = topics[j];
+      if (!t) continue;
+      var re = new RegExp('(^|[^A-Za-z0-9])' + escapeRegExp(t.toLowerCase()) + '($|[^A-Za-z0-9])');
+      if (re.test(lower)) hits.push(t);
+    }
+    return hits.length === 1 ? hits[0] : null;
   }
   function aiStatus(text, kind) {
     if (!scrapAiStatus) return;
@@ -1021,6 +1019,10 @@
     [scrapSuggest, scrapAiFind, scrapSummarise, aiFilterClear].forEach(function (b) {
       if (b) b.disabled = aiBusy;
     });
+    if (scrapAiStop) {
+      scrapAiStop.hidden = !aiBusy;
+      scrapAiStop.disabled = !aiBusy;
+    }
   }
   function hideDigest() {
     if (!aiDigest) return;
@@ -1049,75 +1051,141 @@
     aiFilterBar.hidden = false;
     aiFilterText.textContent = 'AI filter: ' + aiFilter.query + ' — ' + countAiMatches() + ' clips';
   }
+  function beginAiRun() {
+    var run = { epoch: docEpoch, stopped: false };
+    aiRun = run;
+    setAiBusy(true);
+    return run;
+  }
+  function finishAiRun(run) {
+    if (aiRun === run) {
+      aiRun = null;
+      setAiBusy(false);
+    }
+  }
+  function runDiscarded(run) {
+    if (run.epoch !== docEpoch || aiRun !== run) {
+      finishAiRun(run);
+      return true;
+    }
+    return false;
+  }
+  function laneErrorReason(err) {
+    if (err && err.status) return 'Free lane unavailable (HTTP ' + err.status + ')';
+    if (err && err.unusable) return 'Free lane reply was not usable';
+    return String((err && err.message) || err);
+  }
   function suggestFolders() {
     if (aiBusy) return;
     if (!scrap.length) { aiStatus('No clips to group.', ''); return; }
-    var epoch = docEpoch;
-    var instruction = 'Group these scrapbook clips into folders. Reply with JSON only, no prose and no code fences, in exactly this shape: {"folders":[{"name":"Short name","clips":[1,4]}]}. Use only the clip numbers given below. Each folder name is a short string of at most 40 characters, and a clip belongs to at most one folder.';
-    var m = buildClipMessage(instruction, scrap);
-    setAiBusy(true);
-    aiStatus('Asking the free queue for folders…', 'busy');
-    laneChat('fast', m.message, FAST_TIMEOUT).then(function (res) {
-      if (epoch !== docEpoch) { setAiBusy(false); return; }
-      var folderMap = parseFoldersReply(res.reply, m.clips);
-      if (!folderMap) {
-        fallbackGroup('Lane reply was not usable JSON');
-        return;
+    var list = scrap.slice();
+    var run = beginAiRun();
+    var instruction = 'Read these clips and name the 4 to 8 main topics. One or two words each. Reply with JSON only: {"topics":[...]}';
+    var topicMessage = buildClipMessage(instruction, list, TOPIC_CLIP_CHARS).message;
+    aiStatus('Naming topics…', 'busy');
+    laneChat('fast', topicMessage, FAST_TIMEOUT).then(function (res) {
+      if (runDiscarded(run)) return;
+      if (run.stopped) { finishAiRun(run); aiStatus('Stopped; nothing changed.', ''); return; }
+      var topics = parseTopicsReply(res.reply);
+      if (!topics) { fallbackGroup('Free lane reply had fewer than 2 usable topics', run); return; }
+      var assignments = {};
+      var i = 0;
+      function nextClip() {
+        if (runDiscarded(run)) return;
+        if (run.stopped) { finishAiRun(run); aiStatus('Stopped; nothing changed.', ''); return; }
+        if (i >= list.length) {
+          applySuggestedFolders(list, assignments, res.model, run);
+          return;
+        }
+        var clip = list[i];
+        aiStatus('Sorting clips… ' + (i + 1) + '/' + list.length, 'busy');
+        var clipText = collapseWs(clip.text).slice(0, CLIP_PROMPT_CHARS);
+        var msg = 'Which word from this list appears in, or is most directly the subject of, the clip? List: ' +
+          topics.join(', ') + '. If none fits, say Other.\nClip: "' + clipText + '"\nAnswer with the one word only.';
+        laneChat('fast', msg, FAST_TIMEOUT).then(function (r2) {
+          if (runDiscarded(run)) return;
+          if (run.stopped) { finishAiRun(run); aiStatus('Stopped; nothing changed.', ''); return; }
+          assignments[clip.id] = matchTopic(r2.reply, topics);
+          i++;
+          nextClip();
+        }, function (err) {
+          if (runDiscarded(run)) return;
+          if (run.stopped) { finishAiRun(run); aiStatus('Stopped; nothing changed.', ''); return; }
+          fallbackGroup(laneErrorReason(err), run);
+        });
       }
-      var assigned = 0;
-      scrap.forEach(function (e) {
-        if (Object.prototype.hasOwnProperty.call(folderMap, e.id)) { e.folder = folderMap[e.id]; assigned++; }
-        else delete e.folder;
-      });
-      folderCollapsed = {};
-      renderScrap(); persistScrap(); publish();
-      setAiBusy(false);
-      var names = {};
-      scrap.forEach(function (e) { if (e.folder) names[e.folder] = true; });
-      aiStatus('Sorted ' + assigned + ' clips into ' + Object.keys(names).length + ' folders.' + truncNote(m), '');
+      nextClip();
     }, function (err) {
-      if (epoch !== docEpoch) { setAiBusy(false); return; }
-      fallbackGroup((err && err.unusable) ? 'Lane reply was not usable JSON' : String((err && err.message) || err));
+      if (runDiscarded(run)) return;
+      if (run.stopped) { finishAiRun(run); aiStatus('Stopped; nothing changed.', ''); return; }
+      fallbackGroup(laneErrorReason(err), run);
     });
   }
-  function fallbackGroup(reason) {
-    setAiBusy(false);
+  function applySuggestedFolders(list, assignments, model, run) {
+    var counts = {};
+    list.forEach(function (e) {
+      var t = assignments[e.id];
+      if (t) counts[t] = (counts[t] || 0) + 1;
+    });
+    var keep = {};
+    Object.keys(counts).forEach(function (t) { if (counts[t] >= FOLDER_MIN) keep[t] = true; });
+    var assigned = 0;
+    scrap.forEach(function (e) {
+      var t = assignments[e.id];
+      if (t && keep[t]) { e.folder = t; assigned++; }
+      else delete e.folder;
+    });
+    folderCollapsed = {};
+    folderFilterSig = null;
+    finishAiRun(run);
+    persistScrap();
+    publish();
+    renderScrap();
+    aiStatus('Sorted ' + assigned + ' clips into ' + Object.keys(keep).length + ' folders (free lane, ' + (model || 'free model') + ').', '');
+  }
+  function fallbackGroup(reason, run) {
+    finishAiRun(run);
     groupClips();
     aiStatus(reason + '; grouped by local keywords instead.', 'err');
   }
   function runAiFilter() {
     if (aiBusy) return;
-    var query = String(scrapAiQuery.value || '').trim().slice(0, 300);
+    var query = collapseWs(scrapAiQuery.value).slice(0, 200);
     if (!query) { aiStatus('Type what to look for first.', 'err'); return; }
     if (!scrap.length) { aiStatus('No clips to search.', ''); return; }
-    var epoch = docEpoch;
-    var qForPrompt = collapseWs(query).replace(/"/g, "'");
-    var instruction = 'Find the scrapbook clips that match this description: "' + qForPrompt + '". Reply with JSON only, no prose and no code fences, in exactly this shape: {"matches":[1,4]}. Use only the clip numbers given below and return only the numbers of matching clips.';
-    var m = buildClipMessage(instruction, scrap);
-    setAiBusy(true);
-    aiStatus('Searching clips…', 'busy');
-    laneChat('fast', m.message, FAST_TIMEOUT).then(function (res) {
-      if (epoch !== docEpoch) { setAiBusy(false); return; }
-      var idsList = parseMatchesReply(res.reply, m.clips);
-      if (!idsList) {
-        applyLocalFilter(query, 'Lane reply was not usable JSON; fell back to local word match.');
+    var list = scrap.slice();
+    var run = beginAiRun();
+    var matched = {};
+    var i = 0;
+    function nextClip() {
+      if (runDiscarded(run)) return;
+      if (run.stopped) { finishAiRun(run); aiStatus('Stopped; no filter applied.', ''); return; }
+      if (i >= list.length) {
+        aiFilter = { query: query, ids: matched };
+        finishAiRun(run);
+        renderScrap();
+        aiStatus('AI filter applied: ' + countAiMatches() + ' clips match.', '');
         return;
       }
-      var ids = {};
-      idsList.forEach(function (id) { ids[id] = true; });
-      aiFilter = { query: query, ids: ids };
-      setAiBusy(false);
-      renderScrap();
-      aiStatus('AI filter applied: ' + countAiMatches() + ' clips match.' + truncNote(m), '');
-    }, function (err) {
-      if (epoch !== docEpoch) { setAiBusy(false); return; }
-      var reason = (err && err.unusable)
-        ? 'Lane reply was not usable JSON'
-        : String((err && err.message) || err);
-      applyLocalFilter(query, reason + '; fell back to local word match.');
-    });
+      var clip = list[i];
+      aiStatus('Checking clips… ' + (i + 1) + '/' + list.length, 'busy');
+      var clipText = collapseWs(clip.text).slice(0, CLIP_PROMPT_CHARS);
+      var msg = 'Clip: "' + clipText + '"\nIs this clip about ' + query + '? Answer yes or no.';
+      laneChat('fast', msg, FAST_TIMEOUT).then(function (res) {
+        if (runDiscarded(run)) return;
+        if (run.stopped) { finishAiRun(run); aiStatus('Stopped; no filter applied.', ''); return; }
+        if (/^\s*yes\b/i.test(String(res.reply || ''))) matched[clip.id] = true;
+        i++;
+        nextClip();
+      }, function (err) {
+        if (runDiscarded(run)) return;
+        if (run.stopped) { finishAiRun(run); aiStatus('Stopped; no filter applied.', ''); return; }
+        applyLocalFilter(query, laneErrorReason(err) + '; fell back to local word match.', run);
+      });
+    }
+    nextClip();
   }
-  function applyLocalFilter(query, message) {
+  function applyLocalFilter(query, message, run) {
     var words = query.toLowerCase().split(/\s+/).filter(Boolean);
     var ids = {};
     scrap.forEach(function (e) {
@@ -1125,7 +1193,7 @@
       if (words.length && words.every(function (w) { return hay.indexOf(w) !== -1; })) ids[e.id] = true;
     });
     aiFilter = { query: query, ids: ids };
-    setAiBusy(false);
+    finishAiRun(run);
     renderScrap();
     aiStatus(message + ' Showing ' + countAiMatches() + ' clips.', 'err');
   }
@@ -1145,26 +1213,34 @@
       else if (fv) list = scrap.filter(function (e) { return e.folder === fv; });
     }
     if (!list.length) { aiStatus('Select clips or pick a folder to summarise.', 'err'); return; }
-    var epoch = docEpoch;
-    var instruction = 'Summarise these scrapbook clips as a short digest of 3 to 6 bullet lines of plain text. Use only the information in the clips. Reply with the bullet lines only, no heading and no commentary.';
+    var totalSelected = list.length;
+    var capNote = '';
+    if (list.length > SUMMARY_MAX_CLIPS) {
+      list = list.slice(0, SUMMARY_MAX_CLIPS);
+      capNote = ' Summarised the first ' + SUMMARY_MAX_CLIPS + ' of ' + totalSelected + ' clips.';
+    }
+    var instruction = 'Summarise these scrapbook clips as a short digest of 3 to 6 bullet lines of plain text. Use only the information in the clips. Reply with the bullet lines only.';
     var m = buildClipMessage(instruction, list);
-    setAiBusy(true);
+    var run = beginAiRun();
     hideDigest();
     aiStatus('Summarising ' + m.clips.length + ' clip' + (m.clips.length === 1 ? '' : 's') + '… (the thinking model can take up to 90 s)', 'busy');
     laneChat('accurate', m.message, ACCURATE_TIMEOUT).then(function (res) {
-      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      if (runDiscarded(run)) return;
+      if (run.stopped) { finishAiRun(run); aiStatus('Stopped; no digest made.', ''); return; }
       var reply = String(res.reply || '').trim();
       if (!reply) {
-        setAiBusy(false);
+        finishAiRun(run);
         aiStatus('The queue answered, but not with any text. Try again.', 'err');
         return;
       }
-      setAiBusy(false);
+      if (res.truncated || (res.data && res.data.truncated)) reply += '\n(digest was cut short)';
+      finishAiRun(run);
       showDigest(reply, res.model);
-      aiStatus('Digest ready for ' + m.clips.length + ' clip' + (m.clips.length === 1 ? '' : 's') + '.' + truncNote(m), '');
+      aiStatus('Digest ready for ' + m.clips.length + ' clip' + (m.clips.length === 1 ? '' : 's') + '.' + capNote, '');
     }, function (err) {
-      if (epoch !== docEpoch) { setAiBusy(false); return; }
-      setAiBusy(false);
+      if (runDiscarded(run)) return;
+      if (run.stopped) { finishAiRun(run); aiStatus('Stopped; no digest made.', ''); return; }
+      finishAiRun(run);
       aiStatus(String((err && err.message) || err), 'err');
     });
   }
@@ -1415,6 +1491,9 @@
   aiFilterClear.addEventListener('click', clearAiFilter);
   scrapSuggest.addEventListener('click', suggestFolders);
   scrapSummarise.addEventListener('click', summariseClips);
+  scrapAiStop.addEventListener('click', function () {
+    if (aiRun) aiRun.stopped = true;
+  });
   aiDigestClose.addEventListener('click', hideDigest);
   document.getElementById('scrapAdd').addEventListener('click', function () {
     var ta = document.createElement('textarea');
