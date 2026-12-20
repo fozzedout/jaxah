@@ -19,8 +19,16 @@
   // One Durable Object: the free tier's single shared queue (lib/free-queue.js). It holds no keys
   // and no app data - only the queue, and consented intent metadata kept 30 days (no note/diary text).
   // Keys and app data still live only in the visitor's browser. No KV / D1 / R2.
-  // Secrets: wrangler secret put OPENROUTER_KEY (required), OWN_HARDWARE_KEY (optional).
-  // Vars: OWN_HARDWARE_BASE (OpenAI-compatible base on our server), OWN_HARDWARE_MODEL, FREE_MODEL.
+  // Secrets: wrangler secret put OWN_HARDWARE_KEY (bearer for own hardware); OPENROUTER_KEY is
+  // optional (set it to try OpenRouter first and fall back to own hardware on 429).
+  // Vars: OWN_HARDWARE_BASE (OpenAI-compatible base on our server), OWN_HARDWARE_MODEL (fast tier,
+  // required for own hardware, no default), OWN_HARDWARE_ACCURATE_MODEL (accurate thinking tier,
+  // max_tokens 1536), FREE_MODEL (OpenRouter model).
+  "vars": {
+    "OWN_HARDWARE_BASE": "https://gpu.jaxah.com/v1",
+    "OWN_HARDWARE_MODEL": "lfm2.5-1.2b",
+    "OWN_HARDWARE_ACCURATE_MODEL": "lfm3-1.7b"
+  },
   "durable_objects": {
     "bindings": [{ "name": "FREE_QUEUE", "class_name": "FreeQueue" }]
   },

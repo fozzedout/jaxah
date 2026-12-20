@@ -521,7 +521,7 @@
       "name": "Write",
       "icon": "✍️",
       "url": "apps/write.html",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "install": "code",
       "preinstalled": true,
       "launch": "auto",
@@ -530,7 +530,7 @@
       "size": "window",
       "desktop": { "width":  760, "height":  640 },
       "phone": { "slot":  "sheet" },
-      "capabilities": ["files"]
+      "capabilities": ["files", "net"]
     },
     {
       "id": "paint",

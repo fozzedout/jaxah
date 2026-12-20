@@ -124,18 +124,63 @@
   #scrap button { min-height: 44px; }
   .scrap-head button { min-width: 44px; padding: 0 8px; }
   .scrap-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; flex: 1; overflow: hidden; }
-  #scrapFilter {
+  #scrapFilter, #scrapFolderFilter, #scrapAiQuery {
     width: 100%; min-height: 44px; padding: 0 10px; border-radius: 8px;
     border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
   }
+  #scrap button[disabled] { opacity: .5; cursor: default; }
+  .ai-filter-row { display: flex; gap: 6px; align-items: stretch; }
+  .ai-filter-row input { flex: 1; min-width: 0; }
+  .ai-filter-row button { flex: none; padding: 0 12px; }
+  .ai-filter-bar {
+    display: flex; gap: 6px; align-items: center; padding: 4px 4px 4px 8px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--subtle);
+    color: var(--fg2); font-size: 11.5px;
+  }
+  .ai-filter-bar[hidden] { display: none; }
+  #aiFilterText { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .ai-filter-bar button { flex: none; padding: 0 10px; font-size: 11.5px; }
+  .ai-digest {
+    display: flex; flex-direction: column; gap: 6px; padding: 8px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--elev);
+  }
+  .ai-digest[hidden] { display: none; }
+  .ai-digest-head { display: flex; align-items: center; gap: 6px; }
+  .ai-digest-title { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: var(--muted); }
+  .ai-digest-model { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--muted); }
+  .ai-digest-head button { flex: none; padding: 0 10px; font-size: 11.5px; }
+  .ai-digest-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; color: var(--fg2); }
+  .scrap-ai-status { margin: 0; min-height: 16px; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .scrap-ai-status.busy { color: var(--gold); }
+  .scrap-ai-status.err { color: var(--accent); }
   .scrap-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .scrap-actions button { flex: 1 1 auto; padding: 0 8px; font-size: 11.5px; }
   .scrap-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
   .clip-item { flex: none; border: 1px solid var(--border); background: var(--elev); border-radius: 8px; overflow: hidden; }
   .clip-row {
-    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
-    padding: 0 10px; border: 0; background: transparent; color: var(--fg);
-    border-radius: 0; text-align: left; font-weight: 500; cursor: pointer;
+    display: flex; align-items: center; width: 100%; min-height: 44px;
+    background: transparent; color: var(--fg); text-align: left;
+  }
+  .clip-check {
+    flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px; cursor: pointer;
+  }
+  .clip-check input {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+    opacity: 0; cursor: pointer;
+  }
+  .clip-check-box {
+    width: 22px; height: 22px; display: grid; place-items: center;
+    border: 1.5px solid var(--control); border-radius: 4px; background: transparent;
+    color: #fff; font-size: 14px; line-height: 1; pointer-events: none;
+  }
+  .clip-check input:checked + .clip-check-box { background: var(--accent); border-color: var(--accent); }
+  .clip-check input:checked + .clip-check-box::after { content: '✓'; }
+  .clip-check input:focus-visible + .clip-check-box { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .clip-open {
+    display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 44px;
+    padding: 0 10px 0 0; border: 0; border-radius: 0; background: transparent;
+    color: var(--fg); text-align: left; font: 500 12.5px/1.2 var(--font); cursor: pointer;
   }
   .clip-row:hover { background: var(--subtle); }
   .clip-icon { flex: none; font-size: 14px; }
@@ -176,6 +221,8 @@
     #scrap.collapsed .scrap-count { writing-mode: horizontal-tb; width: auto; height: 20px; padding: 0 6px; }
     #scrapCollapse { display: none; }
     #scrapClose { display: inline-flex; align-items: center; justify-content: center; }
+    .scrap-body { overflow-y: auto; }
+    .scrap-list { overflow: visible; flex: 1 0 120px; }
   }
 </style>
 </head>
@@ -217,12 +264,36 @@
       </header>
       <div class="scrap-body">
         <input id="scrapFilter" type="search" placeholder="Filter clips" aria-label="Filter clips">
+        <select id="scrapFolderFilter" aria-label="Filter by folder">
+          <option value="">All clips</option>
+        </select>
+        <div class="ai-filter-row">
+          <input id="scrapAiQuery" type="search" placeholder="Describe clips to find…" aria-label="Describe clips to find">
+          <button id="scrapAiFind" type="button">Find</button>
+        </div>
+        <div id="aiFilterBar" class="ai-filter-bar" hidden>
+          <span id="aiFilterText"></span>
+          <button id="aiFilterClear" type="button">Clear</button>
+        </div>
         <div class="scrap-actions">
           <button id="scrapAdd" type="button">+ Add</button>
           <button id="scrapClipSel" type="button">Clip selection</button>
           <button id="scrapSparkles" type="button" title="Group clips by local keyword match (no AI)" aria-label="Group clips by local keyword">✨</button>
           <button id="scrapBusy" type="button">Busy demo</button>
         </div>
+        <div class="scrap-actions ai-actions">
+          <button id="scrapSuggest" type="button">Suggest folders</button>
+          <button id="scrapSummarise" type="button">Summarise</button>
+        </div>
+        <div id="aiDigest" class="ai-digest" hidden>
+          <div class="ai-digest-head">
+            <span class="ai-digest-title">DIGEST</span>
+            <span id="aiDigestModel" class="ai-digest-model"></span>
+            <button id="aiDigestClose" type="button" aria-label="Close digest">Close</button>
+          </div>
+          <div id="aiDigestText" class="ai-digest-text"></div>
+        </div>
+        <p id="scrapAiStatus" class="scrap-ai-status" aria-live="polite"></p>
         <div id="scrapList" class="scrap-list"></div>
       </div>
     </aside>
@@ -256,18 +327,31 @@
     if (d.event === 'act') { handleAct(d); return; }
     if (d.event === 'files') { onStoreBroadcast(); return; }
     var p = pending[d.re]; if (!p) return;
+    if (typeof d.chunk === 'string') { p.text += d.chunk; return; }
     delete pending[d.re]; clearTimeout(p.timer);
-    if (d.ok) p.resolve(d.value); else p.reject(new Error(d.error || 'bridge error'));
+    if (d.ok) {
+      if (p.stream) p.resolve({ value: d.value, text: p.text });
+      else p.resolve(d.value);
+    } else p.reject(new Error(d.error || 'bridge error'));
   });
-  function call(op, args, ms) {
+  function call(op, args, ms, onTimeout, stream) {
     if (!framed) return Promise.reject(new Error('not inside Airis OS'));
     return new Promise(function (resolve, reject) {
       var id = ++seq;
-      var timer = setTimeout(function () { delete pending[id]; reject(new Error('Bridge timed out')); }, ms || 8000);
-      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      var timer = setTimeout(function () {
+        delete pending[id];
+        if (onTimeout) { try { onTimeout(id); } catch (e) {} }
+        reject(new Error('timed out'));
+      }, ms || 8000);
+      pending[id] = { resolve: resolve, reject: reject, text: '', timer: timer, stream: !!stream };
       try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
       catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
     });
+  }
+  function streamCall(op, args, ms) {
+    return call(op, args, ms, function (re) {
+      call('net.abort', { re: re }, 3000).catch(function () {});
+    }, true);
   }
 
   // ── shared file store ───────────────────────────────────────────────────
@@ -365,6 +449,19 @@
   var scrapCollapse = document.getElementById('scrapCollapse');
   var scrapClose = document.getElementById('scrapClose');
   var scrapSparkles = document.getElementById('scrapSparkles');
+  var scrapFolderFilter = document.getElementById('scrapFolderFilter');
+  var scrapAiQuery = document.getElementById('scrapAiQuery');
+  var scrapAiFind = document.getElementById('scrapAiFind');
+  var aiFilterBar = document.getElementById('aiFilterBar');
+  var aiFilterText = document.getElementById('aiFilterText');
+  var aiFilterClear = document.getElementById('aiFilterClear');
+  var scrapSuggest = document.getElementById('scrapSuggest');
+  var scrapSummarise = document.getElementById('scrapSummarise');
+  var aiDigest = document.getElementById('aiDigest');
+  var aiDigestModel = document.getElementById('aiDigestModel');
+  var aiDigestText = document.getElementById('aiDigestText');
+  var aiDigestClose = document.getElementById('aiDigestClose');
+  var scrapAiStatus = document.getElementById('scrapAiStatus');
   var currentPath = null;
   var baseline = '';
   var scrap = [];
@@ -372,6 +469,11 @@
   var folderCollapsed = {};
   var lastCaretRange = null;
   var lastSelText = '';
+  var selectedClipIds = {};
+  var aiFilter = null;
+  var aiBusy = false;
+  var folderFilterSig = null;
+  var docEpoch = 0;
 
   function sanitizeHtml(html) {
     var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
@@ -439,11 +541,22 @@
     clearTimeout(flashTimer);
     flashTimer = setTimeout(refreshStatus, 2400);
   }
+  function resetAiState() {
+    aiFilter = null;
+    selectedClipIds = {};
+    hideDigest();
+    if (scrapAiQuery) scrapAiQuery.value = '';
+    if (aiFilterBar) { aiFilterBar.hidden = true; aiFilterText.textContent = ''; }
+    if (scrapFolderFilter) { scrapFolderFilter.value = ''; folderFilterSig = null; }
+    if (scrapAiStatus) { scrapAiStatus.textContent = ''; scrapAiStatus.className = 'scrap-ai-status'; }
+    docEpoch++;
+  }
   function resetEditor() {
     currentPath = null; baseline = emptyDocHtml();
     editor.innerHTML = '<p><br></p>';
     scrap = []; expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; lastSelText = '';
     if (scrapFilter) scrapFilter.value = '';
+    resetAiState();
     renderScrap();
     editor.focus(); refreshStatus();
   }
@@ -460,6 +573,7 @@
       scrap = Array.isArray(f.scrapbook) ? clone(f.scrapbook) : [];
       expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; lastSelText = '';
       scrapFilter.value = '';
+      resetAiState();
       renderScrap();
       refreshStatus();
       return true;
@@ -570,6 +684,7 @@
     if (next.length === scrap.length) return;
     scrap = next;
     delete expandedIds[id];
+    delete selectedClipIds[id];
     renderScrap();
     persistScrap();
     publish();
@@ -704,6 +819,356 @@
     BUSY_FILES.forEach(function (p) { scrap.push(makeClip(p, 'file')); });
     renderScrap(); persistScrap(); publish();
   }
+  // ── AI scrapbook actions via the free queue ────────────────────────────
+  var AI_MSG_LIMIT = 3799;
+  var FAST_TIMEOUT = 60000;
+  var ACCURATE_TIMEOUT = 90000;
+
+  function collapseWs(s) {
+    return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  }
+  function refusal(status, text) {
+    var why = '';
+    try { var d = JSON.parse(text); if (d && typeof d.error === 'string') why = d.error; } catch (e) {}
+    if (why.length > 120) why = why.slice(0, 119) + '…';
+    var tail = why ? ' (' + why + ')' : '';
+    if (status === 429) return 'The free queue is busy right now' + tail + '. Wait a moment and try again.';
+    if (status === 503) return 'The free lane is not open on this server' + tail + '. Nothing is broken on your side.';
+    if (status === 502) return 'The model behind the queue did not answer' + tail + '. Try again.';
+    return 'The free queue refused that (' + status + ')' + tail + '.';
+  }
+  function laneChat(tier, message, timeoutMs) {
+    var body = { messages: [{ role: 'user', content: message }], tier: tier };
+    return streamCall('net.stream', {
+      url: '/api/free/chat',
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    }, timeoutMs).then(function (r) {
+      var meta = (r.value && typeof r.value === 'object') ? r.value : {};
+      var text = r.text || meta.text || '';
+      if (meta.status !== 200) {
+        var err = new Error(refusal(meta.status, text));
+        err.status = meta.status;
+        throw err;
+      }
+      var data;
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!data || typeof data !== 'object' || typeof data.reply !== 'string' || !data.reply.trim()) {
+        var e2 = new Error('The queue answered, but not with usable text.');
+        e2.unusable = true;
+        throw e2;
+      }
+      return {
+        data: data, reply: data.reply, model: String(data.model || ''),
+        route: String(data.route || '')
+      };
+    }, function (err) {
+      var msg = String((err && err.message) || err);
+      if (/timed out|aborted/i.test(msg)) {
+        var secs = Math.round(timeoutMs / 1000);
+        throw new Error('The free queue did not answer within ' + secs + ' seconds. It is probably busy; try again in a moment.');
+      }
+      var e = new Error('Could not reach the free queue (' + msg + '). The rest of the OS still works; try again when the network is back.');
+      throw e;
+    });
+  }
+  // Number the given clips 1..N, shrinking per-clip text evenly so the whole
+  // user message fits under 3800 chars. If even 40 chars per clip is too long,
+  // only the first clips that fit are sent.
+  function buildClipMessage(instruction, list) {
+    var header = instruction + '\n\nClips:\n';
+    var entries = list.map(function (e, i) {
+      var kind = e.kind || 'text';
+      var label = collapseWs(e.label || clipLabel(e.text, kind));
+      var prefix = (i + 1) + '. [' + kind + '] ' + (kind === 'file' ? '' : label + ': ');
+      var body = collapseWs(e.text);
+      if (!body) body = '(empty)';
+      return { e: e, prefix: prefix, body: body };
+    });
+    var n = entries.length;
+    if (!n) return { message: header, clips: [], omitted: 0, total: 0 };
+    function truncated(s, cap) {
+      if (s.length <= cap) return s;
+      return s.slice(0, Math.max(1, cap - 1)) + '…';
+    }
+    function totalFor(count, cap) {
+      if (count <= 0) return 0;
+      var sum = header.length + (count - 1);
+      for (var i = 0; i < count; i++) {
+        sum += entries[i].prefix.length + truncated(entries[i].body, cap).length;
+      }
+      return sum;
+    }
+    var maxLen = 0;
+    entries.forEach(function (x) { if (x.body.length > maxLen) maxLen = x.body.length; });
+    var count = n, cap = maxLen, omitted = 0;
+    if (totalFor(n, maxLen) > AI_MSG_LIMIT) {
+      var MIN = 40;
+      var lo = 0, hi = n;
+      while (lo < hi) {
+        var mid = Math.ceil((lo + hi) / 2);
+        if (totalFor(mid, MIN) <= AI_MSG_LIMIT) lo = mid; else hi = mid - 1;
+      }
+      count = lo;
+      if (count === 0) {
+        count = 1;
+        cap = Math.max(1, AI_MSG_LIMIT - header.length - entries[0].prefix.length);
+      } else {
+        var maxC = MIN;
+        for (var j = 0; j < count; j++) if (entries[j].body.length > maxC) maxC = entries[j].body.length;
+        var low = MIN, high = maxC, best = MIN;
+        while (low <= high) {
+          var m2 = (low + high) >> 1;
+          if (totalFor(count, m2) <= AI_MSG_LIMIT) { best = m2; low = m2 + 1; } else high = m2 - 1;
+        }
+        cap = Math.max(MIN, best);
+      }
+      omitted = n - count;
+    }
+    var lines = [];
+    for (var k = 0; k < count; k++) {
+      lines.push(entries[k].prefix + truncated(entries[k].body, cap));
+    }
+    return {
+      message: header + lines.join('\n'),
+      clips: list.slice(0, count),
+      omitted: omitted,
+      total: n
+    };
+  }
+  function truncNote(m) {
+    if (!m || !m.omitted) return '';
+    return ' Only the first ' + m.clips.length + ' of ' + m.total + ' clips fit in one message.';
+  }
+  function extractJsonObject(raw) {
+    var s = String(raw || '').replace(/```[a-zA-Z0-9_-]*\s*/g, '');
+    var start = s.indexOf('{');
+    if (start === -1) return null;
+    var depth = 0, inStr = false, esc = false, end = -1;
+    for (var i = start; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') inStr = false;
+      } else if (c === '"') inStr = true;
+      else if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) { end = i; break; } }
+    }
+    if (end === -1) { end = s.lastIndexOf('}'); if (end <= start) return null; }
+    try {
+      var obj = JSON.parse(s.slice(start, end + 1));
+      return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : null;
+    } catch (e) { return null; }
+  }
+  function isClipNumber(v, n) {
+    return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= 1 && v <= n;
+  }
+  function parseFoldersReply(reply, clips) {
+    var obj = extractJsonObject(reply);
+    if (!obj || !Array.isArray(obj.folders)) return null;
+    var n = clips.length;
+    var folders = [];
+    obj.folders.forEach(function (f) {
+      if (!f || typeof f.name !== 'string') return;
+      var name = f.name.trim().slice(0, 40).trim();
+      if (!name) return;
+      if (!Array.isArray(f.clips)) return;
+      var idxs = [];
+      f.clips.forEach(function (v) {
+        if (!isClipNumber(v, n)) return;
+        if (idxs.indexOf(v - 1) === -1) idxs.push(v - 1);
+      });
+      if (!idxs.length) return;
+      folders.push({ name: name, idxs: idxs });
+    });
+    if (!folders.length) return null;
+    var claimed = {};
+    folders.forEach(function (f) {
+      f.idxs.forEach(function (idx) {
+        if (!Object.prototype.hasOwnProperty.call(claimed, idx)) claimed[idx] = f.name;
+      });
+    });
+    var byId = {};
+    Object.keys(claimed).forEach(function (idxStr) {
+      var clip = clips[Number(idxStr)];
+      if (clip) byId[clip.id] = claimed[idxStr];
+    });
+    return byId;
+  }
+  function parseMatchesReply(reply, clips) {
+    var obj = extractJsonObject(reply);
+    if (!obj || !Array.isArray(obj.matches)) return null;
+    var n = clips.length, out = [], seen = {};
+    obj.matches.forEach(function (v) {
+      if (!isClipNumber(v, n)) return;
+      var id = clips[v - 1].id;
+      if (seen[id]) return;
+      seen[id] = true;
+      out.push(id);
+    });
+    if (obj.matches.length && !out.length) return null;
+    return out;
+  }
+  function aiStatus(text, kind) {
+    if (!scrapAiStatus) return;
+    scrapAiStatus.textContent = text;
+    scrapAiStatus.className = 'scrap-ai-status' + (kind ? ' ' + kind : '');
+  }
+  function setAiBusy(on) {
+    aiBusy = !!on;
+    [scrapSuggest, scrapAiFind, scrapSummarise, aiFilterClear].forEach(function (b) {
+      if (b) b.disabled = aiBusy;
+    });
+  }
+  function hideDigest() {
+    if (!aiDigest) return;
+    aiDigest.hidden = true;
+    aiDigestModel.textContent = '';
+    aiDigestText.textContent = '';
+  }
+  function showDigest(text, model) {
+    aiDigestModel.textContent = model ? String(model) : 'free model';
+    aiDigestText.textContent = String(text || '');
+    aiDigest.hidden = false;
+  }
+  function countAiMatches() {
+    if (!aiFilter) return 0;
+    var c = 0;
+    scrap.forEach(function (e) { if (aiFilter.ids[e.id]) c++; });
+    return c;
+  }
+  function updateAiFilterBar() {
+    if (!aiFilterBar) return;
+    if (!aiFilter) {
+      aiFilterBar.hidden = true;
+      aiFilterText.textContent = '';
+      return;
+    }
+    aiFilterBar.hidden = false;
+    aiFilterText.textContent = 'AI filter: ' + aiFilter.query + ' — ' + countAiMatches() + ' clips';
+  }
+  function suggestFolders() {
+    if (aiBusy) return;
+    if (!scrap.length) { aiStatus('No clips to group.', ''); return; }
+    var epoch = docEpoch;
+    var instruction = 'Group these scrapbook clips into folders. Reply with JSON only, no prose and no code fences, in exactly this shape: {"folders":[{"name":"Short name","clips":[1,4]}]}. Use only the clip numbers given below. Each folder name is a short string of at most 40 characters, and a clip belongs to at most one folder.';
+    var m = buildClipMessage(instruction, scrap);
+    setAiBusy(true);
+    aiStatus('Asking the free queue for folders…', 'busy');
+    laneChat('fast', m.message, FAST_TIMEOUT).then(function (res) {
+      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      var folderMap = parseFoldersReply(res.reply, m.clips);
+      if (!folderMap) {
+        fallbackGroup('Lane reply was not usable JSON');
+        return;
+      }
+      var assigned = 0;
+      scrap.forEach(function (e) {
+        if (Object.prototype.hasOwnProperty.call(folderMap, e.id)) { e.folder = folderMap[e.id]; assigned++; }
+        else delete e.folder;
+      });
+      folderCollapsed = {};
+      renderScrap(); persistScrap(); publish();
+      setAiBusy(false);
+      var names = {};
+      scrap.forEach(function (e) { if (e.folder) names[e.folder] = true; });
+      aiStatus('Sorted ' + assigned + ' clips into ' + Object.keys(names).length + ' folders.' + truncNote(m), '');
+    }, function (err) {
+      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      fallbackGroup((err && err.unusable) ? 'Lane reply was not usable JSON' : String((err && err.message) || err));
+    });
+  }
+  function fallbackGroup(reason) {
+    setAiBusy(false);
+    groupClips();
+    aiStatus(reason + '; grouped by local keywords instead.', 'err');
+  }
+  function runAiFilter() {
+    if (aiBusy) return;
+    var query = String(scrapAiQuery.value || '').trim().slice(0, 300);
+    if (!query) { aiStatus('Type what to look for first.', 'err'); return; }
+    if (!scrap.length) { aiStatus('No clips to search.', ''); return; }
+    var epoch = docEpoch;
+    var qForPrompt = collapseWs(query).replace(/"/g, "'");
+    var instruction = 'Find the scrapbook clips that match this description: "' + qForPrompt + '". Reply with JSON only, no prose and no code fences, in exactly this shape: {"matches":[1,4]}. Use only the clip numbers given below and return only the numbers of matching clips.';
+    var m = buildClipMessage(instruction, scrap);
+    setAiBusy(true);
+    aiStatus('Searching clips…', 'busy');
+    laneChat('fast', m.message, FAST_TIMEOUT).then(function (res) {
+      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      var idsList = parseMatchesReply(res.reply, m.clips);
+      if (!idsList) {
+        applyLocalFilter(query, 'Lane reply was not usable JSON; fell back to local word match.');
+        return;
+      }
+      var ids = {};
+      idsList.forEach(function (id) { ids[id] = true; });
+      aiFilter = { query: query, ids: ids };
+      setAiBusy(false);
+      renderScrap();
+      aiStatus('AI filter applied: ' + countAiMatches() + ' clips match.' + truncNote(m), '');
+    }, function (err) {
+      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      var reason = (err && err.unusable)
+        ? 'Lane reply was not usable JSON'
+        : String((err && err.message) || err);
+      applyLocalFilter(query, reason + '; fell back to local word match.');
+    });
+  }
+  function applyLocalFilter(query, message) {
+    var words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    var ids = {};
+    scrap.forEach(function (e) {
+      var hay = (String(e.label || '') + '\n' + String(e.text || '')).toLowerCase();
+      if (words.length && words.every(function (w) { return hay.indexOf(w) !== -1; })) ids[e.id] = true;
+    });
+    aiFilter = { query: query, ids: ids };
+    setAiBusy(false);
+    renderScrap();
+    aiStatus(message + ' Showing ' + countAiMatches() + ' clips.', 'err');
+  }
+  function clearAiFilter() {
+    if (!aiFilter) return;
+    aiFilter = null;
+    if (scrapAiQuery) scrapAiQuery.value = '';
+    renderScrap();
+    aiStatus('AI filter cleared.', '');
+  }
+  function summariseClips() {
+    if (aiBusy) return;
+    var list = scrap.filter(function (e) { return !!selectedClipIds[e.id]; });
+    if (!list.length) {
+      var fv = scrapFolderFilter ? scrapFolderFilter.value : '';
+      if (fv === '__unfiled__') list = scrap.filter(function (e) { return !e.folder; });
+      else if (fv) list = scrap.filter(function (e) { return e.folder === fv; });
+    }
+    if (!list.length) { aiStatus('Select clips or pick a folder to summarise.', 'err'); return; }
+    var epoch = docEpoch;
+    var instruction = 'Summarise these scrapbook clips as a short digest of 3 to 6 bullet lines of plain text. Use only the information in the clips. Reply with the bullet lines only, no heading and no commentary.';
+    var m = buildClipMessage(instruction, list);
+    setAiBusy(true);
+    hideDigest();
+    aiStatus('Summarising ' + m.clips.length + ' clip' + (m.clips.length === 1 ? '' : 's') + '… (the thinking model can take up to 90 s)', 'busy');
+    laneChat('accurate', m.message, ACCURATE_TIMEOUT).then(function (res) {
+      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      var reply = String(res.reply || '').trim();
+      if (!reply) {
+        setAiBusy(false);
+        aiStatus('The queue answered, but not with any text. Try again.', 'err');
+        return;
+      }
+      setAiBusy(false);
+      showDigest(reply, res.model);
+      aiStatus('Digest ready for ' + m.clips.length + ' clip' + (m.clips.length === 1 ? '' : 's') + '.' + truncNote(m), '');
+    }, function (err) {
+      if (epoch !== docEpoch) { setAiBusy(false); return; }
+      setAiBusy(false);
+      aiStatus(String((err && err.message) || err), 'err');
+    });
+  }
+
   function entryMatches(e, q) {
     if (!q) return true;
     return (String(e.label || '') + '\n' + String(e.text || '')).toLowerCase().indexOf(q) !== -1;
@@ -721,20 +1186,38 @@
     var item = document.createElement('div');
     item.className = 'clip-item';
     var expanded = !!expandedIds[e.id];
-    var row = document.createElement('button');
-    row.type = 'button'; row.className = 'clip-row';
-    row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    var labelText = e.label || clipLabel(e.text, e.kind);
+    var row = document.createElement('div');
+    row.className = 'clip-row';
+    var checkWrap = document.createElement('label');
+    checkWrap.className = 'clip-check';
+    var check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = !!selectedClipIds[e.id];
+    check.setAttribute('aria-label', 'Select ' + labelText);
+    check.addEventListener('change', function () {
+      if (check.checked) selectedClipIds[e.id] = true;
+      else delete selectedClipIds[e.id];
+    });
+    var checkBox = document.createElement('span');
+    checkBox.className = 'clip-check-box';
+    checkBox.setAttribute('aria-hidden', 'true');
+    checkWrap.append(check, checkBox);
+    var toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'clip-open';
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     var icon = document.createElement('span');
     icon.className = 'clip-icon'; icon.textContent = kindIcon(e.kind);
     var label = document.createElement('span');
     label.className = 'clip-label';
-    label.textContent = e.label || clipLabel(e.text, e.kind);
-    row.append(icon, label);
-    row.addEventListener('click', function () {
+    label.textContent = labelText;
+    toggle.append(icon, label);
+    toggle.addEventListener('click', function () {
       if (expandedIds[e.id]) delete expandedIds[e.id];
       else expandedIds[e.id] = true;
       renderScrap();
     });
+    row.append(checkWrap, toggle);
     item.appendChild(row);
     if (expanded) {
       var detail = document.createElement('div');
@@ -786,12 +1269,47 @@
     }
     scrapList.appendChild(wrap);
   }
+  function updateFolderFilterOptions() {
+    if (!scrapFolderFilter) return;
+    var names = {};
+    scrap.forEach(function (e) { if (e.folder) names[e.folder] = true; });
+    var list = Object.keys(names).sort();
+    var sig = list.join('\u0001');
+    if (sig !== folderFilterSig) {
+      var cur = scrapFolderFilter.value;
+      scrapFolderFilter.replaceChildren();
+      var all = document.createElement('option');
+      all.value = ''; all.textContent = 'All clips';
+      scrapFolderFilter.appendChild(all);
+      list.forEach(function (name) {
+        var o = document.createElement('option');
+        o.value = name; o.textContent = name;
+        scrapFolderFilter.appendChild(o);
+      });
+      var unfiled = document.createElement('option');
+      unfiled.value = '__unfiled__'; unfiled.textContent = 'Unfiled';
+      scrapFolderFilter.appendChild(unfiled);
+      folderFilterSig = sig;
+      scrapFolderFilter.value = cur;
+      if (scrapFolderFilter.value !== cur) scrapFolderFilter.value = '';
+    }
+  }
+  function clipVisible(e, q, folderVal) {
+    if (!entryMatches(e, q)) return false;
+    if (folderVal === '__unfiled__') { if (e.folder) return false; }
+    else if (folderVal) { if (e.folder !== folderVal) return false; }
+    if (aiFilter && !aiFilter.ids[e.id]) return false;
+    return true;
+  }
   function renderScrap() {
     if (!scrapCount) return;
     scrapCount.textContent = String(scrap.length);
     scrapCount.setAttribute('aria-label', scrap.length + ' clips');
     updateSparklesButton();
+    updateFolderFilterOptions();
+    updateAiFilterBar();
     var q = String(scrapFilter.value || '').trim().toLowerCase();
+    var folderVal = scrapFolderFilter ? scrapFolderFilter.value : '';
     scrapList.replaceChildren();
     if (!scrap.length) {
       var empty = document.createElement('div');
@@ -800,7 +1318,7 @@
       scrapList.appendChild(empty);
       return;
     }
-    var items = scrap.filter(function (e) { return entryMatches(e, q); });
+    var items = scrap.filter(function (e) { return clipVisible(e, q, folderVal); });
     if (!items.length) {
       var none = document.createElement('div');
       none.className = 'scrap-empty';
@@ -889,6 +1407,15 @@
   scrapCollapse.addEventListener('click', function () { setScrapOpen(!scrapOpen); });
   scrapClose.addEventListener('click', function () { setScrapOpen(false); });
   scrapFilter.addEventListener('input', renderScrap);
+  scrapFolderFilter.addEventListener('change', renderScrap);
+  scrapAiFind.addEventListener('click', runAiFilter);
+  scrapAiQuery.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); runAiFilter(); }
+  });
+  aiFilterClear.addEventListener('click', clearAiFilter);
+  scrapSuggest.addEventListener('click', suggestFolders);
+  scrapSummarise.addEventListener('click', summariseClips);
+  aiDigestClose.addEventListener('click', hideDigest);
   document.getElementById('scrapAdd').addEventListener('click', function () {
     var ta = document.createElement('textarea');
     ta.rows = 5;
