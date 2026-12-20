@@ -220,12 +220,18 @@ function drawSlopeGround() {
   var dims = slopeDims();
   var width = dims.width, height = dims.height;
   if (!width || !height) return;
-  var key = width + 'x' + height;
+  var stage = $('stage');
+  var L = 0, R = 0, B = 0;
+  if (!isPhone() && stage) {
+    L = Math.max(0, wins.offsetLeft);
+    R = Math.max(0, stage.clientWidth - wins.offsetLeft - wins.clientWidth);
+    B = Math.max(0, stage.clientHeight - wins.offsetTop - wins.clientHeight);
+  }
+  var key = width + 'x' + height + '+' + L + ',' + R + ',' + B;
   if (!slopeGround || !slopeGround.parentNode) {
     slopeGround = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     slopeGround.setAttribute('class', 'slope-ground');
     slopeGround.setAttribute('aria-hidden', 'true');
-    var stage = $('stage');
     if (stage) stage.insertBefore(slopeGround, wins);
     slopeGroundKey = '';
   }
@@ -238,26 +244,31 @@ function drawSlopeGround() {
   }
   if (slopeGroundKey === key) return;
   slopeGroundKey = key;
-  slopeGround.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+  // The ground box is the whole stage; widen the viewBox by the window layer's insets so
+  // the grid runs to the screen edges in touch landscape (zero insets elsewhere).
+  slopeGround.setAttribute('viewBox', (-L) + ' 0 ' + (width + L + R) + ' ' + (height + B));
   var q = S.quarter(dims), step = height / 9;
   var xs = [];
   for (var x = q; x > 6 && xs.length < 60; x -= Math.max(5, step * S.slopeScale(x, q))) xs.push(x);
   xs.push(0);
+  var gapOut = Math.max(5, step * S.slopeScale(0, q));
+  for (var o = gapOut; o <= Math.max(L, R) + gapOut; o += gapOut) xs.push(-o);
+  var keep = function (d, inset) { return d >= 0 || (inset > 0 && -d < inset + gapOut); };
+  var leftXs = xs.filter(function (d) { return keep(d, L); });
+  var rightXs = xs.filter(function (d) { return keep(d, R); });
   var fall = [], level = [];
   for (var i = -4; i <= 13; i++) {
     (function (row) {
       var y = function (d) { return (height / 2 + (row * step - height / 2) * (0.35 + 0.65 * S.slopeScale(d, q))).toFixed(1); };
-      var left = xs.slice().reverse().map(function (d) { return d.toFixed(1) + ' ' + y(d); });
-      var right = xs.map(function (d) { return (width - d).toFixed(1) + ' ' + y(d); });
+      var left = leftXs.slice().reverse().map(function (d) { return d.toFixed(1) + ' ' + y(d); });
+      var right = rightXs.map(function (d) { return (width - d).toFixed(1) + ' ' + y(d); });
       fall.push('M' + left.concat(right).join('L'));
     })(i);
   }
-  // Lines run FOOT px past the bottom and solid foot rects sit past each side: outside the
-  // viewBox they are clipped away, except in touch landscape, where the ground is inset from
-  // the notch and home indicator and overflows so the plane still reaches the screen edges.
-  var FOOT = 160, low = height + FOOT;
+  var low = height + B;
   xs.forEach(function (d) {
-    fall.push('M' + d.toFixed(1) + ' 0V' + low, 'M' + (width - d).toFixed(1) + ' 0V' + low);
+    if (keep(d, L)) fall.push('M' + d.toFixed(1) + ' 0V' + low);
+    if (keep(d, R)) fall.push('M' + (width - d).toFixed(1) + ' 0V' + low);
   });
   for (var lx = q + step; lx < width - q; lx += step) level.push('M' + lx.toFixed(1) + ' 0V' + low);
   slopeGround.innerHTML =
@@ -267,8 +278,8 @@ function drawSlopeGround() {
     '</linearGradient></defs>' +
     '<rect width="' + q + '" height="' + low + '" fill="url(#slope-fall)"></rect>' +
     '<rect width="' + q + '" height="' + low + '" fill="url(#slope-fall)" transform="translate(' + width + ') scale(-1 1)"></rect>' +
-    '<rect class="slope-foot" x="' + (-FOOT) + '" width="' + FOOT + '" height="' + low + '"></rect>' +
-    '<rect class="slope-foot" x="' + width + '" width="' + FOOT + '" height="' + low + '"></rect>' +
+    (L > 0 ? '<rect class="slope-foot" x="' + (-L) + '" width="' + L + '" height="' + low + '"></rect>' : '') +
+    (R > 0 ? '<rect class="slope-foot" x="' + width + '" width="' + R + '" height="' + low + '"></rect>' : '') +
     '<path d="' + fall.join('') + '"></path>' +
     '<path d="' + level.join('') + '" opacity="0.45"></path>';
 }

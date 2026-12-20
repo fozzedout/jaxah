@@ -247,7 +247,7 @@ button { font: inherit; color: inherit; }
   .slope-ground path { fill: none; stroke: var(--border-subtle); stroke-width: 1.5; }
   .slope-deep { stop-color: color-mix(in srgb, black 60%, var(--bg-canvas)); }
   html[data-theme="light"] .slope-deep { stop-color: color-mix(in srgb, black 22%, var(--bg-canvas)); }
-  /* The deep foot past the ground's box: seen only where the ground is inset and overflows (touch landscape). */
+  /* The solid deep band outside the window layer's x range (touch landscape). */
   .slope-foot { fill: color-mix(in srgb, black 60%, var(--bg-canvas)); }
   html[data-theme="light"] .slope-foot { fill: color-mix(in srgb, black 22%, var(--bg-canvas)); }
 
@@ -596,14 +596,14 @@ button { font: inherit; color: inherit; }
 @media (orientation: landscape) and (hover: none) and (pointer: coarse) {
   /* The image remains visible in the top dead zone. */
   @media (min-width: 768px) {
-    /* The plane is full-bleed below the dead-zone floor, as the corner row is; only the
-       window layer (and the ground geometry that matches it) keeps out of the notch and
-       home indicator. The ground paints its deep foot past its box out to the edges. */
+    /* The plane is full-bleed below the dead-zone floor; only the window layer keeps out of
+       the notch and home indicator. The ground covers the whole stage and widens its viewBox
+       by the window layer's insets so its grid runs on to the edges in the window layer's
+       coordinates. */
     #stage { inset: max(20px, env(safe-area-inset-top)) 0 var(--taskbar-h) 0; }
-    #windows, #stage > .slope-ground {
+    #windows {
       inset: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
-    #stage > .slope-ground { width: auto; height: auto; overflow: visible; }
     #whisper { bottom: calc(var(--taskbar-h) + 12px + env(safe-area-inset-bottom)); }
   }
   @media (max-width: 767.98px) {

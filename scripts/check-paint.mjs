@@ -37,23 +37,30 @@ async function desktopTop(page, label) {
 }
 
 // Touch landscape on a notched phone: #stage is full-bleed left/right/bottom below the top
-// dead-zone floor (as the corner row is), the window layer and ground box keep out of the
-// notch and home indicator, and the ground's deep foot still paints to the screen edges.
+// dead-zone floor (as the corner row is), the window layer keeps out of the notch and home
+// indicator, and the ground covers the whole stage with a viewBox widened by the window
+// layer's insets so its grid path runs to the screen edges.
 async function landscapeEdges(page, label, ins) {
   const r = await page.evaluate(() => {
-    const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, bottom: b.bottom }; };
-    const feet = [...document.querySelectorAll('.slope-ground .slope-foot')].map(box);
+    const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, bottom: b.bottom, width: b.width, height: b.height }; };
     const pm = document.querySelector('[data-slope-id="programs"]');
+    const g = document.querySelector('.slope-ground');
+    const path = g ? g.querySelector('path') : null;
+    const vb = g ? g.viewBox.baseVal : null;
+    const bb = path ? path.getBBox() : null;
     return { w: innerWidth, h: innerHeight, stage: box(document.getElementById('stage')), wins: box(document.getElementById('windows')),
-      ground: box(document.querySelector('.slope-ground')), feet, programs: box(pm), corner: box(document.querySelector('.slope-corner')) };
+      ground: box(g), viewBox: vb ? { x: vb.x, y: vb.y, width: vb.width, height: vb.height } : null,
+      bbox: bb ? { x: bb.x, y: bb.y, width: bb.width, height: bb.height } : null,
+      programs: box(pm), corner: box(document.querySelector('.slope-corner')) };
   });
   const near = (a, b) => a != null && Math.abs(a - b) < 0.5;
   ok(r.stage && near(r.stage.left, 0) && near(r.stage.right, r.w) && near(r.stage.bottom, r.h), `${label}: #stage is full-bleed left, right and bottom: ${JSON.stringify(r.stage)}`);
   ok(r.stage && r.stage.top >= Math.max(20, ins.top) - 0.5, `${label}: #stage keeps the top dead-zone floor (${r.stage?.top})`);
   ok(r.corner && near(r.corner.right, r.w), `${label}: corner row reaches the right edge`);
   ok(r.wins && near(r.wins.left, ins.left) && near(r.wins.right, r.w - ins.right) && near(r.wins.bottom, r.h - ins.bottom), `${label}: window layer keeps out of the notch and home indicator: ${JSON.stringify(r.wins)}`);
-  ok(r.ground && r.wins && near(r.ground.left, r.wins.left) && near(r.ground.right, r.wins.right) && near(r.ground.bottom, r.wins.bottom), `${label}: ground geometry box matches the window layer`);
-  ok(r.feet.length === 2 && r.feet[0].left <= 0.5 && r.feet[1].right >= r.w - 0.5 && Math.min(r.feet[0].bottom, r.feet[1].bottom) >= r.h - 0.5, `${label}: slope foot paints to the left, right and bottom edges: ${JSON.stringify(r.feet)}`);
+  ok(r.ground && near(r.ground.left, 0) && near(r.ground.right, r.w) && near(r.ground.bottom, r.h), `${label}: ground box is full-bleed like #stage: ${JSON.stringify(r.ground)}`);
+  ok(r.ground && r.wins && r.stage && r.viewBox && near(r.viewBox.x, -r.wins.left) && near(r.viewBox.width, r.stage.right - r.stage.left), `${label}: ground viewBox x is -(window layer left) and width is stage width: ${JSON.stringify(r.viewBox)}`);
+  ok(r.bbox && r.wins && r.bbox.x <= -ins.left + 12 && r.bbox.x + r.bbox.width >= r.wins.width + ins.right - 12 && r.bbox.y + r.bbox.height >= r.wins.height + ins.bottom - 0.5, `${label}: grid path reaches the screen edges: ${JSON.stringify(r.bbox)}`);
   ok(r.programs && r.wins && r.programs.left >= r.wins.left - 0.5 && r.programs.right <= r.wins.right + 0.5 && r.programs.bottom <= r.wins.bottom + 0.5, `${label}: Program Manager inside the safe window layer: ${JSON.stringify(r.programs)}`);
 }
 
