@@ -68,6 +68,46 @@ for (const e of M.apps) {
     ok(inlined === engine, `apps/${name}: inlined sheet engine equals lib/sheet-engine.js`);
   }
 }
+// Scrap folder helpers inlined verbatim: apps/write.html is required to carry the marker block;
+// any apps/*.html carrying the begin marker must match lib/scrap-folders.js.
+{
+  const source = read('lib/scrap-folders.js').trim();
+  const begin = '/* scrap-folders:begin (generated from lib/scrap-folders.js by scripts/sync-sheet-engine.mjs; do not edit) */';
+  const end = '/* scrap-folders:end */';
+  const appDir = path.join(root, 'apps');
+  const names = fs.readdirSync(appDir).filter((n) => n.endsWith('.html')).sort();
+  const required = ['write.html'];
+  for (const r of required) ok(names.includes(r), `apps/${r} exists`);
+  for (const name of names) {
+    if (required.indexOf(name) === -1) {
+      const html = read('apps/' + name);
+      if (!html.includes(begin)) continue;
+    }
+    const html = read('apps/' + name);
+    const b = html.indexOf(begin);
+    const e = b >= 0 ? html.indexOf(end, b + begin.length) : -1;
+    ok(b >= 0 && e > b, `apps/${name}: has the scrap-folders marker block`);
+    const inlined = (b >= 0 && e > b) ? html.slice(b + begin.length, e).trim() : null;
+    ok(inlined === source, `apps/${name}: inlined scrap folders equals lib/scrap-folders.js`);
+  }
+}
+// Human folders belong to the human: no app code outside the generated helper block may write clip.folder.
+{
+  const begin = '/* scrap-folders:begin (generated from lib/scrap-folders.js by scripts/sync-sheet-engine.mjs; do not edit) */';
+  const end = '/* scrap-folders:end */';
+  const html = read('apps/write.html');
+  let stripped = html;
+  for (;;) {
+    const b = stripped.indexOf(begin);
+    if (b < 0) break;
+    const e = stripped.indexOf(end, b + begin.length);
+    stripped = e < 0 ? stripped.slice(0, b) : stripped.slice(0, b) + stripped.slice(e + end.length);
+  }
+  ok(
+    !/\.folder\s*=(?!=)/.test(stripped) && !/delete\s+[\w.$\[\]'"]+\.folder\b/.test(stripped),
+    'apps/write.html: only ScrapFolders.assignHumanFolder writes clip.folder'
+  );
+}
 // ── example document app ships the worked example (offline)
 {
   const example = read('apps/example.html');
