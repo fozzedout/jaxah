@@ -592,6 +592,20 @@
       "desktop": { "width":  960, "height":  720 }
     },
     {
+      "id": "scrapbook-ideas",
+      "name": "Scrapbook Ideas",
+      "icon": "🗒️",
+      "url": "apps/scrapbook-ideas.html",
+      "version": "1.0.0",
+      "install": "code",
+      "preinstalled": true,
+      "launch": "auto",
+      "category": "Desktop",
+      "description": "Writer + Scrapbook — best ideas for desktop and phone, graded A/B/C from the Claude, Codex, agy and Airis reads.",
+      "size": "large",
+      "desktop": { "width": 960, "height": 720 }
+    },
+    {
       "id": "paint",
       "name": "Paint",
       "icon": "🎨",

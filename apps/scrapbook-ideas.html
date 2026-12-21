@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Writer + Scrapbook — best ideas (desktop + phone) — Airis OS</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #fffaf6;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fffaf6;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    padding: 16px; background: var(--bg); color: var(--fg);
+    font: 15px/1.55 var(--font);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+
+  header.page { padding: 8px 0 4px; }
+  h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); line-height: 1.2; letter-spacing: -.01em; }
+  .sub { margin: 8px 0 0; color: var(--fg2); font-size: 15px; max-width: 78ch; }
+
+  .shots { display: flex; flex-direction: column; gap: 18px; margin: 18px 0 16px; }
+  figure.shot { margin: 0; }
+  figure.shot img {
+    display: block; width: 100%; height: auto;
+    border: 1px solid var(--border); border-radius: 12px;
+  }
+  figure.shot.phone img { max-width: 390px; margin: 0 auto; }
+  figure.shot figcaption {
+    margin: 6px 0 0; color: var(--muted); font-size: 13px;
+  }
+  figure.shot.phone figcaption { max-width: 390px; margin-left: auto; margin-right: auto; }
+
+  .summary { display: grid; grid-template-columns: 1fr; gap: 12px; margin: 18px 0 14px; }
+  @media (min-width: 760px) { .summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; min-width: 0;
+  }
+  .tile .who { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .tile .name { font-weight: 700; font-size: 15px; }
+  .tile .count { color: var(--muted); font-size: 12.5px; }
+  .tile p { margin: 6px 0 0; color: var(--fg2); font-size: 13.5px; }
+  a { color: var(--warm); }
+  a:hover { color: var(--accent); }
+
+  .legend { margin: 0 0 14px; color: var(--muted); font-size: 13px; max-width: 88ch; }
+
+  .agree {
+    margin: 14px 0 16px; padding: 12px 14px;
+    background: var(--subtle); border: 1px solid var(--border);
+    border-left: 4px solid var(--gold); border-radius: 0 12px 12px 0;
+  }
+  .agree h2 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--gold); }
+  .agree p { margin: 0; color: var(--fg); }
+
+  .jump {
+    position: sticky; top: 8px; z-index: 10;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    margin: 14px 0 22px; padding: 9px 14px;
+    background: var(--surface); border: 1px solid var(--strong); border-radius: 999px;
+    box-shadow: 0 8px 20px rgba(0,0,0,.18);
+  }
+  .jump a { color: var(--fg2); text-decoration: none; font-weight: 600; font-size: 13.5px; }
+  .jump a:hover, .jump a:focus-visible { color: var(--accent); }
+  .jump .dot { color: var(--muted); }
+
+  section { margin: 0 0 34px; }
+  section > h2 { margin: 0 0 4px; font-size: 22px; line-height: 1.25; padding-top: 8px; border-top: 1px solid var(--border); }
+  section > h2:first-child { border-top: none; padding-top: 0; }
+  .intro { color: var(--fg2); max-width: 82ch; }
+  .intro p { margin: 10px 0; }
+
+  #grade-a, #desktop, #phone, #owner, #grade-bc { scroll-margin-top: 68px; }
+  .card { scroll-margin-top: 68px; }
+  .pointer { margin: 10px 0 0; color: var(--fg2); font-size: 14px; }
+
+  .cards { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 14px 0; }
+  @media (min-width: 820px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; min-width: 0;
+  }
+  .card.pick { border: 2px solid var(--gold); }
+  .badge {
+    display: inline-block; margin: 0 0 8px; padding: 2px 9px;
+    background: var(--gold); color: var(--bg); font-size: 11.5px; font-weight: 700;
+    letter-spacing: .02em; border-radius: 999px;
+  }
+  .card h3 { margin: 0 0 4px; font-size: 17px; line-height: 1.3; }
+  .subtitle { color: var(--muted); font-weight: 500; }
+
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; margin: 0 0 8px; }
+  .chip {
+    display: inline-block; padding: 1px 8px;
+    background: var(--subtle); border: 1px solid var(--border); border-radius: 999px;
+    color: var(--fg2); font-size: 11.5px; font-weight: 600; letter-spacing: .01em;
+  }
+  .chip.agreed {
+    background: var(--gold); border-color: var(--gold); color: var(--bg);
+  }
+  .card .badge + .chips { display: inline-flex; margin-left: 4px; vertical-align: top; }
+
+  .block { margin: 10px 0 0; }
+  .block h4 {
+    margin: 0 0 4px; font-size: 11.5px; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--muted); font-weight: 700;
+  }
+  .block p { margin: 0 0 8px; }
+  .block p:last-child, .block ul:last-child, .block blockquote:last-child { margin-bottom: 0; }
+  .block ul { margin: 4px 0 8px; padding-left: 20px; }
+  .block li { margin: 2px 0; }
+
+  .block.breaks {
+    padding: 9px 11px;
+    background: rgba(255,107,90,.10);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+  }
+  .block.breaks h4 { color: var(--accent); }
+  .block.breaks p { margin: 0 0 8px; }
+  .block.breaks p:last-child { margin-bottom: 0; }
+  .block.note {
+    padding: 7px 11px; background: var(--subtle);
+    border-left: 3px solid var(--warm); border-radius: 0 8px 8px 0;
+  }
+
+  .bc-list { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 14px 0; }
+  @media (min-width: 760px) { .bc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .card.bc { padding: 13px 15px; }
+  .card.bc .badge { margin: 0; }
+  .card.bc p { margin: 0; color: var(--fg2); }
+  .bc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 7px; }
+  .bc-head .chips { margin: 0; }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .9em; color: var(--warm); background: var(--subtle);
+    padding: 1px 4px; border-radius: 4px;
+  }
+
+  footer.page { margin: 26px 0 8px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13.5px; }
+
+  @media (max-width: 420px) {
+    body { padding: 10px; }
+    .card { padding: 13px; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+  <header class="page">
+    <h1>Writer + Scrapbook — best ideas (desktop + phone)</h1>
+    <p class="sub">A graded menu for the Writer + Scrapbook panel on desktop and phone, collated from the Claude, Codex, agy and Airis reads of the busy page.</p>
+  </header>
+
+  <div class="shots">
+    <figure class="shot desktop">
+      <img src="/assets/ideas/write-scrapbook-busy-desktop-1440x900.png" width="1440" height="900"
+        alt="Write with the Scrapbook panel open on desktop in the Busy demo with 56 clips: a Filter clips box, an All clips dropdown, a Describe clips to find... box with a Find button, a row of + Add, Clip selection, sparkle and Busy demo buttons, Suggest folders and Summarise buttons, and only a few clip rows visible below.">
+      <figcaption>Desktop 1440x900 — Write with the Scrapbook panel open, Busy demo, 56 clips.</figcaption>
+    </figure>
+    <figure class="shot phone">
+      <img src="/assets/ideas/write-scrapbook-busy-phone-390x844.png" width="390" height="844"
+        alt="Write with the Scrapbook panel open on phone in the Busy demo with 56 clips: a Filter clips box, an All clips dropdown, a Describe clips to find... box with a Find button, a row of + Add, Clip selection, sparkle and Busy demo buttons, Suggest folders and Summarise buttons, and only a few clip rows visible below.">
+      <figcaption>Phone 390x844 — Write with the Scrapbook panel open, Busy demo, 56 clips.</figcaption>
+    </figure>
+  </div>
+
+  <div class="agree">
+    <h2>The measured problem</h2>
+    <p>At 280px panel width the clip list gets ~73px of height — about 1.5 of 56 clips visible — because ~400px of controls stack above it.</p>
+  </div>
+
+  <div class="summary" aria-label="Summary of ideas">
+    <div class="tile">
+      <div class="who"><span class="name">Grade A</span><span class="count">8 ideas</span></div>
+      <p>Do first.</p>
+    </div>
+    <div class="tile">
+      <div class="who"><span class="name">Grade B / C</span><span class="count">7 ideas</span></div>
+      <p>Worth doing after the A list.</p>
+    </div>
+    <div class="tile">
+      <div class="who"><span class="name">Where reads agree</span></div>
+      <p>Agreement between independent reads is the strongest signal; those ideas are marked Agreed.</p>
+    </div>
+  </div>
+
+  <p class="legend">Grade: A = do first, B = next, C = later. Source: which read the idea came from (Claude, Codex, agy, Airis). Agreed = two or more reads reached it independently, the strongest signal.</p>
+
+  <nav class="jump" aria-label="Jump to">
+    <a href="#grade-a">Grade A</a><span class="dot">·</span>
+    <a href="#desktop">Desktop</a><span class="dot">·</span>
+    <a href="#phone">Phone</a><span class="dot">·</span>
+    <a href="#owner">Owner side</a><span class="dot">·</span>
+    <a href="#grade-bc">Grade B/C</a>
+  </nav>
+
+  <section id="grade-a" aria-labelledby="grade-a-title">
+    <h2 id="grade-a-title">Grade A — do first</h2>
+
+    <section id="desktop" aria-labelledby="desktop-title">
+      <h2 id="desktop-title">DESKTOP</h2>
+      <div class="cards">
+
+        <article class="card" id="a-1">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Claude D1</span>
+              <span class="chip">Codex D2</span>
+              <span class="chip agreed">Agreed</span>
+              <span class="chip">Codex ranks it #1</span>
+            </span>
+          </div>
+          <h3>One search/query bar plus a single ⋯ row</h3>
+          <p>Collapse the stacked controls to ONE search/query bar plus a single overflow (⋯) row. 73px list → ~390px, ~9-10 clips.</p>
+        </article>
+
+        <article class="card" id="a-2">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Claude D2+D3</span>
+              <span class="chip">Codex D6</span>
+              <span class="chip agreed">Agreed</span>
+            </span>
+          </div>
+          <h3>"Group by" replaces the folder dropdown</h3>
+          <p>Group by: Folder · Source page · Time spent · Heading · Kind · Date — collapsible sections with counts, so 56 clips become 5-8 headers.</p>
+        </article>
+
+        <article class="card" id="a-3">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Scott Jensen's idea</span>
+              <span class="chip">agy</span>
+            </span>
+          </div>
+          <h3>Time spent as a relevance signal</h3>
+          <div class="block">
+            <p>Sound as a quiet secondary signal, NOT a raw sort key.</p>
+            <p>Nothing records dwell today and every demo clip is unsourced.</p>
+            <p>Record visible-and-focused time with an idle cutoff (~30s), normalise by article length.</p>
+            <p>Sharpest use (agy): use it to pick WHICH 8 clips an AI summary covers instead of blindly the first 8.</p>
+            <p>Show it as "Transit plaza study · 14 min · 9 clips", a quiet visual weight — not seconds badges.</p>
+          </div>
+          <div class="block breaks">
+            <h4>Caveat</h4>
+            <p>quick 8-second lookups are often high value; never silently reorder behind the user's back.</p>
+          </div>
+        </article>
+
+        <article class="card" id="a-7">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Claude D5</span>
+              <span class="chip">Codex P6</span>
+            </span>
+          </div>
+          <h3>Preview without reflowing the list</h3>
+          <div class="block">
+            <p><strong>Desktop:</strong> popover preview + click-to-insert (Claude D5).</p>
+            <p><strong>Phone:</strong> full insert round trip — restore caret, highlight the inserted text, offer Undo (Codex P6).</p>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <section id="phone" aria-labelledby="phone-title">
+      <h2 id="phone-title">PHONE</h2>
+      <div class="cards">
+
+        <article class="card" id="a-4">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Claude P1</span>
+              <span class="chip">Codex P2</span>
+              <span class="chip agreed">Agreed</span>
+              <span class="chip">#1 phone</span>
+            </span>
+          </div>
+          <h3>Bottom sheet instead of the side overlay</h3>
+          <div class="block">
+            <p>The side overlay covers the editor. Use a bottom sheet at three heights (peek ~120px, half, full) so you can write and see clips at once.</p>
+            <p>Codex adds a separate full-screen Scrapbook screen for browsing: "finding research vs using research".</p>
+          </div>
+        </article>
+
+        <article class="card" id="a-5">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Claude P3</span>
+              <span class="chip">Codex P4</span>
+              <span class="chip agreed">Agreed</span>
+            </span>
+          </div>
+          <h3>One sticky search line</h3>
+          <p>One sticky search line at the top of the sheet; everything else in the ⋯ action sheet.</p>
+        </article>
+
+        <article class="card" id="a-6">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Desktop and phone.</span>
+            </span>
+          </div>
+          <h3>Checkboxes only in selection mode</h3>
+          <p>Hide checkboxes until selection mode; sticky bar "3 selected — Insert all · Move to · Summarise · Remove".</p>
+        </article>
+
+      </div>
+      <p class="pointer">Preview without reflowing the list: <a href="#a-7">see A7 (phone half: full insert round trip)</a>.</p>
+    </section>
+
+    <section id="owner" aria-labelledby="owner-title">
+      <h2 id="owner-title">Owner side</h2>
+      <div class="cards">
+
+        <article class="card" id="a-8">
+          <div class="bc-head">
+            <span class="badge">A</span>
+            <span class="chips">
+              <span class="chip">Claude</span>
+            </span>
+          </div>
+          <h3>Airis can't drive the panel</h3>
+          <p>Owner-side gap: her actions are clip/quote/embedSheet/new/open/save/list only; no filter, folder, group, insert, open/close. Add a scrapbook action set.</p>
+        </article>
+
+      </div>
+    </section>
+  </section>
+
+  <section id="grade-bc" aria-labelledby="grade-bc-title">
+    <h2 id="grade-bc-title">Grade B / C</h2>
+    <div class="bc-list">
+
+      <article class="card bc" id="bc-1">
+        <div class="bc-head">
+          <span class="badge">B</span>
+          <span class="chips">
+            <span class="chip">Desktop</span>
+            <span class="chip">Claude D7</span>
+          </span>
+        </div>
+        <p>Resizable panel 240-480px with saved width.</p>
+      </article>
+
+      <article class="card bc" id="bc-2">
+        <div class="bc-head">
+          <span class="badge">B</span>
+          <span class="chips">
+            <span class="chip">Desktop</span>
+            <span class="chip">Claude D8</span>
+          </span>
+        </div>
+        <p>"✓ used" mark on rows + "Hide used" toggle. High-attention-not-yet-used is the writing to-do list.</p>
+      </article>
+
+      <article class="card bc" id="bc-3">
+        <div class="bc-head">
+          <span class="badge">B</span>
+          <span class="chips">
+            <span class="chip">Phone</span>
+            <span class="chip">Codex P3</span>
+          </span>
+        </div>
+        <p>Writer's phone toolbar collapsed from 3 rows to 1.</p>
+      </article>
+
+      <article class="card bc" id="bc-4">
+        <div class="bc-head">
+          <span class="badge">B</span>
+          <span class="chips">
+            <span class="chip">Desktop + phone</span>
+            <span class="chip">Codex</span>
+          </span>
+        </div>
+        <p>Demo data extended with simulated reading times and repeated visits, so the time-spent idea can be compared against plain chronological browsing.</p>
+      </article>
+
+      <article class="card bc" id="bc-5">
+        <div class="bc-head">
+          <span class="badge">C</span>
+          <span class="chips">
+            <span class="chip">Phone</span>
+            <span class="chip">Claude P5</span>
+          </span>
+        </div>
+        <p>Swipe-to-insert and long-press select.</p>
+      </article>
+
+      <article class="card bc" id="bc-6">
+        <div class="bc-head">
+          <span class="badge">C</span>
+          <span class="chips">
+            <span class="chip">Both</span>
+            <span class="chip">Claude P8</span>
+          </span>
+        </div>
+        <p>Clip count badge on the toolbar button.</p>
+      </article>
+
+      <article class="card bc" id="bc-7">
+        <div class="bc-head">
+          <span class="badge">C</span>
+          <span class="chips">
+            <span class="chip">Desktop + phone</span>
+            <span class="chip">Codex P7</span>
+          </span>
+        </div>
+        <p>Group index "Browse by topic — Hotels 10 › Transit 9 ›".</p>
+      </article>
+
+    </div>
+  </section>
+
+  <footer class="page">
+    <p>Nothing here is built yet: this is a graded menu collated from the design reads of the Writer + Scrapbook busy page.</p>
+  </footer>
+
+</main>
+</body>
+</html>

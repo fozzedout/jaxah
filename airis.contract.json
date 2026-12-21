@@ -393,7 +393,7 @@
 
   "tests": {
     "unit": "node --test lib/*.test.mjs   # registry + agent loop + free queue + wiki, no network, no key",
-    "check": "node scripts/check.mjs                              # offline: manifest/contract/files/CSP, plus per-app content checks (sheet engine, example, ideas: static canvass page, 12 Codex + 8 agy + 1 Airis cards)",
+    "check": "node scripts/check.mjs                              # offline: manifest/contract/files/CSP, plus per-app content checks (sheet engine, example, ideas: static canvass page, 12 Codex + 8 agy + 1 Airis cards, scrapbook-ideas: graded A/B/C page with both screenshots)",
     "live": "node scripts/check.mjs --live http://localhost:8788  # also: every legacy URL resolves, /api allowlist refuses the rest",
     "paint": "PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/check-paint.mjs http://localhost:8788  # rendered: phone plane (flat canvas, stage top band, orb above the rocker, rocker rolls the plane and snaps back, Program Manager opens a flat window with hidden .w-title), desktop and touch landscape flat canvas, slope ground and Program Manager drawn (exit 2 = skipped)",
     "benchDev": "PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/check-bench-dev.mjs http://localhost:8788  # rendered: dev files pre-seeded in home/dev never become apps/records; Bench lists them and runs CAS rename/delete; a plain boot leaves airis.installs.v1 byte-identical (exit 2 = skipped)",

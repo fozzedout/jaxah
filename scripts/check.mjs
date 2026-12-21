@@ -138,6 +138,27 @@ for (const e of M.apps) {
   ok(!/\bfetch\s*\(|XMLHttpRequest|postMessage\s*\(/.test(ideas), 'apps/ideas.html is static (no fetch, no bridge calls)');
   ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(ideas), 'apps/ideas.html has no emoji');
 }
+// ── scrapbook-ideas app: graded A/B/C Writer + Scrapbook page with both screenshots (offline, static).
+// 8 grade-A cards (a-1..a-8), 7 B/C items (bc-1..bc-7), desktop/phone/owner sections, no network, no emoji.
+{
+  const sb = exists('apps/scrapbook-ideas.html') ? read('apps/scrapbook-ideas.html') : '';
+  const sbEntry = M.apps.find((a) => a.id === 'scrapbook-ideas');
+  ok(!!sbEntry && sbEntry.url === 'apps/scrapbook-ideas.html' && sbEntry.preinstalled === true, 'manifest scrapbook-ideas entry is preinstalled at apps/scrapbook-ideas.html');
+  ok(!!sbEntry && !(sbEntry.capabilities || []).length, 'manifest scrapbook-ideas entry asks for no capabilities');
+  for (const shot of ['write-scrapbook-busy-desktop-1440x900.png', 'write-scrapbook-busy-phone-390x844.png']) {
+    ok(sb.includes(`/assets/ideas/${shot}`), `apps/scrapbook-ideas.html references /assets/ideas/${shot}`);
+    ok(exists(`assets/ideas/${shot}`), `assets/ideas/${shot} exists`);
+  }
+  const aIds = new Set(sb.match(/\bid=["']a-(\d+)["']/g) || []);
+  ok(aIds.size === 8, `apps/scrapbook-ideas.html has 8 grade-A cards (${aIds.size})`);
+  for (let i = 1; i <= 8; i++) ok(new RegExp(`\\bid=["']a-${i}["']`).test(sb), `apps/scrapbook-ideas.html has grade-A card a-${i}`);
+  const bcIds = new Set(sb.match(/\bid=["']bc-(\d+)["']/g) || []);
+  ok(bcIds.size >= 7, `apps/scrapbook-ideas.html has at least 7 B/C items (${bcIds.size})`);
+  ok(/\bid=["']desktop["']/.test(sb) && /\bid=["']phone["']/.test(sb), 'apps/scrapbook-ideas.html has both desktop and phone sections');
+  ok(sb.includes('about 1.5 of 56 clips'), 'apps/scrapbook-ideas.html states the measured problem (about 1.5 of 56 clips)');
+  ok(!/\bfetch\s*\(|XMLHttpRequest|postMessage\s*\(/.test(sb), 'apps/scrapbook-ideas.html is static (no fetch, no bridge calls)');
+  ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(sb.replace(/✓/g, '')), 'apps/scrapbook-ideas.html has no emoji (✓ allowed)');
+}
 const session = M.apps.find((a) => a.id === 'session');
 ok(session && Array.isArray(session.settings?.presets) && session.settings.presets.length >= 2, 'session has data presets');
 for (const p of session?.settings?.presets || []) {
