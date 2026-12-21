@@ -68,7 +68,7 @@ for (const e of M.apps) {
     ok(inlined === engine, `apps/${name}: inlined sheet engine equals lib/sheet-engine.js`);
   }
 }
-// Scrap folder helpers inlined verbatim: apps/write.html is required to carry the marker block;
+// Scrap folder helpers inlined verbatim: apps/write.html and apps/scrapbook.html are required to carry the marker block;
 // any apps/*.html carrying the begin marker must match lib/scrap-folders.js.
 {
   const source = read('lib/scrap-folders.js').trim();
@@ -76,7 +76,7 @@ for (const e of M.apps) {
   const end = '/* scrap-folders:end */';
   const appDir = path.join(root, 'apps');
   const names = fs.readdirSync(appDir).filter((n) => n.endsWith('.html')).sort();
-  const required = ['write.html'];
+  const required = ['write.html', 'scrapbook.html'];
   for (const r of required) ok(names.includes(r), `apps/${r} exists`);
   for (const name of names) {
     if (required.indexOf(name) === -1) {
@@ -95,18 +95,20 @@ for (const e of M.apps) {
 {
   const begin = '/* scrap-folders:begin (generated from lib/scrap-folders.js by scripts/sync-sheet-engine.mjs; do not edit) */';
   const end = '/* scrap-folders:end */';
-  const html = read('apps/write.html');
-  let stripped = html;
-  for (;;) {
-    const b = stripped.indexOf(begin);
-    if (b < 0) break;
-    const e = stripped.indexOf(end, b + begin.length);
-    stripped = e < 0 ? stripped.slice(0, b) : stripped.slice(0, b) + stripped.slice(e + end.length);
+  for (const name of ['write.html', 'scrapbook.html']) {
+    const html = read('apps/' + name);
+    let stripped = html;
+    for (;;) {
+      const b = stripped.indexOf(begin);
+      if (b < 0) break;
+      const e = stripped.indexOf(end, b + begin.length);
+      stripped = e < 0 ? stripped.slice(0, b) : stripped.slice(0, b) + stripped.slice(e + end.length);
+    }
+    ok(
+      !/\.folder\s*=(?!=)/.test(stripped) && !/delete\s+[\w.$\[\]'"]+\.folder\b/.test(stripped),
+      `apps/${name}: only ScrapFolders.assignHumanFolder writes clip.folder`
+    );
   }
-  ok(
-    !/\.folder\s*=(?!=)/.test(stripped) && !/delete\s+[\w.$\[\]'"]+\.folder\b/.test(stripped),
-    'apps/write.html: only ScrapFolders.assignHumanFolder writes clip.folder'
-  );
 }
 // ── example document app ships the worked example (offline)
 {
@@ -255,6 +257,7 @@ ok(JSON.stringify(wr.durable_objects?.bindings || []) === JSON.stringify([{ name
 ok((wr.migrations || []).some((m) => (m.new_sqlite_classes || []).includes(C.worker.free.className)), 'free queue class has a SQLite migration');
 ok(new RegExp('export \\{ ' + C.worker.free.className + ' \\} from').test(read('worker.js')), 'worker.js exports the free queue class');
 ok(/import contract from '\.\/airis\.contract\.json'/.test(read('worker.js')), 'worker.js reads the contract');
+ok(/<script src="\.\/lib\/dock\.js" defer><\/script>[\s\S]*<script src="\.\/shell\.js" defer><\/script>/.test(idx), 'index.html loads lib/dock.js before shell.js');
 ok(exists('terminal.js') && !/fetch\(|manifest\.json|airis\.contract/.test(read('terminal.js')), 'terminal.js has no network/manifest/contract dependency');
 
 // ── Workers asset limit (25 MiB per file)

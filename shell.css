@@ -313,32 +313,29 @@ button { font: inherit; color: inherit; }
     height: calc((var(--room-h) - 36px) / 2);
     overflow: hidden;
   }
-  /* A sidecar frame overhangs the window's left edge; it is clipped to the document
-     plus (only while the drawer is out) the drawer shape in JS. */
-  .window[data-slope][data-sidecar] { overflow: visible; }
-  .window[data-slope][data-sidecar] > iframe {
-    left: calc(-1 * var(--sidecar-w));
-    width: calc(var(--room-w) - 2px + var(--sidecar-w));
+  /* A docked Scrapbook window: its right edge tucks under the host's left
+     edge, only the outer left corners are rounded, and it slides out from
+     behind the host when shown. */
+  .window[data-dock] {
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+    transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  .window[data-slope][data-sidecar]::after {
-    content: "";
-    position: absolute;
-    left: -1px;
-    top: 34px;
-    bottom: 12px;
-    width: 1px;
-    pointer-events: none;
-    z-index: var(--z-room-top);
-    border-left: 1px solid var(--border-strong);
-    box-shadow: -12px 0 26px 2px rgba(0, 0, 0, .5);
+  .window[data-dock],
+  .window[data-dock].focused,
+  .window[data-dock]:has(> .slope-head.active) {
+    border-color: var(--border-subtle);
+    box-shadow: none;
   }
-  html[data-theme="light"] .window[data-slope][data-sidecar]::after {
-    box-shadow: -10px 0 22px 2px rgba(82, 61, 56, .18);
+  .window[data-slope][data-dock-host] {
+    box-shadow: -18px 10px 36px rgba(0, 0, 0, .42), var(--shadow-elev);
   }
-  .window[data-slope][data-sidecar].focused::after,
-  .window[data-slope][data-sidecar]:has(> .slope-head.active)::after {
-    border-left-color: var(--accent-primary);
+  html[data-theme="light"] .window[data-slope][data-dock-host] {
+    box-shadow: -18px 10px 36px rgba(82, 61, 56, .18), var(--shadow-elev);
   }
+  .window[data-dock] > iframe { border-radius: 0 0 0 var(--radius-md); }
+  .window[data-dock] .slope-head { cursor: default; padding-right: 18px; }
+  .window[data-dock] .slope-head > b { flex: none; }
+  .window[data-dock].dock-tucked { pointer-events: none; }
 
   .slope-mark { display: inline-flex; flex: none; color: var(--accent-gold); }
   .slope-head {

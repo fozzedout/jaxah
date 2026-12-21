@@ -178,6 +178,11 @@
     });
   }
 
+  function publishDocument() {
+    if (!framed) return;
+    call('window.document', { path: currentPath }).catch(function () {});
+  }
+
   // ── shared file store ───────────────────────────────────────────────────
   var storeCache = null;
   function emptyStore() { return { rev: 0, seeded: false, folders: {}, files: {}, launch: null }; }
@@ -233,7 +238,7 @@
   var STORE_CHAIN = Promise.resolve();
   function boot() {
     return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
-      .then(readStore).then(checkLaunch).then(refreshStatus);
+      .then(readStore).then(checkLaunch).then(function () { publishDocument(); refreshStatus(); });
   }
   var lastLaunchAt = 0;
   function onStoreBroadcast() {
@@ -253,11 +258,14 @@
       .then(function () { return openPath(l.path, true); }).then(function () { return true; }, function () { return false; });
   }
   function fileEntry(path, content, existing, now) {
-    return {
+    var entry = {
       path: path, name: basename(path), type: 'text',
       size: byteLength(content), created: existing ? existing.created : now, modified: now,
       content: content
     };
+    if (existing && Object.prototype.hasOwnProperty.call(existing, 'scrapbook')) entry.scrapbook = clone(existing.scrapbook);
+    if (existing && Object.prototype.hasOwnProperty.call(existing, 'smartFolders')) entry.smartFolders = clone(existing.smartFolders);
+    return entry;
   }
 
   // ── editor state ────────────────────────────────────────────────────────
@@ -333,6 +341,7 @@
     editor.value = '';
     delete editor.dataset.loadedModified;
     editor.focus();
+    publishDocument();
     refreshStatus();
   }
   function openPath(path, force) {
@@ -346,6 +355,7 @@
       baseline = String(f.content || '');
       editor.value = baseline;
       editor.dataset.loadedModified = String(f.modified);
+      publishDocument();
       refreshStatus();
       return true;
     });
@@ -363,6 +373,7 @@
       currentPath = path;
       baseline = content;
       editor.dataset.loadedModified = String(storeCache.files[path].modified);
+      publishDocument();
       refreshStatus();
       return { path: path, size: storeCache.files[path].size };
     });
