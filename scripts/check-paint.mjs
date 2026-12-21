@@ -95,8 +95,10 @@ async function phonePlane(page, label, inset) {
     const orb = document.getElementById('presence-orb');
     const ground = document.querySelector('.slope-ground');
     const pm = document.querySelector('[data-slope-id="programs"]');
+    const whisperTop = parseFloat(getComputedStyle(document.getElementById('whisper')).top);
     return {
       innerWidth, innerHeight,
+      whisperTop,
       touchLandscape: matchMedia('(orientation: landscape) and (hover: none) and (pointer: coarse)').matches,
       rockerDisplay: rocker ? getComputedStyle(rocker).display : null,
       rocker: rocker ? rect(rocker) : null,
@@ -120,8 +122,10 @@ async function phonePlane(page, label, inset) {
   ok(layout.orb && layout.orb.bottom <= layout.rocker.top + 0.5, `${label}: #presence-orb sits above the rocker, clear of the bottom inset (${layout.orb?.bottom} <= ${layout.rocker?.top})`);
   ok(layout.orb && layout.orb.width >= 44 && layout.orb.height >= 44, `${label}: #presence-orb hit target is >= 44px (${layout.orb?.width}x${layout.orb?.height})`);
   ok(layout.orb && layout.orb.left >= 0 && layout.orb.right <= layout.innerWidth + 0.5, `${label}: #presence-orb stays inside the screen (${layout.orb?.left}..${layout.orb?.right})`);
-  const stageFloor = (layout.touchLandscape ? Math.max(20, inset) : inset) + 44;
-  ok(layout.stage && Math.abs(layout.stage.top - stageFloor) <= 0.5, `${label}: #stage starts below the 44px top band (${layout.stage?.top} vs ${stageFloor})`);
+  const topInset = layout.touchLandscape ? Math.max(20, inset) : inset;
+  const stageFloor = topInset;
+  ok(layout.stage && Math.abs(layout.stage.top - stageFloor) <= 0.5, `${label}: #stage starts at the top safe area with no top band (${layout.stage?.top} vs ${stageFloor})`);
+  ok(layout.whisperTop >= topInset, `${label}: #whisper sits below the top safe area (${layout.whisperTop} >= ${topInset})`);
   ok(layout.groundVisible && layout.ground.width > layout.innerWidth, `${label}: slope ground is wider than the screen (${layout.ground?.width} > ${layout.innerWidth})`);
   ok(layout.pmVisible && layout.pmSlope === 'flat' && layout.pm.left >= 0 && layout.pm.right <= layout.innerWidth, `${label}: Program Manager is visible on the flat inside the screen: ${JSON.stringify({ slope: layout.pmSlope, ...layout.pm })}`);
 

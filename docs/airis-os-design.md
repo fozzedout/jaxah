@@ -135,7 +135,7 @@ the top corner row.
 | | Desktop (≥768px) | Phone (<768px) |
 |---|---|---|
 | Metaphor | The pet focus-slope plane: a flat middle half, windows drawn smaller on the outer slopes, edge icons; Program Manager is the launcher | The same pet focus-slope plane seen through a screen-wide window: `lib/slope.js` `phonePlane(screenW, height)` makes the flat the screen width and each slope 3/4 screen, with `PEEK` px of each slope showing at rest |
-| App area | The whole viewport; the orb summon sits low bottom-right, Program Manager is the launcher and only edge icons go in the top-right | The stage between the reserved (now empty) 44px top band and the bottom rocker; `phoneFocus` keeps one window on the flat filling it, the others go down the slopes and are reached by rolling the rocker and tapping them |
+| App area | The whole viewport; the orb summon sits low bottom-right, Program Manager is the launcher and only edge icons go in the top-right | The stage between the top safe-area inset and the bottom rocker; `phoneFocus` keeps one window on the flat filling it, the others go down the slopes and are reached by rolling the rocker and tapping them |
 | Summon widget | Orb low bottom-right | Orb fixed bottom-right just above the rocker, 44px hit target; there is no dock |
 | Summon | `⌘K` / `Ctrl+K`, centred palette, 8 app results | Same orb or shortcut, bottom-sheet palette, 5 app results |
 | Terminal | Independent full-pane text input and replies | Same terminal, touch Send control |
@@ -155,16 +155,16 @@ view at `ROLL_SPEED`, with a detent at centre; snap-back never runs while a
 carry/resize or rocker drag is in progress (`snapBackDue`). Program Manager
 is the launcher and always in the plane. The phone refuses half, tile,
 maximise, full (their head buttons are hidden) and edge resizing. There is
-no status bar, home tiles, dock or app sheets. There is no corner row: the
-44px top band below the top inset stays reserved in the stage geometry but is
-empty. The orb is the only presence and summon widget, fixed bottom-right just
+no status bar, home tiles, dock or app sheets. There is no corner row and no
+top band: the stage starts at the top safe-area inset. The orb is the only
+presence and summon widget, fixed bottom-right just
 above the rocker and its safe-area inset on phone (low bottom-right on
 desktop). Program Manager has a fixed shell-owned Control Panel folder at the
 top level holding settings — Trail (toggles the trail panel) and Theme.
 When a carry ends off centre the view springs back after the hold.
 Desktop (≥768px) is unchanged; in phone touch landscape the stage top uses the
-`max(20px, env(safe-area-inset-top))` floor plus the 44px top band. In touch
-landscape at ≥768px (an iPhone on its side) `#stage` keeps that top floor but
+`max(20px, env(safe-area-inset-top))` floor. In touch landscape at ≥768px (an
+iPhone on its side) `#stage` keeps that top floor but
 is full-bleed left, right and bottom; `#windows` and the
 `.slope-ground` box are inset by the left, right and bottom safe areas so no
 window sits under the notch or home indicator, and the ground overflows its

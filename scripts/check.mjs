@@ -384,7 +384,9 @@ ok(/(?:^|;)\s*touch-action\s*:\s*pan-y\s*(?:;|$)/.test(stageRule), 'phone #stage
 const insetDecl = stageRule.match(/(?:^|;)\s*inset\s*:\s*([^;]*)/)?.[1] || '';
 const topDecl = stageRule.match(/(?:^|;)\s*top\s*:\s*([^;]*)/)?.[1] || '';
 const bottomDecl = stageRule.match(/(?:^|;)\s*bottom\s*:\s*([^;]*)/)?.[1] || '';
-ok(/calc\(\s*44px\s*\+\s*env\(\s*safe-area-inset-top\s*\)\s*\)/.test(topDecl || insetDecl) && /calc\(\s*56px\s*\+\s*env\(\s*safe-area-inset-bottom\s*\)\s*\)/.test(bottomDecl || insetDecl), 'phone #stage clears the top band and rocker with the insets');
+ok(/^\s*env\(\s*safe-area-inset-top\s*\)(?=\s|$)/.test(topDecl || insetDecl) && /calc\(\s*56px\s*\+\s*env\(\s*safe-area-inset-bottom\s*\)\s*\)/.test(bottomDecl || insetDecl), 'phone #stage starts at the top inset (no top band) and clears the rocker');
+const bandRule = rules(css).find((r) => /44px\s*\+/.test(r.body) && /(?:safe-area-inset-top|max\(\s*20px\s*,\s*env\(\s*safe-area-inset-top\s*\))/.test(r.body));
+ok(!bandRule, `no shell.css rule keeps a 44px top band${bandRule ? ': ' + bandRule.sel : ''}`);
 const groundRule = phoneRule('.slope-ground') || '';
 ok(/transform\s*:[^;]*translateX\([^;]*var\(--pan\)/.test(groundRule), 'phone .slope-ground follows --pan in translateX');
 const phoneDisplayNone = rules(phoneBlock)
