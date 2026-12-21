@@ -81,6 +81,8 @@
     font: 15px/1.65 Georgia, "Times New Roman", serif; outline: none;
   }
   #editor:focus { border-color: var(--accent); }
+  ::highlight(airis-origin) { background-color: rgba(240,194,122,.45); }
+  ::highlight(airis-origin-active) { background-color: rgba(255,107,90,.55); }
   #editor h1 { font-size: 26px; margin: .4em 0 .45em; }
   #editor h2 { font-size: 20px; margin: .6em 0 .4em; }
   #editor h3 { font-size: 17px; margin: .7em 0 .35em; }
@@ -316,6 +318,9 @@
   #scrapClose { display: none; }
   html.dock-mode #scrap { display: none !important; }
   html.dock-mode #scrapToggle, html.dock-mode .toolbar .sep:has(+ #scrapToggle) { display: none; }
+  @media (min-width: 768px) {
+    #scrap, #scrapToggle, .toolbar .sep:has(+ #scrapToggle) { display: none !important; }
+  }
   @media (max-width: 600px) {
     #scrap {
       position: fixed; top: 0; bottom: 0; right: 0; left: auto; width: min(320px, 88vw);
@@ -2011,11 +2016,376 @@
 /* scrap-folders:end */
 </script>
 <script>
+/* airis-drag:begin (generated from lib/airis-drag.js by scripts/sync-sheet-engine.mjs; do not edit) */
+/* AirisDrag: shell-carried drag for Airis OS apps.
+   No bridge knowledge of its own: the app passes { call, framed }. */
+(function (root) {
+  'use strict';
+
+  function noop() {}
+  function cleanTypes(types) {
+    if (!Array.isArray(types)) return [];
+    var seen = {}, out = [];
+    for (var i = 0; i < types.length; i++) {
+      var t = types[i];
+      if (typeof t === 'string' && t && !seen[t]) { seen[t] = true; out.push(t); }
+    }
+    return out;
+  }
+  function cleanData(data) {
+    var out = {};
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+    Object.keys(data).forEach(function (k) {
+      if (typeof k === 'string' && k && typeof data[k] === 'string') out[k] = data[k];
+    });
+    return out;
+  }
+
+  function create(opts) {
+    opts = opts || {};
+    var call = typeof opts.call === 'function' ? opts.call : function () { return Promise.reject(new Error('no bridge')); };
+    var framed = !!opts.framed;
+    var handlers = {};
+    var active = null;
+    var lastPointer = { x: 0, y: 0 };
+    var clickSuppressHandler = null, clickSuppressUntil = 0, clickSuppressTimer = 0;
+
+    function trackPointer(ev) {
+      if (!ev) return;
+      if (typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
+        lastPointer.x = ev.clientX;
+        lastPointer.y = ev.clientY;
+      }
+    }
+    try {
+      document.addEventListener('pointerdown', trackPointer, true);
+      document.addEventListener('pointermove', trackPointer, true);
+    } catch (e) {}
+
+    function removeClickSuppress() {
+      if (clickSuppressHandler) {
+        try { window.removeEventListener('click', clickSuppressHandler, true); } catch (e) {}
+        clickSuppressHandler = null;
+      }
+      clearTimeout(clickSuppressTimer);
+      clickSuppressTimer = 0;
+    }
+    function installClickSuppress() {
+      if (!framed) return;
+      clickSuppressUntil = Date.now() + 700;
+      if (!clickSuppressHandler) {
+        clickSuppressHandler = function (ev) {
+          if (Date.now() <= clickSuppressUntil) {
+            if (ev.preventDefault) ev.preventDefault();
+            if (ev.stopPropagation) ev.stopPropagation();
+            if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+          }
+          removeClickSuppress();
+        };
+        try { window.addEventListener('click', clickSuppressHandler, true); } catch (e) {}
+      }
+      clearTimeout(clickSuppressTimer);
+      clickSuppressTimer = setTimeout(removeClickSuppress, 900);
+    }
+
+    function eventPoint(ev) {
+      if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number' &&
+          (ev.clientX !== 0 || ev.clientY !== 0)) {
+        return { x: ev.clientX, y: ev.clientY };
+      }
+      return { x: lastPointer.x, y: lastPointer.y };
+    }
+
+    function cleanupSource(drag) {
+      if (!drag) return;
+      if (drag.raf) {
+        try { cancelAnimationFrame(drag.raf); } catch (e) {}
+        drag.raf = 0;
+      }
+      if (drag.listenersAttached) {
+        drag.listenersAttached = false;
+        try { window.removeEventListener('pointermove', drag.onMove, true); } catch (e2) {}
+        try { window.removeEventListener('pointerup', drag.onUp, true); } catch (e3) {}
+        try { window.removeEventListener('pointercancel', drag.onCancel, true); } catch (e4) {}
+        try { window.removeEventListener('keydown', drag.onKey, true); } catch (e5) {}
+      }
+      if (drag.onCleanup) {
+        var fn = drag.onCleanup;
+        drag.onCleanup = null;
+        try { fn(); } catch (e6) {}
+      }
+    }
+
+    function startDrag(made, point) {
+      if (!framed || active) return null;
+      if (!made || typeof made !== 'object') return null;
+      var data = cleanData(made.data);
+      var types = Object.keys(data);
+      if (!types.length) return null;
+      var pt = {
+        x: point && typeof point.x === 'number' && isFinite(point.x) ? point.x : lastPointer.x,
+        y: point && typeof point.y === 'number' && isFinite(point.y) ? point.y : lastPointer.y
+      };
+      var drag = {
+        data: data,
+        label: String(made.label == null ? '' : made.label),
+        types: types,
+        ready: false,
+        ended: false,
+        pendingPoint: null,
+        pendingEnd: null,
+        raf: 0,
+        latest: { x: pt.x, y: pt.y },
+        listenersAttached: false,
+        onCleanup: null
+      };
+      active = drag;
+
+      drag.onMove = function (ev) {
+        if (active !== drag || drag.ended) return;
+        if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return;
+        drag.latest = { x: ev.clientX, y: ev.clientY };
+        if (!drag.ready) { drag.pendingPoint = { x: ev.clientX, y: ev.clientY }; return; }
+        if (drag.raf) return;
+        try {
+          drag.raf = requestAnimationFrame(function () {
+            drag.raf = 0;
+            if (active !== drag || drag.ended || !drag.latest) return;
+            call('drag.move', { x: drag.latest.x, y: drag.latest.y }).catch(noop);
+          });
+        } catch (e) {
+          call('drag.move', { x: drag.latest.x, y: drag.latest.y }).catch(noop);
+        }
+      };
+      drag.onUp = function (ev) {
+        if (active !== drag || drag.ended) return;
+        if (ev && ev.pointerType === 'mouse' && ev.button !== 0) return;
+        finishSourceDrag(drag, true,
+          ev && typeof ev.clientX === 'number' ? ev.clientX : drag.latest.x,
+          ev && typeof ev.clientY === 'number' ? ev.clientY : drag.latest.y);
+      };
+      drag.onCancel = function () {
+        if (active !== drag || drag.ended) return;
+        finishSourceDrag(drag, false, drag.latest.x, drag.latest.y);
+      };
+      drag.onKey = function (ev) {
+        if (!ev || active !== drag || drag.ended) return;
+        if (ev.key === 'Escape') {
+          if (ev.preventDefault) ev.preventDefault();
+          finishSourceDrag(drag, false, drag.latest.x, drag.latest.y);
+        }
+      };
+      drag.listenersAttached = true;
+      try {
+        window.addEventListener('pointermove', drag.onMove, true);
+        window.addEventListener('pointerup', drag.onUp, true);
+        window.addEventListener('pointercancel', drag.onCancel, true);
+        window.addEventListener('keydown', drag.onKey, true);
+      } catch (e) {}
+
+      var p;
+      try {
+        p = call('drag.start', { data: data, label: drag.label, x: pt.x, y: pt.y });
+      } catch (err) {
+        p = Promise.reject(err);
+      }
+      Promise.resolve(p).then(function (ok) {
+        if (ok === false) throw new Error('refused');
+        if (active !== drag) return;
+        drag.ready = true;
+        if (drag.pendingPoint) {
+          var q = drag.pendingPoint;
+          drag.pendingPoint = null;
+          call('drag.move', { x: q.x, y: q.y }).catch(noop);
+        }
+        if (drag.pendingEnd) {
+          var end = drag.pendingEnd;
+          drag.pendingEnd = null;
+          call('drag.end', { x: end.x, y: end.y, drop: !!end.drop }).catch(noop);
+          cleanupSource(drag);
+          if (active === drag) active = null;
+        } else if (drag.ended) {
+          cleanupSource(drag);
+          if (active === drag) active = null;
+        }
+      }).catch(function () {
+        if (active === drag) {
+          cleanupSource(drag);
+          active = null;
+        }
+      });
+      return drag;
+    }
+
+    function finishSourceDrag(drag, drop, x, y) {
+      if (!drag || drag.ended) return;
+      drag.ended = true;
+      if (drop) installClickSuppress();
+      cleanupSource(drag);
+      if (!drag.ready) {
+        drag.pendingEnd = { x: x, y: y, drop: !!drop };
+        return;
+      }
+      call('drag.end', { x: x, y: y, drop: !!drop }).catch(noop);
+      if (active === drag) active = null;
+    }
+
+    function accept(types) {
+      if (!framed) return Promise.resolve(false);
+      var list = cleanTypes(types);
+      try {
+        return Promise.resolve(call('drag.accept', { types: list })).catch(noop);
+      } catch (e) {
+        return Promise.resolve(false);
+      }
+    }
+
+    function fromPointer(ev, el, make) {
+      if (!framed || active) return;
+      if (!ev || ev.button !== 0) return;
+      if (!el) return;
+      var target = ev.target;
+      if (target && target !== el && target.closest) {
+        var skip = target.closest('input,button,select,textarea,a');
+        if (skip && skip !== el) return;
+      }
+      var startX = ev.clientX, startY = ev.clientY;
+      var done = false;
+      var body = document.body;
+      var prevBody = body ? { us: body.style.userSelect, wus: body.style.webkitUserSelect } : null;
+      var prevEl = el.style ? { us: el.style.userSelect, wus: el.style.webkitUserSelect } : null;
+      var restored = false;
+      function restoreSelect() {
+        if (restored) return;
+        restored = true;
+        if (body && prevBody) {
+          body.style.userSelect = prevBody.us || '';
+          body.style.webkitUserSelect = prevBody.wus || '';
+        }
+        if (el.style && prevEl) {
+          el.style.userSelect = prevEl.us || '';
+          el.style.webkitUserSelect = prevEl.wus || '';
+        }
+      }
+      if (body) {
+        try { body.style.userSelect = 'none'; body.style.webkitUserSelect = 'none'; } catch (e) {}
+      }
+      if (el.style) {
+        try { el.style.userSelect = 'none'; el.style.webkitUserSelect = 'none'; } catch (e2) {}
+      }
+      function cleanupPending(restore) {
+        if (done) return;
+        done = true;
+        try { window.removeEventListener('pointermove', onMove, true); } catch (e3) {}
+        try { window.removeEventListener('pointerup', onUp, true); } catch (e4) {}
+        try { window.removeEventListener('pointercancel', onCancel, true); } catch (e5) {}
+        if (restore !== false) restoreSelect();
+      }
+      function onMove(e) {
+        if (done) return;
+        if (active) { cleanupPending(); return; }
+        var dx = e.clientX - startX, dy = e.clientY - startY;
+        if (dx * dx + dy * dy < 25) return;
+        var made = null;
+        try { made = make ? make() : null; } catch (err) { made = null; }
+        if (!made || !made.data) { cleanupPending(); return; }
+        try {
+          var sel = window.getSelection();
+          if (sel && sel.removeAllRanges) sel.removeAllRanges();
+        } catch (e6) {}
+        var drag = startDrag(made, { x: e.clientX, y: e.clientY });
+        if (drag) {
+          installClickSuppress();
+          drag.onCleanup = restoreSelect;
+          cleanupPending(false);
+        } else {
+          cleanupPending();
+        }
+      }
+      function onUp() { cleanupPending(); }
+      function onCancel() { cleanupPending(); }
+      try {
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onCancel, true);
+      } catch (e7) {}
+    }
+
+    function fromNative(ev, make) {
+      if (!framed || active) return;
+      var made = null;
+      try { made = make ? make() : null; } catch (e) { made = null; }
+      if (!made || !made.data) return;
+      if (ev && ev.preventDefault) ev.preventDefault();
+      startDrag(made, eventPoint(ev));
+    }
+
+    function handle(msg) {
+      if (!msg || typeof msg !== 'object') return false;
+      if (msg.event && msg.event !== 'drag') return false;
+      var phase = msg.phase;
+      if (!phase) return false;
+      if (phase === 'over') {
+        if (handlers.over) handlers.over(msg.x, msg.y, cleanTypes(msg.types));
+        return true;
+      }
+      if (phase === 'leave') {
+        if (handlers.leave) handlers.leave();
+        return true;
+      }
+      if (phase === 'drop') {
+        if (active) {
+          var cur = active;
+          cur.ended = true;
+          cleanupSource(cur);
+          active = null;
+        }
+        var data = cleanData(msg.data);
+        var get = function (mime) {
+          return typeof data[mime] === 'string' ? data[mime] : '';
+        };
+        var meta = { from: msg.from == null ? '' : msg.from, self: !!msg.self };
+        if (handlers.drop) handlers.drop(msg.x, msg.y, get, cleanTypes(msg.types), meta);
+        return true;
+      }
+      if (phase === 'end') {
+        if (active) {
+          var d = active;
+          d.ended = true;
+          cleanupSource(d);
+          active = null;
+        }
+        if (handlers.end) handlers.end(!!msg.dropped);
+        return true;
+      }
+      return false;
+    }
+
+    function on(h) {
+      handlers = h && typeof h === 'object' ? h : {};
+    }
+
+    return {
+      accept: accept,
+      fromPointer: fromPointer,
+      fromNative: fromNative,
+      handle: handle,
+      on: on
+    };
+  }
+
+  root.AirisDrag = { create: create };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* airis-drag:end */
+</script>
+<script>
 (function () {
   "use strict";
   var APP_ID = 'write';
   var framed = window.parent !== window;
   var seq = 0, pending = {};
+  var airisDrag = null;
+  var dragSel = null;
   function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
@@ -2024,6 +2394,7 @@
     if (d.event === 'act') { handleAct(d); return; }
     if (d.event === 'files') { onStoreBroadcast(); return; }
     if (d.event === 'dock') { applyDockEvent(d); return; }
+    if (d.event === 'drag') { if (airisDrag && airisDrag.handle(d)) return; }
     var p = pending[d.re]; if (!p) return;
     if (typeof d.chunk === 'string') { p.text += d.chunk; return; }
     delete pending[d.re]; clearTimeout(p.timer);
@@ -2111,11 +2482,26 @@
   }
   var STORE_CHAIN = Promise.resolve();
   function boot() {
+    var helloDoc = null;
     return call('hello', {}, 4000).then(function (v) {
       if (v && v.theme) setTheme(v.theme);
+      if (v && typeof v.document === 'string' && v.document) helloDoc = v.document;
     }).catch(function () {})
-      .then(readStore).then(checkLaunch).then(function () { renderSheetEmbeds(); }).then(function () {
-        publishDocument();
+      .then(readStore)
+      .then(function () {
+        var l = storeCache && storeCache.launch;
+        var pendingLaunch = !!(l && l.app === APP_ID && l.at > lastLaunchAt);
+        return checkLaunch().then(function (launched) {
+          if (launched) return true;
+          if (!pendingLaunch && helloDoc) {
+            return openPath(helloDoc, true).then(function () { return true; }, function () { return false; });
+          }
+          return false;
+        });
+      })
+      .then(function (opened) {
+        renderSheetEmbeds();
+        if (!opened) publishDocument();
         return refreshStatus();
       });
   }
@@ -2136,12 +2522,20 @@
     return transact(function (s) { if (s.launch && s.launch.at === l.at) s.launch = null; })
       .then(function () { return openPath(l.path, true); }).then(function () { return true; }, function () { return false; });
   }
-  function fileEntry(path, content, existing, now, scrapbook, smartFolders) {
-    return {
-      path: path, name: basename(path), type: 'write',
-      size: byteLength(content), created: existing ? existing.created : now, modified: now,
-      content: content, scrapbook: clone(scrapbook || []), smartFolders: clone(smartFolders || [])
-    };
+  function fileEntry(path, content, existing, now, scrapbook, smartFolders, carry) {
+    var entry = {};
+    if (carry && typeof carry === 'object') {
+      Object.keys(carry).forEach(function (k) { entry[k] = clone(carry[k]); });
+    }
+    if (existing && typeof existing === 'object') {
+      Object.keys(existing).forEach(function (k) { entry[k] = clone(existing[k]); });
+    }
+    entry.path = path; entry.name = basename(path); entry.type = 'write';
+    entry.size = byteLength(content); entry.created = existing && existing.created !== undefined ? existing.created : now; entry.modified = now;
+    entry.content = content;
+    entry.scrapbook = clone(scrapbook || []);
+    entry.smartFolders = clone(smartFolders || []);
+    return entry;
   }
 
   // ── editor ──────────────────────────────────────────────────────────────
@@ -2189,6 +2583,7 @@
   var expandedIds = {};
   var folderCollapsed = {};
   var lastCaretRange = null;
+  var caretPlaced = false;
   var lastSelText = '';
   var selectedClipIds = {};
   var aiFilter = null;
@@ -2313,6 +2708,7 @@
     countLabel.textContent = wordCount() + ' words';
     updateTableStripVisibility();
     publish();
+    if (revealItems && revealItems.length) scheduleReveal();
   }
   function closeDialog() { overlay.hidden = true; dlgBody.replaceChildren(); dlgActions.replaceChildren(); }
   function openDialog(title, build, actions) {
@@ -2374,12 +2770,13 @@
     closeSheetCellEditor();
     currentPath = null; baseline = emptyDocHtml();
     editor.innerHTML = '<p><br></p>';
-    scrap = []; smart = []; expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; lastSelText = '';
+    scrap = []; smart = []; expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; caretPlaced = false; lastSelText = '';
     if (scrapFilter) scrapFilter.value = '';
     resetAiState();
+    resetReveal();
     renderScrap();
     publishDocument();
-    publishSelection();
+    resetPublishedSelection();
     editor.focus(); refreshStatus();
   }
   function openPath(path, force) {
@@ -2396,12 +2793,14 @@
       scrap = Array.isArray(f.scrapbook) ? clone(f.scrapbook) : [];
       smart = SF.normalizeSmart(f.smartFolders, scrap);
       SF.fillLocal(smart, scrap);
-      expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; lastSelText = '';
+      expandedIds = {}; folderCollapsed = {}; lastCaretRange = null; caretPlaced = false; lastSelText = '';
       scrapFilter.value = '';
       resetAiState();
+      resetReveal();
       renderSheetEmbeds();
       renderScrap();
       publishDocument();
+      resetPublishedSelection();
       refreshStatus();
       return true;
     });
@@ -2414,14 +2813,24 @@
       return transact(function (s) {
         ensureParents(s, path);
         var now = Date.now();
+        var oldPath = currentPath;
+        var samePath = oldPath === path;
+        var oldRec = oldPath && s.files[oldPath];
         var prev = s.files[path];
-        // Never clobber a Scrapbook edited live by the Scrapbook window:
-        // keep the document record's scrapbook and smartFolders as stored.
         var keepScrap = prev && Object.prototype.hasOwnProperty.call(prev, 'scrapbook');
         var keepSmart = prev && Object.prototype.hasOwnProperty.call(prev, 'smartFolders');
-        s.files[path] = fileEntry(path, html, prev, now,
-          keepScrap ? prev.scrapbook : scrap,
-          keepSmart ? prev.smartFolders : smart);
+        var scrapVal, smartVal, carry = null;
+        if (samePath) {
+          scrapVal = keepScrap ? prev.scrapbook : scrap;
+          smartVal = keepSmart ? prev.smartFolders : smart;
+        } else {
+          var oldHasScrap = oldRec && Object.prototype.hasOwnProperty.call(oldRec, 'scrapbook');
+          var oldHasSmart = oldRec && Object.prototype.hasOwnProperty.call(oldRec, 'smartFolders');
+          scrapVal = oldHasScrap ? oldRec.scrapbook : (keepScrap ? prev.scrapbook : scrap);
+          smartVal = oldHasSmart ? oldRec.smartFolders : (keepSmart ? prev.smartFolders : smart);
+          carry = oldRec || null;
+        }
+        s.files[path] = fileEntry(path, html, prev, now, scrapVal, smartVal, carry);
         if (s.folders[dirname(path)]) s.folders[dirname(path)].modified = now;
       });
     }).then(function () {
@@ -2499,6 +2908,42 @@
     for (var k = 0; k < blocks.length; k++) blocks[k].appendChild(document.createTextNode(' '));
     return div.textContent;
   }
+  function collapseWs(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+  function headingForNode(node) {
+    var headingText = '';
+    var headings = editor.querySelectorAll('h1,h2,h3');
+    for (var i = 0; i < headings.length; i++) {
+      var h = headings[i];
+      if (h.contains(node) || (h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+        headingText = (h.textContent || '');
+      }
+    }
+    return headingText;
+  }
+  function rangeContext(range, atEnd) {
+    var r1 = document.createRange();
+    r1.selectNodeContents(editor);
+    r1.setEnd(range.startContainer, range.startOffset);
+    var r2 = document.createRange();
+    r2.selectNodeContents(editor);
+    if (atEnd) r2.setStart(range.endContainer, range.endOffset);
+    else r2.setStart(range.startContainer, range.startOffset);
+    return {
+      heading: headingForNode(range.startContainer),
+      before: rangeText(r1),
+      after: rangeText(r2)
+    };
+  }
+  function selectionRef(range) {
+    var ctx = rangeContext(range, true);
+    return {
+      target: 'editor',
+      path: currentPath,
+      before: collapseWs(ctx.before).slice(-60),
+      after: collapseWs(ctx.after).slice(0, 60),
+      heading: collapseWs(ctx.heading)
+    };
+  }
   function clipContext() {
     try {
       var range = null;
@@ -2506,24 +2951,8 @@
       if (sel && sel.rangeCount) range = sel.getRangeAt(0);
       else if (lastCaretRange && editor.contains(lastCaretRange.startContainer) && editor.contains(lastCaretRange.endContainer)) range = lastCaretRange;
       if (!range) return null;
-      var node = range.startContainer;
-      var headingText = '';
-      var headings = editor.querySelectorAll('h1,h2,h3');
-      for (var i = 0; i < headings.length; i++) {
-        var h = headings[i];
-        if (h.contains(node) || (h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-          headingText = (h.textContent || '');
-        }
-      }
-      var r1 = document.createRange();
-      r1.selectNodeContents(editor);
-      r1.setEnd(range.startContainer, range.startOffset);
-      var before = rangeText(r1).slice(-600);
-      var r2 = document.createRange();
-      r2.selectNodeContents(editor);
-      r2.setStart(range.startContainer, range.startOffset);
-      var after = rangeText(r2).slice(0, 600);
-      return SF.makeContext(headingText, before, after);
+      var ctx = rangeContext(range, false);
+      return SF.makeContext(ctx.heading, ctx.before.slice(-600), ctx.after.slice(0, 600));
     } catch (e) { return null; }
   }
   function makeClip(text, kind, cite, context) {
@@ -3558,42 +3987,214 @@
     if (!editor.contains(r.startContainer) || !editor.contains(r.endContainer)) return null;
     return sel;
   }
-  var lastSelPublished = '';
+  var lastSelectionPublished = '';
+  function publishSelectionPayload(ref, text) {
+    if (!framed) return;
+    var payload = { ref: ref, text: text === undefined ? undefined : String(text).slice(0, 2000) };
+    var json = JSON.stringify(payload);
+    if (json === lastSelectionPublished) return;
+    lastSelectionPublished = json;
+    call('app.selection', payload).catch(function () {});
+  }
+  function resetPublishedSelection() {
+    lastSelectionPublished = '';
+    if (!framed) return;
+    var ref = { target: 'editor', path: currentPath, before: '', after: '', heading: '' };
+    lastSelectionPublished = JSON.stringify({ ref: ref, text: undefined });
+    call('app.selection', { ref: ref, text: undefined }).catch(function () {});
+  }
   function publishSelection() {
     if (!framed) return;
     var sel = selectionInsideEditor();
-    var text = sel ? sel.toString() : '';
-    if (text.length > 2000) text = text.slice(0, 2000);
-    if (text === lastSelPublished) return;
-    lastSelPublished = text;
-    call('app.selection', { ref: 'editor', text: text || undefined }).catch(function () {});
+    if (!sel || !sel.rangeCount) return;
+    var range = sel.getRangeAt(0);
+    var text = sel.toString();
+    publishSelectionPayload(selectionRef(range), text ? text : undefined);
   }
-  function captureCaret() {
+  function captureCaret(force) {
     updateTableStripVisibility();
     var sel = selectionInsideEditor();
-    if (sel) {
-      lastCaretRange = sel.getRangeAt(0).cloneRange();
+    if (sel && sel.rangeCount) {
+      var range = sel.getRangeAt(0);
+      if (force || caretPlaced || lastCaretRange) lastCaretRange = range.cloneRange();
       var txt = sel.toString();
       if (txt) lastSelText = txt;
+      publishSelectionPayload(selectionRef(range), txt ? txt : undefined);
     }
-    publishSelection();
+  }
+  var revealItems = [];
+  var revealActive = null;
+  var revealTimer = 0;
+  function resetReveal() {
+    revealItems = [];
+    revealActive = null;
+    clearTimeout(revealTimer);
+    revealTimer = 0;
+    clearRevealHighlights();
+  }
+  function clearRevealHighlights() {
+    try {
+      if (window.CSS && CSS.highlights) {
+        CSS.highlights.delete('airis-origin');
+        CSS.highlights.delete('airis-origin-active');
+      }
+    } catch (e) {}
+  }
+  function buildEditorTextIndex() {
+    var text = '', map = [];
+    function addSpace(node, offset) {
+      if (text && text.charAt(text.length - 1) !== ' ') {
+        text += ' ';
+        map.push({ node: node, offset: offset });
+      }
+    }
+    function walk(node) {
+      if (node.nodeType === 3) {
+        var s = node.nodeValue || '';
+        for (var i = 0; i < s.length; i++) {
+          var ch = s.charAt(i);
+          if (/\s/.test(ch)) addSpace(node, i);
+          else { text += ch; map.push({ node: node, offset: i }); }
+        }
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      var tag = node.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style') return;
+      if (tag === 'br') { addSpace(node, 0); return; }
+      var block = /^(p|div|li|ul|ol|h1|h2|h3|h4|h5|h6|blockquote|aside|figure|figcaption|table|tbody|thead|tfoot|tr|td|th|pre|section|article|header|footer|hr)$/.test(tag);
+      if (block) addSpace(node, 0);
+      for (var c = node.firstChild; c; c = c.nextSibling) walk(c);
+      if (block) addSpace(node, node.childNodes.length);
+    }
+    walk(editor);
+    return { text: text, map: map };
+  }
+  function commonPrefixLen(a, b) {
+    var n = Math.min(a.length, b.length), i = 0;
+    while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+    return i;
+  }
+  function commonSuffixLen(a, b) {
+    var n = Math.min(a.length, b.length), i = 0;
+    while (i < n && a.charCodeAt(a.length - 1 - i) === b.charCodeAt(b.length - 1 - i)) i++;
+    return i;
+  }
+  function rangeFromTextMap(map, start, end) {
+    if (start < 0 || end <= start || end > map.length) return null;
+    var a = map[start], b = map[end - 1];
+    if (!a || !b || !a.node || !b.node) return null;
+    try {
+      var r = document.createRange();
+      r.setStart(a.node, a.offset);
+      r.setEnd(b.node, b.offset + 1);
+      return r;
+    } catch (e) { return null; }
+  }
+  function matchRevealItems(items) {
+    var index = buildEditorTextIndex();
+    var text = index.text, map = index.map;
+    var found = [], missing = [], ranges = {};
+    items.forEach(function (item) {
+      var id = item && item.id != null ? String(item.id) : '';
+      var q = collapseWs(item && item.quote);
+      if (!id || !q) { if (id) missing.push(item.id); return; }
+      var beforeWanted = collapseWs(item.before);
+      var afterWanted = collapseWs(item.after);
+      var best = -1, bestScore = -1;
+      var from = 0;
+      while (from <= text.length - q.length) {
+        var idx = text.indexOf(q, from);
+        if (idx === -1) break;
+        var score = 0;
+        if (beforeWanted) {
+          var bHave = text.slice(Math.max(0, idx - beforeWanted.length), idx);
+          score += commonSuffixLen(bHave, beforeWanted);
+        }
+        if (afterWanted) {
+          var aHave = text.slice(idx + q.length, idx + q.length + afterWanted.length);
+          score += commonPrefixLen(aHave, afterWanted);
+        }
+        if (score > bestScore) { bestScore = score; best = idx; }
+        from = idx + 1;
+      }
+      if (best === -1) { missing.push(item.id); return; }
+      var range = rangeFromTextMap(map, best, best + q.length);
+      if (!range) { missing.push(item.id); return; }
+      ranges[id] = range;
+      found.push(item.id);
+    });
+    return { found: found, missing: missing, ranges: ranges };
+  }
+  function scrollRangeIntoSheet(range) {
+    var sheet = editor.parentNode;
+    if (!sheet || !sheet.getBoundingClientRect) return;
+    try {
+      var rects = range.getClientRects();
+      var rect = rects && rects.length ? rects[0] : range.getBoundingClientRect();
+      if (!rect || (!rect.width && !rect.height)) return;
+      var sr = sheet.getBoundingClientRect();
+      if (rect.top < sr.top + 8) sheet.scrollTop -= (sr.top + 8 - rect.top);
+      else if (rect.bottom > sr.bottom - 8) sheet.scrollTop += (rect.bottom - sr.bottom + 8);
+      if (rect.left < sr.left) sheet.scrollLeft -= (sr.left - rect.left);
+      else if (rect.right > sr.right) sheet.scrollLeft += (rect.right - sr.right);
+    } catch (e) {}
+  }
+  function applyRevealHighlights(res, doScroll) {
+    var activeKey = revealActive != null ? String(revealActive) : '';
+    var activeRange = activeKey && res.ranges[activeKey] ? res.ranges[activeKey] : null;
+    var canHighlight = !!(window.CSS && CSS.highlights && typeof window.Highlight === 'function');
+    if (canHighlight) {
+      try {
+        CSS.highlights.delete('airis-origin');
+        CSS.highlights.delete('airis-origin-active');
+        var allRanges = [];
+        Object.keys(res.ranges).forEach(function (id) {
+          if (activeKey && id === activeKey) return;
+          allRanges.push(res.ranges[id]);
+        });
+        if (allRanges.length) {
+          var h = new window.Highlight();
+          allRanges.forEach(function (r) { h.add(r); });
+          CSS.highlights.set('airis-origin', h);
+        }
+        if (activeRange) {
+          var h2 = new window.Highlight();
+          h2.add(activeRange);
+          CSS.highlights.set('airis-origin-active', h2);
+        }
+      } catch (e) { canHighlight = false; }
+    }
+    if (!canHighlight && activeRange && doScroll) {
+      try {
+        var sel = window.getSelection();
+        if (sel) { sel.removeAllRanges(); sel.addRange(activeRange.cloneRange()); }
+      } catch (e2) {}
+    }
+    if (activeRange && doScroll) scrollRangeIntoSheet(activeRange);
+  }
+  function runReveal(doScroll) {
+    if (!revealItems.length) {
+      clearRevealHighlights();
+      return { found: [], missing: [] };
+    }
+    var res = matchRevealItems(revealItems);
+    applyRevealHighlights(res, doScroll);
+    return { found: res.found, missing: res.missing };
+  }
+  function scheduleReveal() {
+    if (!revealItems.length) return;
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(function () {
+      revealTimer = 0;
+      if (revealItems.length) runReveal(false);
+    }, 150);
   }
   function insertAtCaret(text) {
     text = String(text == null ? '' : text);
+    var range = currentInsertRange();
     editor.focus();
     var sel = window.getSelection();
-    var range = null;
-    if (lastCaretRange && editor.contains(lastCaretRange.startContainer) && editor.contains(lastCaretRange.endContainer)) {
-      range = lastCaretRange.cloneRange();
-    } else if (sel && sel.rangeCount) {
-      var cur = sel.getRangeAt(0);
-      if (editor.contains(cur.startContainer) && editor.contains(cur.endContainer)) range = cur.cloneRange();
-    }
-    if (!range) {
-      range = document.createRange();
-      range.selectNodeContents(editor);
-      range.collapse(false);
-    }
     if (sel) { sel.removeAllRanges(); sel.addRange(range); }
     var inserted = false;
     try { inserted = document.execCommand('insertText', false, text); } catch (e) {}
@@ -3604,12 +4205,14 @@
       range.setStartAfter(tn); range.collapse(true);
       if (sel) { sel.removeAllRanges(); sel.addRange(range); }
     }
-    captureCaret();
+    captureCaret(true);
     refreshStatus();
   }
   function currentInsertRange() {
-    var sel = selectionInsideEditor();
-    if (sel && sel.rangeCount) return sel.getRangeAt(0).cloneRange();
+    if (caretPlaced) {
+      var sel = selectionInsideEditor();
+      if (sel && sel.rangeCount) return sel.getRangeAt(0).cloneRange();
+    }
     if (lastCaretRange && editor.contains(lastCaretRange.startContainer) && editor.contains(lastCaretRange.endContainer)) {
       return lastCaretRange.cloneRange();
     }
@@ -3654,8 +4257,75 @@
     sel.addRange(r);
     lastCaretRange = r.cloneRange();
   }
+  function topLevelTargetForRange(range, snapY) {
+    if (!range) return null;
+    var anchorNode = range.startContainer;
+    if (anchorNode === editor) {
+      return { parent: editor, beforeNode: editor.childNodes[range.startOffset] || null, top: null, before: false };
+    }
+    var top = topLevelChild(anchorNode);
+    if (!top || !top.parentNode) return null;
+    if (isParagraphish(top) && !isMeaningful(top)) {
+      return { parent: top.parentNode, beforeNode: top, top: top, before: true, replace: true };
+    }
+    var before = false;
+    if (typeof snapY === 'number' && top.nodeType === 1) {
+      try {
+        var rect = top.getBoundingClientRect();
+        before = snapY < rect.top + rect.height / 2;
+      } catch (e) { before = false; }
+    }
+    return { parent: top.parentNode, beforeNode: before ? top : top.nextSibling, top: top, before: before };
+  }
+  function insertBlocksAtTarget(blocks, target, opts) {
+    opts = opts || {};
+    var parent = target.parent;
+    var beforeNode = target.beforeNode;
+    if (!beforeNode || beforeNode.parentNode !== parent) beforeNode = null;
+    var replaceNode = target.replace && target.top && target.top.parentNode === parent ? target.top : null;
+    var frag = document.createDocumentFragment();
+    blocks.forEach(function (n) { frag.appendChild(n); });
+    var last = blocks[blocks.length - 1];
+    parent.insertBefore(frag, beforeNode);
+    if (replaceNode) parent.removeChild(replaceNode);
+    if (opts.caretInCaption && last) {
+      var cap = last.querySelector && last.querySelector('figcaption');
+      if (cap) { placeCaretIn(cap, true); captureCaret(); refreshStatus(); return; }
+    }
+    var next = last ? last.nextSibling : null;
+    var caretNode = next && isParagraphish(next) ? next : null;
+    if (!caretNode) {
+      caretNode = emptyParagraph();
+      parent.insertBefore(caretNode, next);
+    }
+    placeCaretIn(caretNode, false);
+    captureCaret(); refreshStatus();
+  }
   function insertBlockNode(node, opts) {
     opts = opts || {};
+    if (opts.snapBlock) {
+      editor.focus();
+      var snapRange = currentInsertRange();
+      var snapAnchor = snapRange.startContainer;
+      var snapCell = (snapAnchor.nodeType === 1 ? snapAnchor : snapAnchor.parentNode);
+      while (snapCell && snapCell !== editor && !(snapCell.nodeType === 1 && /^(TD|TH)$/.test(snapCell.tagName))) snapCell = snapCell.parentNode;
+      if (snapCell && snapCell !== editor) {
+        snapRange.deleteContents();
+        snapRange.insertNode(node);
+        if (opts.caretInCaption) {
+          var snapCapCell = node.querySelector && node.querySelector('figcaption');
+          if (snapCapCell) { placeCaretIn(snapCapCell, true); captureCaret(); refreshStatus(); return node; }
+        }
+        placeCaretIn(node, true);
+        captureCaret(); refreshStatus();
+        return node;
+      }
+      if (!snapRange.collapsed) snapRange.deleteContents();
+      var snapTarget = topLevelTargetForRange(snapRange, opts.snapY);
+      if (!snapTarget) snapTarget = { parent: editor, beforeNode: editor.childNodes[snapRange.startOffset] || null, top: null, before: false };
+      insertBlocksAtTarget([node], snapTarget, opts);
+      return node;
+    }
     editor.focus();
     var range = currentInsertRange();
     var anchorNode = range.startContainer;
@@ -3746,6 +4416,393 @@
     captureCaret(); refreshStatus();
     return node;
   }
+  function isBlockElement(el) {
+    return !!(el && el.nodeType === 1 && /^(P|DIV|H1|H2|H3|H4|H5|H6|UL|OL|LI|BLOCKQUOTE|ASIDE|FIGURE|FIGCAPTION|TABLE|THEAD|TBODY|TR|TD|TH|HR|PRE|SECTION|ARTICLE|HEADER|FOOTER)$/.test(el.tagName));
+  }
+  function insertInlineNodes(nodes) {
+    editor.focus();
+    var range = currentInsertRange();
+    range.deleteContents();
+    var frag = document.createDocumentFragment();
+    nodes.forEach(function (n) { frag.appendChild(n); });
+    var last = frag.lastChild;
+    range.insertNode(frag);
+    var after = document.createRange();
+    if (last) {
+      try { after.setStartAfter(last); } catch (e) { after.selectNodeContents(editor); after.collapse(false); }
+    } else {
+      after.selectNodeContents(editor); after.collapse(false);
+    }
+    after.collapse(true);
+    var sel = window.getSelection();
+    if (sel) { sel.removeAllRanges(); sel.addRange(after); }
+    lastCaretRange = after.cloneRange();
+    captureCaret(); refreshStatus();
+  }
+  function insertBlockNodesAtCaret(blocks, opts) {
+    if (!blocks || !blocks.length) return;
+    opts = opts || {};
+    if (opts.snapBlock) {
+      editor.focus();
+      var snapRange = currentInsertRange();
+      var snapAnchor = snapRange.startContainer;
+      var snapCell = (snapAnchor.nodeType === 1 ? snapAnchor : snapAnchor.parentNode);
+      while (snapCell && snapCell !== editor && !(snapCell.nodeType === 1 && /^(TD|TH)$/.test(snapCell.tagName))) snapCell = snapCell.parentNode;
+      if (snapCell && snapCell !== editor) {
+        snapRange.deleteContents();
+        var snapCellFrag = document.createDocumentFragment();
+        blocks.forEach(function (n) { snapCellFrag.appendChild(n); });
+        var snapCellLast = blocks[blocks.length - 1];
+        snapRange.insertNode(snapCellFrag);
+        placeCaretIn(snapCellLast, true);
+        captureCaret(); refreshStatus();
+        return;
+      }
+      if (!snapRange.collapsed) snapRange.deleteContents();
+      var snapTarget = topLevelTargetForRange(snapRange, opts.snapY);
+      if (!snapTarget) snapTarget = { parent: editor, beforeNode: editor.childNodes[snapRange.startOffset] || null, top: null, before: false };
+      insertBlocksAtTarget(blocks, snapTarget, opts);
+      return;
+    }
+    editor.focus();
+    var range = currentInsertRange();
+    var anchorNode = range.startContainer;
+    var cell = (anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentNode);
+    while (cell && cell !== editor && !(cell.nodeType === 1 && /^(TD|TH)$/.test(cell.tagName))) cell = cell.parentNode;
+    if (cell && cell !== editor) {
+      range.deleteContents();
+      var cellFrag = document.createDocumentFragment();
+      blocks.forEach(function (n) { cellFrag.appendChild(n); });
+      var cellLast = blocks[blocks.length - 1];
+      range.insertNode(cellFrag);
+      placeCaretIn(cellLast, true);
+      captureCaret(); refreshStatus();
+      return;
+    }
+    if (anchorNode === editor) {
+      var ref = editor.childNodes[range.startOffset] || null;
+      var rootFrag = document.createDocumentFragment();
+      blocks.forEach(function (n) { rootFrag.appendChild(n); });
+      var rootLast = blocks[blocks.length - 1];
+      editor.insertBefore(rootFrag, ref);
+      var afterRoot = rootLast.nextSibling;
+      if (!afterRoot || !isParagraphish(afterRoot)) {
+        afterRoot = emptyParagraph();
+        editor.insertBefore(afterRoot, rootLast.nextSibling);
+      }
+      placeCaretIn(afterRoot, false);
+      captureCaret(); refreshStatus();
+      return;
+    }
+    var top = topLevelChild(anchorNode);
+    if (!top) {
+      var tailFrag0 = document.createDocumentFragment();
+      blocks.forEach(function (n) { tailFrag0.appendChild(n); });
+      var tailLast0 = blocks[blocks.length - 1];
+      editor.appendChild(tailFrag0);
+      var tailP0 = emptyParagraph();
+      editor.appendChild(tailP0);
+      placeCaretIn(tailP0, false);
+      captureCaret(); refreshStatus();
+      return;
+    }
+    if (isParagraphish(top)) {
+      if (!range.collapsed) range.deleteContents();
+      var tailRange = null;
+      try {
+        tailRange = document.createRange();
+        tailRange.setStart(range.endContainer, range.endOffset);
+        tailRange.setEnd(top, top.childNodes.length);
+      } catch (e) { tailRange = null; }
+      var tailFrag = tailRange ? tailRange.extractContents() : null;
+      var beforeMeaningful = isMeaningful(top);
+      var afterMeaningful = isMeaningful(tailFrag);
+      var parent = top.parentNode;
+      var blockFrag = document.createDocumentFragment();
+      blocks.forEach(function (n) { blockFrag.appendChild(n); });
+      var lastBlock = blocks[blocks.length - 1];
+      if (!beforeMeaningful) {
+        parent.insertBefore(blockFrag, top);
+        parent.removeChild(top);
+      } else {
+        parent.insertBefore(blockFrag, top.nextSibling);
+      }
+      var afterNode;
+      if (afterMeaningful) {
+        afterNode = document.createElement(top.tagName.toLowerCase());
+        afterNode.appendChild(tailFrag);
+      } else {
+        afterNode = emptyParagraph();
+      }
+      parent.insertBefore(afterNode, lastBlock.nextSibling);
+      placeCaretIn(afterNode, false);
+      captureCaret(); refreshStatus();
+      return;
+    }
+    var parent2 = top.parentNode;
+    var otherFrag = document.createDocumentFragment();
+    blocks.forEach(function (n) { otherFrag.appendChild(n); });
+    var otherLast = blocks[blocks.length - 1];
+    parent2.insertBefore(otherFrag, top.nextSibling);
+    var next = otherLast.nextSibling;
+    if (!next || !isParagraphish(next)) {
+      next = emptyParagraph();
+      parent2.insertBefore(next, otherLast.nextSibling);
+    }
+    placeCaretIn(next, false);
+    captureCaret(); refreshStatus();
+  }
+  function insertHtmlAtCaret(html, opts) {
+    var clean = sanitizeHtml(html);
+    var parsed = new DOMParser().parseFromString(clean, 'text/html');
+    var rawNodes = Array.prototype.slice.call(parsed.body.childNodes);
+    if (!rawNodes.length) return false;
+    var hasBlock = rawNodes.some(isBlockElement);
+    if (!hasBlock) {
+      insertInlineNodes(rawNodes);
+      return true;
+    }
+    var blocks = [];
+    rawNodes.forEach(function (n) {
+      if (n.nodeType === 3) {
+        if (!n.nodeValue || !n.nodeValue.trim()) return;
+        var p = document.createElement('p');
+        p.appendChild(n);
+        blocks.push(p);
+      } else if (n.nodeType === 1) {
+        if (/^(SCRIPT|STYLE)$/i.test(n.tagName)) return;
+        if (isBlockElement(n)) blocks.push(n);
+        else { var p2 = document.createElement('p'); p2.appendChild(n); blocks.push(p2); }
+      }
+    });
+    if (!blocks.length) return false;
+    insertBlockNodesAtCaret(blocks, opts);
+    return true;
+  }
+  function rangeFromPointInEditor(x, y) {
+    var r = null;
+    try { if (document.caretRangeFromPoint) r = document.caretRangeFromPoint(x, y); } catch (e) {}
+    if (!r) {
+      try {
+        if (document.caretPositionFromPoint) {
+          var pos = document.caretPositionFromPoint(x, y);
+          if (pos && pos.offsetNode) {
+            r = document.createRange();
+            r.setStart(pos.offsetNode, pos.offset || 0);
+          }
+        }
+      } catch (e2) {}
+    }
+    if (r && editor.contains(r.startContainer)) {
+      r.collapse(true);
+      return r;
+    }
+    var rect = editor.getBoundingClientRect();
+    var out = document.createRange();
+    if (rect && (y < rect.top || y > rect.bottom)) {
+      out.selectNodeContents(editor);
+      out.collapse(y < rect.top);
+      return out;
+    }
+    if (lastCaretRange && editor.contains(lastCaretRange.startContainer) && editor.contains(lastCaretRange.endContainer)) {
+      return lastCaretRange.cloneRange();
+    }
+    out.selectNodeContents(editor);
+    out.collapse(false);
+    return out;
+  }
+  function setInsertRange(range) {
+    try {
+      var sel = window.getSelection();
+      if (sel && range) { sel.removeAllRanges(); sel.addRange(range); }
+      if (range) lastCaretRange = range.cloneRange();
+    } catch (e) {}
+  }
+  var dropLine = null;
+  function dropLineEl() {
+    if (dropLine) return dropLine;
+    dropLine = document.createElement('div');
+    dropLine.className = 'airis-drop-caret';
+    dropLine.setAttribute('aria-hidden', 'true');
+    dropLine.style.position = 'fixed';
+    dropLine.style.left = '0';
+    dropLine.style.top = '0';
+    dropLine.style.width = '2px';
+    dropLine.style.background = 'var(--accent, #ff6b5a)';
+    dropLine.style.borderRadius = '1px';
+    dropLine.style.pointerEvents = 'none';
+    dropLine.style.zIndex = '50';
+    dropLine.style.display = 'none';
+    dropLine.style.boxShadow = '0 0 0 1px rgba(255,255,255,.18)';
+    document.body.appendChild(dropLine);
+    return dropLine;
+  }
+  function hideDropCaret() {
+    if (dropLine) dropLine.style.display = 'none';
+  }
+  function caretRectForRange(range) {
+    if (!range) return null;
+    try {
+      var rects = range.getClientRects();
+      if (rects && rects.length) return rects[0];
+      var rect = range.getBoundingClientRect();
+      if (rect && (rect.width || rect.height)) return rect;
+    } catch (e) {}
+    try {
+      var n = range.startContainer;
+      if (n && n.nodeType === 3) {
+        var off = range.startOffset;
+        var r2 = document.createRange();
+        var useRight = false;
+        if (off < n.nodeValue.length) { r2.setStart(n, off); r2.setEnd(n, off + 1); }
+        else if (off > 0) { r2.setStart(n, off - 1); r2.setEnd(n, off); useRight = true; }
+        else if (n.parentNode) { r2.selectNodeContents(n.parentNode); }
+        var rr = r2.getClientRects();
+        if (rr && rr.length) {
+          var cr = rr[0];
+          if (useRight) return { left: cr.right, top: cr.top, width: 0, height: cr.height };
+          return cr;
+        }
+      } else if (n && n.nodeType === 1) {
+        var child = n.childNodes[range.startOffset];
+        if (child && child.getBoundingClientRect) return child.getBoundingClientRect();
+        if (n.getBoundingClientRect) return n.getBoundingClientRect();
+      }
+    } catch (e2) {}
+    return null;
+  }
+  function showDropCaret(x, y, types) {
+    var range = rangeFromPointInEditor(x, y);
+    var wantsBlockLine = !!(types && types.indexOf('application/x-airis-clip') !== -1 && types.indexOf('text/html') !== -1);
+    var el = dropLineEl();
+    if (wantsBlockLine) {
+      var target = topLevelTargetForRange(range, y);
+      var boundary = null;
+      if (target && target.top && target.top.nodeType === 1) {
+        var tr = target.top.getBoundingClientRect();
+        boundary = { left: tr.left, width: Math.max(24, tr.width), y: target.before ? tr.top : tr.bottom };
+      } else if (target && target.parent === editor) {
+        var ref = target.beforeNode;
+        if (ref && ref.nodeType === 1) {
+          var rr = ref.getBoundingClientRect();
+          boundary = { left: rr.left, width: Math.max(24, rr.width), y: rr.top };
+        } else {
+          var prevEl = ref ? ref.previousSibling : editor.lastChild;
+          while (prevEl && prevEl.nodeType !== 1) prevEl = prevEl.previousSibling;
+          if (prevEl && prevEl.getBoundingClientRect) {
+            var lr = prevEl.getBoundingClientRect();
+            boundary = { left: lr.left, width: Math.max(24, lr.width), y: lr.bottom };
+          } else {
+            var er = editor.getBoundingClientRect();
+            boundary = { left: er.left + 30, width: Math.max(24, er.width - 60), y: er.top + 26 };
+          }
+        }
+      }
+      if (boundary) {
+        el.style.width = boundary.width + 'px';
+        el.style.height = '2px';
+        el.style.transform = 'translate(' + Math.round(boundary.left) + 'px,' + Math.round(boundary.y - 1) + 'px)';
+        el.style.display = 'block';
+        return;
+      }
+    }
+    var rect = caretRectForRange(range);
+    if (!rect) { hideDropCaret(); return; }
+    el.style.width = '2px';
+    el.style.height = Math.max(14, rect.height || 18) + 'px';
+    el.style.transform = 'translate(' + Math.round(rect.left) + 'px,' + Math.round(rect.top) + 'px)';
+    el.style.display = 'block';
+  }
+  function selectionHtmlForRange(range) {
+    try {
+      var div = document.createElement('div');
+      div.appendChild(range.cloneContents());
+      return sanitizeHtml(div.innerHTML);
+    } catch (e) { return ''; }
+  }
+  function dropClipAtPoint(x, y, get) {
+    var clipRaw = get('application/x-airis-clip');
+    if (!clipRaw) return false;
+    var data = null;
+    try { data = JSON.parse(clipRaw); } catch (e2) {}
+    if (!data || (typeof data.text !== 'string' && typeof data.html !== 'string')) return false;
+    setInsertRange(rangeFromPointInEditor(x, y));
+    if (typeof data.html === 'string' && data.html.trim()) {
+      insertHtmlAtCaret(data.html, { snapY: y, snapBlock: true });
+      return true;
+    }
+    if (typeof data.text === 'string') {
+      var cite = (data.title && data.url) ? { title: data.title, url: data.url } : null;
+      insertClipData(data.text, cite, { snapY: y, snapBlock: true });
+      return true;
+    }
+    return false;
+  }
+  function moveSelectedRange(saved, dropRange) {
+    if (!saved || !saved.range || !dropRange) return false;
+    var orig = saved.range;
+    if (!editor.contains(orig.startContainer) || !editor.contains(orig.endContainer)) return false;
+    if (orig.isPointInRange && orig.isPointInRange(dropRange.startContainer, dropRange.startOffset)) return false;
+    editor.focus();
+    var sel = window.getSelection();
+    if (!sel) return false;
+    sel.removeAllRanges();
+    sel.addRange(orig);
+    var beforeVal = editor.innerHTML;
+    var deleted = false;
+    try { deleted = document.execCommand('delete', false, null); } catch (e) { deleted = false; }
+    if (!deleted || editor.innerHTML === beforeVal) {
+      try { orig.deleteContents(); } catch (e2) {}
+    }
+    if (!dropRange || !editor.contains(dropRange.startContainer)) return false;
+    try { dropRange.collapse(true); } catch (e3) {}
+    sel.removeAllRanges();
+    sel.addRange(dropRange);
+    lastCaretRange = dropRange.cloneRange();
+    var html = saved.html || '';
+    var inserted = false;
+    if (html) {
+      try { inserted = document.execCommand('insertHTML', false, html); } catch (e4) { inserted = false; }
+    }
+    if (!inserted) {
+      if (html) insertHtmlAtCaret(html);
+      else if (saved.text) insertAtCaret(saved.text);
+    }
+    captureCaret();
+    refreshStatus();
+    return true;
+  }
+  function initAirisDrag() {
+    if (!framed || !window.AirisDrag) return;
+    airisDrag = window.AirisDrag.create({ call: call, framed: framed });
+    airisDrag.accept(['application/x-airis-clip', 'application/x-airis-origin']);
+    airisDrag.on({
+      over: function (x, y, types) { showDropCaret(x, y, types); },
+      leave: function () { hideDropCaret(); },
+      drop: function (x, y, get, types, meta) {
+        hideDropCaret();
+        if (dropClipAtPoint(x, y, get)) { dragSel = null; return; }
+        var originRaw = get('application/x-airis-origin');
+        if (!originRaw) { dragSel = null; return; }
+        var origin = null;
+        try { origin = JSON.parse(originRaw); } catch (e) { origin = null; }
+        var range = rangeFromPointInEditor(x, y);
+        if (meta && meta.self && dragSel) {
+          moveSelectedRange(dragSel, range);
+          dragSel = null;
+          return;
+        }
+        var text = get('text/plain');
+        if (!text && origin && typeof origin.quote === 'string') text = origin.quote;
+        if (text) {
+          setInsertRange(range);
+          insertAtCaret(text);
+        }
+        dragSel = null;
+      },
+      end: function () { hideDropCaret(); dragSel = null; }
+    });
+  }
   function citeSourceName(url) {
     try {
       var host = new URL(url).hostname.toLowerCase();
@@ -3780,8 +4837,8 @@
     }
     return bq;
   }
-  function insertClipData(text, cite) {
-    if (cite && (cite.title || cite.url)) insertBlockNode(buildClipBlockquote(text, cite));
+  function insertClipData(text, cite, opts) {
+    if (cite && (cite.title || cite.url)) insertBlockNode(buildClipBlockquote(text, cite), opts);
     else insertAtCaret(text);
   }
   function insertClipEntry(entry) {
@@ -4338,13 +5395,19 @@
   }
 
   var narrowQuery = window.matchMedia('(max-width: 600px)');
+  var desktopQuery = window.matchMedia('(min-width: 768px)');
   // A framed document starts by assuming the shell will dock its Scrapbook,
   // so the inline panel never flashes before the first dock event arrives.
   var dockPending = framed;
-  var scrapOpen = !framed && !narrowQuery.matches;
+  var scrapOpen = false;
   var dockState = { mode: dockPending ? 'dock' : 'inline', host: null, path: null, open: false, shown: false };
   function isDocked() { return dockState.mode === 'dock'; }
-  function scrapIsOpen() { return isDocked() ? !!(dockState.open || dockState.shown) : scrapOpen; }
+  function inlineAllowed() { return !desktopQuery.matches; }
+  function scrapDockState() { return isDocked() ? 'dock' : (inlineAllowed() ? 'inline' : 'none'); }
+  function scrapIsOpen() {
+    if (isDocked()) return !!(dockState.open || dockState.shown);
+    return inlineAllowed() ? scrapOpen : false;
+  }
   function applyScrapState() {
     var docked = isDocked();
     document.documentElement.classList.toggle('dock-mode', docked);
@@ -4355,6 +5418,16 @@
       scrapCollapse.setAttribute('aria-expanded', dockState.shown ? 'true' : 'false');
       scrapCollapse.setAttribute('aria-label', dockState.shown ? 'Close scrapbook' : 'Open scrapbook');
       scrapCollapse.textContent = dockState.shown ? '›' : '‹';
+      return;
+    }
+    if (!inlineAllowed()) {
+      scrapOpen = false;
+      scrapEl.classList.remove('open');
+      scrapEl.classList.remove('collapsed');
+      scrapToggle.setAttribute('aria-pressed', 'false');
+      scrapCollapse.setAttribute('aria-expanded', 'false');
+      scrapCollapse.setAttribute('aria-label', 'Expand scrapbook');
+      scrapCollapse.textContent = '‹';
       return;
     }
     var narrow = narrowQuery.matches;
@@ -4385,9 +5458,10 @@
       scrapOpen = dockState.open || dockState.shown;
     } else if (prevMode === 'dock') {
       scrapOpen = dockState.open;
-    } else if (!narrowQuery.matches && dockState.open) {
+    } else if (inlineAllowed() && dockState.open) {
       scrapOpen = true;
     }
+    if (!inlineAllowed() && dockState.mode !== 'dock') scrapOpen = false;
     applyScrapState();
     publish();
   }
@@ -4402,11 +5476,24 @@
     open = !!open;
     if (framed && isDocked()) {
       return requestDockOpen(open).then(function (res) {
-        return res || { open: scrapIsOpen(), dock: isDocked() ? 'dock' : 'inline', shown: dockState.shown };
+        return res || { open: scrapIsOpen(), dock: scrapDockState(), shown: dockState.shown };
       }, function (err) {
         flash(err && err.message ? err.message : String(err));
-        return { open: scrapIsOpen(), dock: isDocked() ? 'dock' : 'inline', shown: dockState.shown };
+        return { open: scrapIsOpen(), dock: scrapDockState(), shown: dockState.shown };
       });
+    }
+    if (!inlineAllowed()) {
+      if (framed) {
+        return requestDockOpen(open).then(function (res) {
+          return res || { open: scrapIsOpen(), dock: scrapDockState(), shown: dockState.shown };
+        }, function (err) {
+          flash(err && err.message ? err.message : String(err));
+          return { open: scrapIsOpen(), dock: scrapDockState(), shown: dockState.shown };
+        });
+      }
+      scrapOpen = false;
+      applyScrapState(); publish();
+      return Promise.resolve({ open: false, dock: scrapDockState(), shown: false });
     }
     scrapOpen = open;
     applyScrapState(); publish();
@@ -4463,16 +5550,51 @@
   document.getElementById('scrapBusy').addEventListener('click', loadBusyDemo);
   document.addEventListener('selectionchange', captureCaret);
   editor.addEventListener('blur', captureCaret);
+  editor.addEventListener('pointerdown', function () { caretPlaced = true; }, true);
+  editor.addEventListener('keydown', function () { caretPlaced = true; }, true);
+  initAirisDrag();
   editor.addEventListener('dragstart', function (e) {
-    var sel = window.getSelection();
+    var sel = selectionInsideEditor();
     var text = sel ? sel.toString() : '';
-    if (!e.dataTransfer || !text) return;
+    if (!text) return;
+    if (dockState.shown && airisDrag) {
+      dragSel = null;
+      airisDrag.fromNative(e, function () {
+        var sl = selectionInsideEditor();
+        var t = sl ? sl.toString() : '';
+        if (!sl || !t) { dragSel = null; return null; }
+        var range = sl.getRangeAt(0);
+        var ref = selectionRef(range);
+        var html = selectionHtmlForRange(range);
+        dragSel = { range: range.cloneRange(), html: html, text: t };
+        return {
+          data: {
+            'text/plain': t,
+            'text/html': html,
+            'application/x-airis-origin': JSON.stringify({
+              type: 'document', app: APP_ID, path: ref.path, quote: t,
+              before: ref.before, after: ref.after, heading: ref.heading
+            })
+          },
+          label: t.slice(0, 40)
+        };
+      });
+      return;
+    }
+    if (!e.dataTransfer) return;
     e.dataTransfer.effectAllowed = 'copyMove';
     var existing = '';
     try { existing = e.dataTransfer.getData('text/plain'); } catch (err) {}
     if (!existing) {
       try { e.dataTransfer.setData('text/plain', text); } catch (err2) {}
     }
+    try {
+      var ref = selectionRef(sel.getRangeAt(0));
+      e.dataTransfer.setData('application/x-airis-origin', JSON.stringify({
+        type: 'document', app: APP_ID, path: ref.path, quote: text,
+        before: ref.before, after: ref.after, heading: ref.heading
+      }));
+    } catch (err3) {}
   });
   function scrapDropText(dt) {
     if (!dt) return '';
@@ -4504,6 +5626,13 @@
   });
   if (narrowQuery.addEventListener) narrowQuery.addEventListener('change', applyScrapState);
   else if (narrowQuery.addListener) narrowQuery.addListener(applyScrapState);
+  function onDesktopWidthChange() {
+    if (!inlineAllowed() && !isDocked()) scrapOpen = false;
+    applyScrapState();
+    publish();
+  }
+  if (desktopQuery.addEventListener) desktopQuery.addEventListener('change', onDesktopWidthChange);
+  else if (desktopQuery.addListener) desktopQuery.addListener(onDesktopWidthChange);
   renderScrap();
 
   document.getElementById('newBtn').addEventListener('click', function () {
@@ -4513,7 +5642,7 @@
   document.getElementById('openBtn').addEventListener('click', function () { readStore().then(openDialogFiles).catch(function (e) { flash(e.message); }); });
   document.getElementById('saveBtn').addEventListener('click', function () { save().catch(function (e) { flash(e.message); }); });
   document.getElementById('saveAsBtn').addEventListener('click', function () { saveAs().catch(function (e) { flash(e.message); }); });
-  editor.addEventListener('input', refreshStatus);
+  editor.addEventListener('input', function () { refreshStatus(); scheduleReveal(); });
   editor.addEventListener('keyup', refreshStatus);
   editor.addEventListener('mouseup', refreshStatus);
   document.querySelectorAll('[data-cmd]').forEach(function (btn) {
@@ -4658,32 +5787,18 @@
   editor.addEventListener('drop', function (e) {
     var dt = e.dataTransfer;
     if (!dt) return;
-    var clipRaw = '';
-    try { clipRaw = dt.getData('application/x-airis-clip'); } catch (err) {}
-    if (clipRaw) {
-      var data = null;
-      try { data = JSON.parse(clipRaw); } catch (e2) {}
-      if (data && typeof data.text === 'string') {
-        e.preventDefault();
-        var cite = (data.title && data.url) ? { title: data.title, url: data.url } : null;
-        insertClipData(data.text, cite);
-        return;
-      }
+    var get = function (mime) {
+      try { return dt.getData(mime) || ''; } catch (err) { return ''; }
+    };
+    if (dropClipAtPoint(e.clientX, e.clientY, get)) {
+      e.preventDefault();
+      return;
     }
     var files = dt.files ? Array.prototype.slice.call(dt.files) : [];
     var img = files.filter(function (f) { return /^image\//.test(f.type || ''); })[0];
     if (img) {
       e.preventDefault();
-      try {
-        if (document.caretRangeFromPoint) {
-          var cr = document.caretRangeFromPoint(e.clientX, e.clientY);
-          if (cr && editor.contains(cr.startContainer)) {
-            lastCaretRange = cr.cloneRange();
-            var sel = window.getSelection();
-            if (sel) { sel.removeAllRanges(); sel.addRange(cr); }
-          }
-        }
-      } catch (err2) {}
+      try { setInsertRange(rangeFromPointInEditor(e.clientX, e.clientY)); } catch (err2) {}
       insertImageFile(img);
     }
   });
@@ -4705,7 +5820,8 @@
     { name: 'clip', args: { text: 'string', title: 'string', url: 'string' }, effect: 'write', agent: true },
     { name: 'quote', args: { text: 'string', title: 'string', url: 'string' }, effect: 'write', agent: true },
     { name: 'embedSheet', args: { path: 'string', range: 'string' }, effect: 'write', agent: true },
-    { name: 'insert', args: { text: 'string', title: 'string', url: 'string' }, effect: 'write', agent: true },
+    { name: 'insert', args: { text: 'string', title: 'string', url: 'string', html: 'string' }, effect: 'write', agent: true },
+    { name: 'reveal', args: { items: 'array', active: 'string' }, effect: 'read', agent: true },
     { name: 'scrapbook', args: { open: 'boolean' }, effect: 'read', agent: true }
   ];
   var lastPublish = '';
@@ -4715,7 +5831,7 @@
       state: {
         path: currentPath, title: docTitle(), dirty: dirty(), words: wordCount(),
         scrapCount: scrap.length,
-        scrapOpen: scrapIsOpen(), scrapDock: isDocked() ? 'dock' : 'inline', scrapShown: !!dockState.shown,
+        scrapOpen: scrapIsOpen(), scrapDock: scrapDockState(), scrapShown: !!dockState.shown,
         preview: cleanEditorText().slice(0, 300)
       },
       actions: ACTIONS
@@ -4767,16 +5883,37 @@
       return { path: currentPath, inserted: true };
     }
     if (action === 'insert') {
+      if (args.html !== undefined && typeof args.html !== 'string') throw new Error('html must be a string');
+      if (typeof args.html === 'string' && args.html.trim()) {
+        insertHtmlAtCaret(args.html, { snapBlock: true });
+        return { path: currentPath, inserted: true };
+      }
       if (typeof args.text !== 'string') throw new Error('text must be a string');
       var icite = null;
       if (typeof args.title === 'string' && typeof args.url === 'string' && args.title.trim() && args.url.trim()) {
         var iurl = safeHttpUrl(args.url);
         if (iurl) icite = { title: args.title.trim(), url: iurl };
       }
-      if (icite) insertBlockNode(buildClipBlockquote(args.text, icite));
+      if (icite) insertBlockNode(buildClipBlockquote(args.text, icite), { snapBlock: true });
       else insertAtCaret(args.text);
       refreshStatus();
       return { path: currentPath, inserted: true };
+    }
+    if (action === 'reveal') {
+      if (args.items !== undefined && !Array.isArray(args.items)) throw new Error('items must be an array');
+      var items = Array.isArray(args.items) ? args.items : [];
+      revealItems = items.map(function (it) {
+        return {
+          id: it && it.id != null ? it.id : '',
+          quote: it && it.quote != null ? String(it.quote) : '',
+          before: it && it.before != null ? String(it.before) : '',
+          after: it && it.after != null ? String(it.after) : ''
+        };
+      }).filter(function (it) { return it.id !== ''; });
+      revealActive = args.active === undefined || args.active === null ? null : String(args.active);
+      clearTimeout(revealTimer);
+      revealTimer = 0;
+      return runReveal(true);
     }
     if (action === 'embedSheet') {
       if (typeof args.path !== 'string') throw new Error('path must be a string');
@@ -4796,7 +5933,7 @@
       if (action === 'scrapbook') {
         var want = args.open === undefined ? true : !!args.open;
         return setScrapOpen(want).then(function () {
-          return { open: scrapIsOpen(), dock: isDocked() ? 'dock' : 'inline', shown: !!dockState.shown };
+          return { open: scrapIsOpen(), dock: scrapDockState(), shown: !!dockState.shown };
         });
       }
       return doAction(action, args);

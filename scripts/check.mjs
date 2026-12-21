@@ -46,14 +46,14 @@ for (const e of M.apps) {
   }
 }
 // Sheet engine inlined verbatim: every apps/*.html carrying the begin marker must match lib/sheet-engine.js;
-// apps/sheet.html and apps/write.html are required to have it.
+// apps/sheet.html, apps/write.html and apps/scrapbook.html are required to have it.
 {
   const engine = read('lib/sheet-engine.js').trim();
   const begin = '/* sheet-engine:begin (generated from lib/sheet-engine.js by scripts/sync-sheet-engine.mjs; do not edit) */';
   const end = '/* sheet-engine:end */';
   const appDir = path.join(root, 'apps');
   const names = fs.readdirSync(appDir).filter((n) => n.endsWith('.html')).sort();
-  const required = ['sheet.html', 'write.html'];
+  const required = ['sheet.html', 'write.html', 'scrapbook.html'];
   for (const r of required) ok(names.includes(r), `apps/${r} exists`);
   for (const name of names) {
     if (required.indexOf(name) === -1) {
@@ -89,6 +89,52 @@ for (const e of M.apps) {
     ok(b >= 0 && e > b, `apps/${name}: has the scrap-folders marker block`);
     const inlined = (b >= 0 && e > b) ? html.slice(b + begin.length, e).trim() : null;
     ok(inlined === source, `apps/${name}: inlined scrap folders equals lib/scrap-folders.js`);
+  }
+}
+// Scrap items helpers inlined verbatim: apps/scrapbook.html is required to carry the marker block;
+// any apps/*.html carrying the begin marker must match lib/scrap-items.js.
+{
+  const source = read('lib/scrap-items.js').trim();
+  const begin = '/* scrap-items:begin (generated from lib/scrap-items.js by scripts/sync-sheet-engine.mjs; do not edit) */';
+  const end = '/* scrap-items:end */';
+  const appDir = path.join(root, 'apps');
+  const names = fs.readdirSync(appDir).filter((n) => n.endsWith('.html')).sort();
+  const required = ['scrapbook.html'];
+  for (const r of required) ok(names.includes(r), `apps/${r} exists`);
+  for (const name of names) {
+    if (required.indexOf(name) === -1) {
+      const html = read('apps/' + name);
+      if (!html.includes(begin)) continue;
+    }
+    const html = read('apps/' + name);
+    const b = html.indexOf(begin);
+    const e = b >= 0 ? html.indexOf(end, b + begin.length) : -1;
+    ok(b >= 0 && e > b, `apps/${name}: has the scrap-items marker block`);
+    const inlined = (b >= 0 && e > b) ? html.slice(b + begin.length, e).trim() : null;
+    ok(inlined === source, `apps/${name}: inlined scrap items equals lib/scrap-items.js`);
+  }
+}
+// Airis drag helper inlined verbatim: apps/write.html, notepad.html, filemanager.html and scrapbook.html are required to carry the marker block;
+// any apps/*.html carrying the begin marker must match lib/airis-drag.js.
+{
+  const source = read('lib/airis-drag.js').trim();
+  const begin = '/* airis-drag:begin (generated from lib/airis-drag.js by scripts/sync-sheet-engine.mjs; do not edit) */';
+  const end = '/* airis-drag:end */';
+  const appDir = path.join(root, 'apps');
+  const names = fs.readdirSync(appDir).filter((n) => n.endsWith('.html')).sort();
+  const required = ['write.html', 'notepad.html', 'filemanager.html', 'scrapbook.html'];
+  for (const r of required) ok(names.includes(r), `apps/${r} exists`);
+  for (const name of names) {
+    if (required.indexOf(name) === -1) {
+      const html = read('apps/' + name);
+      if (!html.includes(begin)) continue;
+    }
+    const html = read('apps/' + name);
+    const b = html.indexOf(begin);
+    const e = b >= 0 ? html.indexOf(end, b + begin.length) : -1;
+    ok(b >= 0 && e > b, `apps/${name}: has the airis-drag marker block`);
+    const inlined = (b >= 0 && e > b) ? html.slice(b + begin.length, e).trim() : null;
+    ok(inlined === source, `apps/${name}: inlined airis drag equals lib/airis-drag.js`);
   }
 }
 // Human folders belong to the human: no app code outside the generated helper block may write clip.folder.

@@ -110,6 +110,17 @@ button { font: inherit; color: inherit; }
 .w-btns button:hover, .w-btns a.w-ext:hover { background: var(--tile); color: var(--ink); }
 .w-btns .w-close:hover { background: rgba(248, 113, 113, .25); color: var(--red); }
 .window iframe { flex: 1; width: 100%; min-height: 0; border: none; background: #0a1114; }
+#windows[data-app-drag] iframe { pointer-events: none; }
+#windows[data-app-drag], #windows[data-app-drag] * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.app-drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 70; pointer-events: none;
+  max-width: 220px; padding: 4px 9px; border-radius: 999px;
+  background: var(--glass); border: 1px solid var(--tile-border); color: var(--ink);
+  font: 600 12px/1.3 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
 .window.has-harness > iframe, .window.has-harness > .harness { flex: 1 1 0; min-height: 0; }
 .harness { display: flex; flex-direction: column; border-top: 1px solid var(--tile-border); }
 .harness header { display: flex; align-items: center; gap: 6px; flex: none; padding: 3px 6px; font-size: 11px; }
@@ -318,6 +329,7 @@ button { font: inherit; color: inherit; }
      behind the host when shown. */
   .window[data-dock] {
     border-radius: var(--radius-md) 0 0 var(--radius-md);
+    overflow: hidden;
     transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   #windows[data-carrying] > .window[data-dock] { transition: none; }
@@ -334,8 +346,46 @@ button { font: inherit; color: inherit; }
     box-shadow: -18px 10px 36px rgba(82, 61, 56, .18), var(--shadow-elev);
   }
   .window[data-dock] > iframe { border-radius: 0 0 0 var(--radius-md); }
-  .window[data-dock] .slope-head { cursor: default; padding-right: 18px; }
-  .window[data-dock] .slope-head > b { flex: none; }
+  .window[data-dock] > .slope-head {
+    cursor: default;
+    padding: 0 calc(var(--dock-tuck, 12px) + 6px) 0 10px;
+    gap: 7px;
+    border-bottom: 0;
+    border-radius: var(--radius-md) 0 0 0;
+    background: color-mix(in srgb, var(--bg-canvas) 86%, #000);
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .22);
+  }
+  html[data-theme="light"] .window[data-dock] > .slope-head {
+    background: color-mix(in srgb, var(--bg-canvas) 90%, #6b4f43);
+    box-shadow: inset 0 -1px 0 rgba(80, 40, 30, .10);
+  }
+  .window[data-dock] > .slope-head .dock-folder { color: #5b9bf0; }
+  html[data-theme="light"] .window[data-dock] > .slope-head .dock-folder { color: #2f6fc4; }
+  .window[data-dock] > .slope-head .dock-folder svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+  .window[data-dock] > .slope-head .dock-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 700 11px/1 var(--font-ui);
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+  .window[data-dock] > .slope-head .slope-place[data-dock-place] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .window[data-dock] > .slope-head .slope-dock-close { margin-left: auto; }
   .window[data-dock].dock-tucked { pointer-events: none; }
 
   .slope-mark { display: inline-flex; flex: none; color: var(--accent-gold); }
@@ -385,6 +435,23 @@ button { font: inherit; color: inherit; }
     cursor: pointer;
   }
   .slope-btns { display: flex; flex: none; margin-right: -2px; }
+  .slope-update {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    height: 22px;
+    padding: 0 8px;
+    margin-right: 4px;
+    border: 1px solid var(--border-control);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-primary);
+    font: 600 11px var(--font-ui);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .slope-update:hover { background: var(--bg-subtle); }
+  .slope-update:focus-visible { outline: var(--focus-ring); }
   .slope-scrap {
     display: inline-flex;
     align-items: center;
@@ -410,10 +477,11 @@ button { font: inherit; color: inherit; }
   }
   html[data-theme="light"] .slope-scrap[data-shown="1"] { color: #fff; }
   @container (max-width: 420px) {
-    .slope-scrap-verb { display: none; }
     .slope-scrap-mark { display: none; }
     .slope-head > .slope-place { display: none; }
-    .slope-scrap { padding: 0 6px; margin: 0 -4px; }
+    .slope-scrap { padding: 0 5px; margin: 0 -4px; }
+    .slope-btns { margin-right: 0; }
+    .slope-btn { width: 22px; }
   }
   .slope-btn .hud-icon { width: 14px; height: 14px; }
   .slope-btn:hover { background: var(--bg-subtle); color: var(--fg-primary); }

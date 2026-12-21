@@ -170,6 +170,7 @@
     <button id="renameBtn" type="button">Rename</button>
     <button id="moveBtn" type="button">Move…</button>
     <button id="deleteBtn" type="button" class="danger">Delete</button>
+    <button id="addScrapBtn" type="button">Add to Scrapbook</button>
     <span class="sep"></span>
     <button id="samplesBtn" type="button">Generate 500 samples</button>
   </div>
@@ -219,11 +220,375 @@
   </div>
 
 <script>
+/* airis-drag:begin (generated from lib/airis-drag.js by scripts/sync-sheet-engine.mjs; do not edit) */
+/* AirisDrag: shell-carried drag for Airis OS apps.
+   No bridge knowledge of its own: the app passes { call, framed }. */
+(function (root) {
+  'use strict';
+
+  function noop() {}
+  function cleanTypes(types) {
+    if (!Array.isArray(types)) return [];
+    var seen = {}, out = [];
+    for (var i = 0; i < types.length; i++) {
+      var t = types[i];
+      if (typeof t === 'string' && t && !seen[t]) { seen[t] = true; out.push(t); }
+    }
+    return out;
+  }
+  function cleanData(data) {
+    var out = {};
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+    Object.keys(data).forEach(function (k) {
+      if (typeof k === 'string' && k && typeof data[k] === 'string') out[k] = data[k];
+    });
+    return out;
+  }
+
+  function create(opts) {
+    opts = opts || {};
+    var call = typeof opts.call === 'function' ? opts.call : function () { return Promise.reject(new Error('no bridge')); };
+    var framed = !!opts.framed;
+    var handlers = {};
+    var active = null;
+    var lastPointer = { x: 0, y: 0 };
+    var clickSuppressHandler = null, clickSuppressUntil = 0, clickSuppressTimer = 0;
+
+    function trackPointer(ev) {
+      if (!ev) return;
+      if (typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
+        lastPointer.x = ev.clientX;
+        lastPointer.y = ev.clientY;
+      }
+    }
+    try {
+      document.addEventListener('pointerdown', trackPointer, true);
+      document.addEventListener('pointermove', trackPointer, true);
+    } catch (e) {}
+
+    function removeClickSuppress() {
+      if (clickSuppressHandler) {
+        try { window.removeEventListener('click', clickSuppressHandler, true); } catch (e) {}
+        clickSuppressHandler = null;
+      }
+      clearTimeout(clickSuppressTimer);
+      clickSuppressTimer = 0;
+    }
+    function installClickSuppress() {
+      if (!framed) return;
+      clickSuppressUntil = Date.now() + 700;
+      if (!clickSuppressHandler) {
+        clickSuppressHandler = function (ev) {
+          if (Date.now() <= clickSuppressUntil) {
+            if (ev.preventDefault) ev.preventDefault();
+            if (ev.stopPropagation) ev.stopPropagation();
+            if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+          }
+          removeClickSuppress();
+        };
+        try { window.addEventListener('click', clickSuppressHandler, true); } catch (e) {}
+      }
+      clearTimeout(clickSuppressTimer);
+      clickSuppressTimer = setTimeout(removeClickSuppress, 900);
+    }
+
+    function eventPoint(ev) {
+      if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number' &&
+          (ev.clientX !== 0 || ev.clientY !== 0)) {
+        return { x: ev.clientX, y: ev.clientY };
+      }
+      return { x: lastPointer.x, y: lastPointer.y };
+    }
+
+    function cleanupSource(drag) {
+      if (!drag) return;
+      if (drag.raf) {
+        try { cancelAnimationFrame(drag.raf); } catch (e) {}
+        drag.raf = 0;
+      }
+      if (drag.listenersAttached) {
+        drag.listenersAttached = false;
+        try { window.removeEventListener('pointermove', drag.onMove, true); } catch (e2) {}
+        try { window.removeEventListener('pointerup', drag.onUp, true); } catch (e3) {}
+        try { window.removeEventListener('pointercancel', drag.onCancel, true); } catch (e4) {}
+        try { window.removeEventListener('keydown', drag.onKey, true); } catch (e5) {}
+      }
+      if (drag.onCleanup) {
+        var fn = drag.onCleanup;
+        drag.onCleanup = null;
+        try { fn(); } catch (e6) {}
+      }
+    }
+
+    function startDrag(made, point) {
+      if (!framed || active) return null;
+      if (!made || typeof made !== 'object') return null;
+      var data = cleanData(made.data);
+      var types = Object.keys(data);
+      if (!types.length) return null;
+      var pt = {
+        x: point && typeof point.x === 'number' && isFinite(point.x) ? point.x : lastPointer.x,
+        y: point && typeof point.y === 'number' && isFinite(point.y) ? point.y : lastPointer.y
+      };
+      var drag = {
+        data: data,
+        label: String(made.label == null ? '' : made.label),
+        types: types,
+        ready: false,
+        ended: false,
+        pendingPoint: null,
+        pendingEnd: null,
+        raf: 0,
+        latest: { x: pt.x, y: pt.y },
+        listenersAttached: false,
+        onCleanup: null
+      };
+      active = drag;
+
+      drag.onMove = function (ev) {
+        if (active !== drag || drag.ended) return;
+        if (typeof ev.clientX !== 'number' || typeof ev.clientY !== 'number') return;
+        drag.latest = { x: ev.clientX, y: ev.clientY };
+        if (!drag.ready) { drag.pendingPoint = { x: ev.clientX, y: ev.clientY }; return; }
+        if (drag.raf) return;
+        try {
+          drag.raf = requestAnimationFrame(function () {
+            drag.raf = 0;
+            if (active !== drag || drag.ended || !drag.latest) return;
+            call('drag.move', { x: drag.latest.x, y: drag.latest.y }).catch(noop);
+          });
+        } catch (e) {
+          call('drag.move', { x: drag.latest.x, y: drag.latest.y }).catch(noop);
+        }
+      };
+      drag.onUp = function (ev) {
+        if (active !== drag || drag.ended) return;
+        if (ev && ev.pointerType === 'mouse' && ev.button !== 0) return;
+        finishSourceDrag(drag, true,
+          ev && typeof ev.clientX === 'number' ? ev.clientX : drag.latest.x,
+          ev && typeof ev.clientY === 'number' ? ev.clientY : drag.latest.y);
+      };
+      drag.onCancel = function () {
+        if (active !== drag || drag.ended) return;
+        finishSourceDrag(drag, false, drag.latest.x, drag.latest.y);
+      };
+      drag.onKey = function (ev) {
+        if (!ev || active !== drag || drag.ended) return;
+        if (ev.key === 'Escape') {
+          if (ev.preventDefault) ev.preventDefault();
+          finishSourceDrag(drag, false, drag.latest.x, drag.latest.y);
+        }
+      };
+      drag.listenersAttached = true;
+      try {
+        window.addEventListener('pointermove', drag.onMove, true);
+        window.addEventListener('pointerup', drag.onUp, true);
+        window.addEventListener('pointercancel', drag.onCancel, true);
+        window.addEventListener('keydown', drag.onKey, true);
+      } catch (e) {}
+
+      var p;
+      try {
+        p = call('drag.start', { data: data, label: drag.label, x: pt.x, y: pt.y });
+      } catch (err) {
+        p = Promise.reject(err);
+      }
+      Promise.resolve(p).then(function (ok) {
+        if (ok === false) throw new Error('refused');
+        if (active !== drag) return;
+        drag.ready = true;
+        if (drag.pendingPoint) {
+          var q = drag.pendingPoint;
+          drag.pendingPoint = null;
+          call('drag.move', { x: q.x, y: q.y }).catch(noop);
+        }
+        if (drag.pendingEnd) {
+          var end = drag.pendingEnd;
+          drag.pendingEnd = null;
+          call('drag.end', { x: end.x, y: end.y, drop: !!end.drop }).catch(noop);
+          cleanupSource(drag);
+          if (active === drag) active = null;
+        } else if (drag.ended) {
+          cleanupSource(drag);
+          if (active === drag) active = null;
+        }
+      }).catch(function () {
+        if (active === drag) {
+          cleanupSource(drag);
+          active = null;
+        }
+      });
+      return drag;
+    }
+
+    function finishSourceDrag(drag, drop, x, y) {
+      if (!drag || drag.ended) return;
+      drag.ended = true;
+      if (drop) installClickSuppress();
+      cleanupSource(drag);
+      if (!drag.ready) {
+        drag.pendingEnd = { x: x, y: y, drop: !!drop };
+        return;
+      }
+      call('drag.end', { x: x, y: y, drop: !!drop }).catch(noop);
+      if (active === drag) active = null;
+    }
+
+    function accept(types) {
+      if (!framed) return Promise.resolve(false);
+      var list = cleanTypes(types);
+      try {
+        return Promise.resolve(call('drag.accept', { types: list })).catch(noop);
+      } catch (e) {
+        return Promise.resolve(false);
+      }
+    }
+
+    function fromPointer(ev, el, make) {
+      if (!framed || active) return;
+      if (!ev || ev.button !== 0) return;
+      if (!el) return;
+      var target = ev.target;
+      if (target && target !== el && target.closest) {
+        var skip = target.closest('input,button,select,textarea,a');
+        if (skip && skip !== el) return;
+      }
+      var startX = ev.clientX, startY = ev.clientY;
+      var done = false;
+      var body = document.body;
+      var prevBody = body ? { us: body.style.userSelect, wus: body.style.webkitUserSelect } : null;
+      var prevEl = el.style ? { us: el.style.userSelect, wus: el.style.webkitUserSelect } : null;
+      var restored = false;
+      function restoreSelect() {
+        if (restored) return;
+        restored = true;
+        if (body && prevBody) {
+          body.style.userSelect = prevBody.us || '';
+          body.style.webkitUserSelect = prevBody.wus || '';
+        }
+        if (el.style && prevEl) {
+          el.style.userSelect = prevEl.us || '';
+          el.style.webkitUserSelect = prevEl.wus || '';
+        }
+      }
+      if (body) {
+        try { body.style.userSelect = 'none'; body.style.webkitUserSelect = 'none'; } catch (e) {}
+      }
+      if (el.style) {
+        try { el.style.userSelect = 'none'; el.style.webkitUserSelect = 'none'; } catch (e2) {}
+      }
+      function cleanupPending(restore) {
+        if (done) return;
+        done = true;
+        try { window.removeEventListener('pointermove', onMove, true); } catch (e3) {}
+        try { window.removeEventListener('pointerup', onUp, true); } catch (e4) {}
+        try { window.removeEventListener('pointercancel', onCancel, true); } catch (e5) {}
+        if (restore !== false) restoreSelect();
+      }
+      function onMove(e) {
+        if (done) return;
+        if (active) { cleanupPending(); return; }
+        var dx = e.clientX - startX, dy = e.clientY - startY;
+        if (dx * dx + dy * dy < 25) return;
+        var made = null;
+        try { made = make ? make() : null; } catch (err) { made = null; }
+        if (!made || !made.data) { cleanupPending(); return; }
+        try {
+          var sel = window.getSelection();
+          if (sel && sel.removeAllRanges) sel.removeAllRanges();
+        } catch (e6) {}
+        var drag = startDrag(made, { x: e.clientX, y: e.clientY });
+        if (drag) {
+          installClickSuppress();
+          drag.onCleanup = restoreSelect;
+          cleanupPending(false);
+        } else {
+          cleanupPending();
+        }
+      }
+      function onUp() { cleanupPending(); }
+      function onCancel() { cleanupPending(); }
+      try {
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onCancel, true);
+      } catch (e7) {}
+    }
+
+    function fromNative(ev, make) {
+      if (!framed || active) return;
+      var made = null;
+      try { made = make ? make() : null; } catch (e) { made = null; }
+      if (!made || !made.data) return;
+      if (ev && ev.preventDefault) ev.preventDefault();
+      startDrag(made, eventPoint(ev));
+    }
+
+    function handle(msg) {
+      if (!msg || typeof msg !== 'object') return false;
+      if (msg.event && msg.event !== 'drag') return false;
+      var phase = msg.phase;
+      if (!phase) return false;
+      if (phase === 'over') {
+        if (handlers.over) handlers.over(msg.x, msg.y, cleanTypes(msg.types));
+        return true;
+      }
+      if (phase === 'leave') {
+        if (handlers.leave) handlers.leave();
+        return true;
+      }
+      if (phase === 'drop') {
+        if (active) {
+          var cur = active;
+          cur.ended = true;
+          cleanupSource(cur);
+          active = null;
+        }
+        var data = cleanData(msg.data);
+        var get = function (mime) {
+          return typeof data[mime] === 'string' ? data[mime] : '';
+        };
+        var meta = { from: msg.from == null ? '' : msg.from, self: !!msg.self };
+        if (handlers.drop) handlers.drop(msg.x, msg.y, get, cleanTypes(msg.types), meta);
+        return true;
+      }
+      if (phase === 'end') {
+        if (active) {
+          var d = active;
+          d.ended = true;
+          cleanupSource(d);
+          active = null;
+        }
+        if (handlers.end) handlers.end(!!msg.dropped);
+        return true;
+      }
+      return false;
+    }
+
+    function on(h) {
+      handlers = h && typeof h === 'object' ? h : {};
+    }
+
+    return {
+      accept: accept,
+      fromPointer: fromPointer,
+      fromNative: fromNative,
+      handle: handle,
+      on: on
+    };
+  }
+
+  root.AirisDrag = { create: create };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* airis-drag:end */
+</script>
+<script>
 (function () {
   "use strict";
   var APP_ID = 'filemanager';
   var framed = window.parent !== window;
   var seq = 0, pending = {};
+  var airisDrag = null;
   function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
@@ -231,6 +596,7 @@
     if (d.event === 'theme') { setTheme(d.theme); return; }
     if (d.event === 'act') { handleAct(d); return; }
     if (d.event === 'files') { onStoreBroadcast(); return; }
+    if (d.event === 'drag') { if (airisDrag && airisDrag.handle(d)) return; }
     var p = pending[d.re]; if (!p) return;
     delete pending[d.re]; clearTimeout(p.timer);
     if (d.ok) p.resolve(d.value); else p.reject(new Error(d.error || 'bridge error'));
@@ -419,6 +785,7 @@
   var statusText = document.getElementById('statusText');
   var modeLabel = document.getElementById('modeLabel');
   var viewBtn = document.getElementById('viewBtn');
+  var addScrapBtn = document.getElementById('addScrapBtn');
   var overlay = document.getElementById('overlay');
   var dlgTitle = document.getElementById('dlgTitle');
   var dlgBody = document.getElementById('dlgBody');
@@ -538,10 +905,12 @@
   function updateToolbar() {
     var n = selectionSize();
     var items = selectedItems();
+    var fileCount = items.filter(function (it) { return it.kind === 'file'; }).length;
     document.getElementById('openBtn').disabled = n !== 1;
     document.getElementById('renameBtn').disabled = n !== 1;
     document.getElementById('moveBtn').disabled = n === 0;
     document.getElementById('deleteBtn').disabled = n === 0;
+    if (addScrapBtn) addScrapBtn.disabled = fileCount === 0;
     viewBtn.setAttribute('aria-pressed', listView ? 'true' : 'false');
     viewBtn.textContent = listView ? 'Details view' : 'List view';
     tableEl.classList.toggle('list-view', listView);
@@ -616,6 +985,29 @@
         if (row.kind === 'folder') navigate(row.path);
         else openFile(row.path, row.fileType);
       });
+      if (row.kind === 'file') {
+        tr.addEventListener('pointerdown', function (ev) {
+          if (!airisDrag) return;
+          airisDrag.fromPointer(ev, tr, function () {
+            var myKey = selKey('f', row.path);
+            var paths;
+            if (selected[myKey]) {
+              paths = selectedItems().filter(function (it) { return it.kind === 'file'; }).map(function (it) { return it.path; });
+            } else {
+              paths = [row.path];
+            }
+            if (!paths.length) return null;
+            var label = paths.length === 1 ? basename(paths[0]) : paths.length + ' files';
+            return {
+              data: {
+                'text/plain': paths.join('\n'),
+                'application/x-airis-files': JSON.stringify({ paths: paths })
+              },
+              label: label
+            };
+          });
+        });
+      }
       rowsEl.appendChild(tr);
     });
     // header sort indicators
@@ -970,6 +1362,26 @@
   document.getElementById('renameBtn').addEventListener('click', askRename);
   document.getElementById('moveBtn').addEventListener('click', askMove);
   document.getElementById('deleteBtn').addEventListener('click', askDelete);
+  if (addScrapBtn) addScrapBtn.addEventListener('click', addSelectedToScrapbook);
+  function addSelectedToScrapbook() {
+    var files = selectedItems().filter(function (it) { return it.kind === 'file'; }).map(function (it) { return it.path; });
+    if (!files.length) return;
+    var added = 0, errors = [];
+    var chain = Promise.resolve();
+    files.forEach(function (p) {
+      chain = chain.then(function () {
+        return call('app.act', { id: 'scrapbook', action: 'add', args: { text: p } }).then(function () {
+          added++;
+        }, function (err) {
+          errors.push(String(err && err.message || err));
+        });
+      });
+    });
+    chain.then(function () {
+      if (errors.length) flash(errors[0]);
+      else flash('added ' + added + ' to Scrapbook');
+    });
+  }
   document.getElementById('samplesBtn').addEventListener('click', function () {
     generateSamples(500).catch(function (e) { flash(e.message || String(e)); });
   });
@@ -1012,6 +1424,7 @@
     });
   }
   function boot() {
+    if (framed && window.AirisDrag && !airisDrag) airisDrag = window.AirisDrag.create({ call: call, framed: framed });
     return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
       .then(readStore).then(function (store) {
         if (!store.seeded) {
@@ -1029,7 +1442,8 @@
     { name: 'rename', args: { path: 'string', kind: 'string', name: 'string' }, effect: 'write', agent: true },
     { name: 'move', args: { paths: 'array', to: 'string' }, effect: 'write', agent: true },
     { name: 'delete', args: { paths: 'array' }, effect: 'write', agent: true },
-    { name: 'generate', args: { count: 'number' }, effect: 'write', agent: true }
+    { name: 'generate', args: { count: 'number' }, effect: 'write', agent: true },
+    { name: 'reveal', args: { path: 'string' }, effect: 'read', agent: true }
   ];
   var lastPublish = '';
   function publish() {
@@ -1100,6 +1514,39 @@
     }
     if (action === 'generate') {
       return generateSamples(args.count === undefined ? 500 : args.count);
+    }
+    if (action === 'reveal') {
+      if (typeof args.path !== 'string' || !args.path.trim()) throw new Error('path required');
+      var rp = normPath(args.path);
+      return readStore().then(function (store) {
+        var folders = folderList(store);
+        var isFile = Object.prototype.hasOwnProperty.call(store.files || {}, rp);
+        var isFolder = !isFile && Object.prototype.hasOwnProperty.call(folders, rp);
+        if (!isFile && !isFolder) throw new Error('not found: ' + rp);
+        currentFolder = dirname(rp) || '/';
+        query = '';
+        searchInput.value = '';
+        clearSelection();
+        var key = isFile ? selKey('f', rp) : selKey('d', rp);
+        selected[key] = true;
+        var allRows = buildRows(store);
+        var idx = -1;
+        for (var i = 0; i < allRows.length; i++) {
+          if (allRows[i].path === rp && (allRows[i].kind === 'folder') === isFolder) { idx = i; break; }
+        }
+        if (idx < 0) throw new Error('not found: ' + rp);
+        page = Math.floor(idx / PAGE_SIZE);
+        render();
+        var targetTr = null;
+        var trs = rowsEl.querySelectorAll('tr[data-key]');
+        for (var j = 0; j < trs.length; j++) {
+          if (trs[j].dataset.key === key) { targetTr = trs[j]; break; }
+        }
+        if (targetTr && targetTr.scrollIntoView) {
+          try { targetTr.scrollIntoView({ block: 'center' }); } catch (e) { targetTr.scrollIntoView(); }
+        }
+        return { path: rp, folder: currentFolder, page: page, kind: isFolder ? 'folder' : 'file' };
+      });
     }
     throw new Error('unknown action: ' + action);
   }

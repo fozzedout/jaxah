@@ -30,6 +30,8 @@ var esc = function (s) {
 var APPS = [];          // normalised manifest entries
 var byId = {};          // id -> entry
 var openWins = {};      // id -> .window element
+var pendingInstalls = Object.create(null); // app id -> install/update job promise
+var pendingOpen = Object.create(null);     // app id -> shared open promise while pending
 var booted = false;
 var S = window.AirisSlope;
 var D = window.AirisDock;
@@ -67,7 +69,7 @@ function normaliseApp(a) {
    Open windows (focus order) and the focus-slope state survive refresh/relaunch.
    One localStorage entry: { open: [ids in focus order], slope: slopeState }. */
 var WIN_STORE = 'airis-os.windows.v1';
-var savedWins = { open: [], slope: S.emptySlope() };
+var savedWins = { open: [], slope: S.emptySlope(), docs: {} };
 /* Focus order (most-recent-last); it is tracked live in focusWin/closeApp so
    the foremost window survives refresh. */
 var focusOrder = [];
@@ -81,6 +83,7 @@ var rkEndR = rockerEl ? rockerEl.querySelector('.rk-end[data-side="R"]') : null;
 var rkThumb = rockerTrack ? rockerTrack.querySelector('.rk-thumb') : null;
 var rkView = { t: 0, target: 0, vel: 0, raf: 0, last: 0, holdTimer: 0, onDone: null, dragging: null, holdPointers: {}, carry: null };
 var restoring = false;
+var restoreDocuments = {};
 try {
   var rawWins = localStorage.getItem(WIN_STORE);
   if (rawWins) {
@@ -89,7 +92,14 @@ try {
       var cleanOpen = Array.isArray(parsed.open)
         ? parsed.open.filter(function (id) { return typeof id === 'string'; })
         : [];
-      savedWins = { open: cleanOpen, slope: S.validSlope(parsed.slope) };
+      var cleanDocs = {};
+      if (parsed.docs && typeof parsed.docs === 'object' && !Array.isArray(parsed.docs)) {
+        Object.keys(parsed.docs).forEach(function (id) {
+          var v = parsed.docs[id];
+          if (typeof id === 'string' && id && typeof v === 'string' && v && v.charAt(0) === '/') cleanDocs[id] = v;
+        });
+      }
+      savedWins = { open: cleanOpen, slope: S.validSlope(parsed.slope), docs: cleanDocs };
     }
   }
 } catch (e) {}
@@ -98,10 +108,17 @@ slope = savedWins.slope || S.emptySlope();
 if (slope.full === 'programs') slope.full = null;
 function saveWins() {
   try {
-    savedWins = {
-      open: focusOrder.filter(function (id) { return !!openWins[id] && !(id === DOCK_APP && scrapDockedHost); }),
-      slope: slope
-    };
+    var open = focusOrder.filter(function (id) { return !!openWins[id] && !(id === DOCK_APP && scrapDockedHost); });
+    var prevDocs = savedWins && savedWins.docs && typeof savedWins.docs === 'object' ? savedWins.docs : {};
+    var docs = {};
+    Object.keys(prevDocs).forEach(function (id) {
+      if (openWins[id] && !Object.prototype.hasOwnProperty.call(hostDocs, id) &&
+          typeof prevDocs[id] === 'string' && prevDocs[id]) docs[id] = prevDocs[id];
+    });
+    Object.keys(hostDocs).forEach(function (id) {
+      if (openWins[id] && typeof hostDocs[id] === 'string' && hostDocs[id]) docs[id] = hostDocs[id];
+    });
+    savedWins = { open: open, slope: slope, docs: docs };
     localStorage.setItem(WIN_STORE, JSON.stringify(savedWins));
   } catch (e) {}
 }
@@ -882,34 +899,206 @@ function normalisePhone() {
    path is null (a new document not saved yet): the own key in hostDocs decides.
    On desktop one Scrapbook window docks to the focused host: a real window
    directly below its host in the stacking order, following the host's flat
-   rect, and tucked behind the host whenever it cannot be drawn (unfocused,
-   minimised, full screen, not flat, or no room). Mode is 'inline' only on
-   phone; the shell draws a Show/Hide Scrapbook toggle in every desktop
-   document host's head. lib/dock.js holds the pure geometry/rules. */
+   rect, and stays visible while its host is open, flat, not minimised, not
+   full screen and drawable (focus on another window does not hide it). Mode
+   is 'inline' only on phone; the shell draws a Show/Hide Scrapbook toggle in
+   every desktop document host's head. lib/dock.js holds the pure geometry/rules. */
 var DOCK_APP = 'scrapbook';
 var hostDocs = {};          // app id -> current document path (string) or null
-var scrapWanted = false;    // the user asked for the Scrapbook
+var hostClipInfo = {};      // host id -> { path, hasClips } read on document publish/files.set
 var scrapHost = null;       // host app id the Scrapbook is attached to
 var scrapDockedHost = null; // non-null while the Scrapbook window exists as a dock
+var scrapSplit = false;     // the docked Scrapbook asked for the split workspace
+var scrapSessionAsk = false; // the user's last Show/Hide this session was Show
 var dockHostSent = {};      // host id -> last dock event key
 var dockScrapSent = '';     // last dock event key sent to the Scrapbook window
 var dockSyncing = false;
-
+var SCRAP_STORE = 'airis-os.scrapbook.v1';
+var scrapPrefs = { open: {} };
+try {
+  var rawScrapPrefs = localStorage.getItem(SCRAP_STORE);
+  if (rawScrapPrefs) {
+    var parsedScrapPrefs = JSON.parse(rawScrapPrefs);
+    if (parsedScrapPrefs && typeof parsedScrapPrefs === 'object' && !Array.isArray(parsedScrapPrefs) &&
+        parsedScrapPrefs.open && typeof parsedScrapPrefs.open === 'object' && !Array.isArray(parsedScrapPrefs.open)) {
+      var keys = Object.keys(parsedScrapPrefs.open).filter(function (k) {
+        return typeof parsedScrapPrefs.open[k] === 'boolean';
+      });
+      keys.slice(-300).forEach(function (k) {
+        scrapPrefs.open[k] = parsedScrapPrefs.open[k];
+      });
+    }
+  }
+} catch (e) {}
+function saveScrapPrefs() {
+  try { localStorage.setItem(SCRAP_STORE, JSON.stringify(scrapPrefs)); } catch (e) {}
+}
+function scrapPref(path) {
+  if (typeof path !== 'string' || !path) return null;
+  return Object.prototype.hasOwnProperty.call(scrapPrefs.open, path) ? scrapPrefs.open[path] : null;
+}
+function setScrapPref(path, open) {
+  if (typeof path !== 'string' || !path) return;
+  var o = scrapPrefs.open;
+  delete o[path];
+  o[path] = !!open;
+  var keys = Object.keys(o);
+  if (keys.length > 300) {
+    for (var i = 0; i < keys.length - 300; i++) delete o[keys[i]];
+  }
+  saveScrapPrefs();
+}
+function recordScrapChoice(host, open) {
+  scrapSessionAsk = !!open;
+  if (!host) return;
+  var path = hostDocs[host];
+  if (typeof path === 'string' && path) setScrapPref(path, !!open);
+}
+function fileHasClips(store, path) {
+  if (!store || typeof store !== 'object' || !store.files || typeof store.files !== 'object') return false;
+  var f = store.files[path];
+  return !!(f && Array.isArray(f.scrapbook) && f.scrapbook.length > 0);
+}
+function readHostHasClips(path) {
+  if (typeof path !== 'string' || !path) return false;
+  try {
+    var raw = localStorage.getItem('airis.files.v1');
+    if (!raw) return false;
+    return fileHasClips(JSON.parse(raw), path);
+  } catch (e) { return false; }
+}
+function refreshHostClips(host, path, store) {
+  if (!host) return;
+  if (path === undefined) path = hostDocs[host];
+  var has = false;
+  if (typeof path === 'string' && path) {
+    has = store ? fileHasClips(store, path) : readHostHasClips(path);
+  }
+  hostClipInfo[host] = { path: path == null ? null : path, hasClips: !!has };
+}
+function refreshAllHostClips(store) {
+  Object.keys(hostDocs).forEach(function (host) {
+    refreshHostClips(host, hostDocs[host], store);
+  });
+}
+function hostWanted(host) {
+  if (!host || host === DOCK_APP || !openWins[host] ||
+      !Object.prototype.hasOwnProperty.call(hostDocs, host)) return false;
+  var path = hostDocs[host];
+  if (typeof path === 'string' && path) {
+    var pref = scrapPref(path);
+    if (pref === true) return true;
+    if (pref === false) return false;
+  }
+  var info = hostClipInfo[host];
+  if (info && info.path === path && info.hasClips) return true;
+  return !!scrapSessionAsk;
+}
+function flatDockHosts() {
+  var out = [];
+  function add(id) {
+    if (!id || id === DOCK_APP || out.indexOf(id) !== -1) return;
+    if (!Object.prototype.hasOwnProperty.call(hostDocs, id) || !openWins[id]) return;
+    var w = slope.wins[id];
+    if (!w || w.where !== 'flat' || slope.full === id) return;
+    out.push(id);
+  }
+  for (var i = focusOrder.length - 1; i >= 0; i--) add(focusOrder[i]);
+  Object.keys(hostDocs).forEach(add);
+  return out;
+}
+function computeDockTarget(focused) {
+  return D.targetHost({
+    wanted: function (id) { return hostWanted(id); },
+    currentHost: scrapHost,
+    focusedId: focused,
+    hostDocs: hostDocs,
+    scrapId: DOCK_APP,
+    flatHosts: flatDockHosts()
+  });
+}
+function focusInDock() {
+  var el = openWins[DOCK_APP];
+  if (!el) return false;
+  var a = document.activeElement;
+  if (!a) return false;
+  return a === el || el.contains(a);
+}
+function splitActivePlan(state, dims, held, target) {
+  if (!scrapSplit || isPhone() || held || !dims) return null;
+  if (!openWins[DOCK_APP]) return null;
+  var host = target === undefined ? computeDockTarget(focusedWinId()) : target;
+  if (!host || !hostWanted(host)) return null;
+  if (!Object.prototype.hasOwnProperty.call(hostDocs, host) || !openWins[host]) return null;
+  var win = state && state.wins ? state.wins[host] : null;
+  if (!win || win.where !== 'flat') return null;
+  if (state && state.full === host) return null;
+  var focused = focusedWinId();
+  if (focused !== host && !focusInDock()) return null;
+  var layout = D.splitLayout({ width: dims.width, height: dims.height });
+  if (!layout) return null;
+  return { host: host, layout: layout };
+}
+function layoutFor(state, dims, held) {
+  state = state || slope;
+  var places = S.layoutSlope(state, dims, held ? held.id : null);
+  var target = computeDockTarget(focusedWinId());
+  var split = splitActivePlan(state, dims, held, target);
+  if (split) {
+    var h = split.layout.host;
+    var maxZ = 0;
+    Object.keys(places).forEach(function (id) {
+      if (id === split.host) return;
+      var p = places[id];
+      if (p && p.mode === 'flat' && p.z > maxZ) maxZ = p.z;
+    });
+    places[split.host] = {
+      mode: 'flat', scale: 1, width: h.w, height: h.h,
+      x: h.x + h.w / 2, y: h.y + h.h / 2,
+      z: Math.max(17, maxZ + 1)
+    };
+  }
+  return { places: places, split: split };
+}
+function splitShape(plan) {
+  return plan && plan.layout ? { list: plan.layout.list, editor: plan.layout.editor } : null;
+}
+function endScrapSplit() {
+  if (!scrapSplit) return;
+  scrapSplit = false;
+  dockScrapSent = '';
+  if (slopeOn()) paintSlope(slope, null);
+  else syncDock();
+}
+function endSplitForHost(id) {
+  if (scrapSplit && (id === scrapHost || id === scrapDockedHost)) endScrapSplit();
+}
 function dockPathName(path) {
   var s = String(path || '');
   var i = s.lastIndexOf('/');
   return i >= 0 ? s.slice(i + 1) : s;
 }
+function dockShown(host, g) {
+  if (!host || host !== scrapHost || !hostWanted(host)) return false;
+  var win = slope.wins[host];
+  return !!(g && g.mode === 'dock' && D.visible({
+    hostOpen: !!openWins[host],
+    hostFlat: !!(win && win.where === 'flat'),
+    hostMinimised: !win || win.where !== 'flat',
+    hostFull: slope.full === host,
+    dockable: !!g.dockable
+  }));
+}
 function dockStatus(host) {
   host = host || scrapHost;
   var dims = slopeDims();
-  var places = S.layoutSlope(slope, dims);
-  var g = host ? hostDockGeometry(host, places, dims) : { mode: 'inline', path: null, dockable: false };
-  var open = !!(scrapWanted && scrapHost === host);
-  var shown = !!(open && g.mode === 'dock' && g.dockable && focusedWinId() === host);
+  var L = layoutFor(slope, dims);
+  var g = host ? hostDockGeometry(host, L.places, dims, L.split) : { mode: 'inline', path: null, dockable: false };
+  var open = !!(host && hostWanted(host) && scrapHost === host);
+  var shown = !!(open && dockShown(host, g));
   return { host: host || null, path: hostDocs[host] || null, mode: g.mode === 'dock' ? 'dock' : 'inline', open: open, shown: shown };
 }
-function hostDockGeometry(host, places, dims) {
+function hostDockGeometry(host, places, dims, splitInfo) {
   var res = { host: host, path: hostDocs[host] || null, mode: 'inline', rect: null, hostRect: null, reason: '', dockable: false };
   if (!host || host === DOCK_APP || !openWins[host] || !Object.prototype.hasOwnProperty.call(hostDocs, host)) { res.reason = 'no-host'; return res; }
   if (isPhone()) { res.reason = 'phone'; return res; }
@@ -917,10 +1106,18 @@ function hostDockGeometry(host, places, dims) {
   var win = slope.wins[host];
   if (!win) { res.reason = 'no-win'; return res; }
   if (win.where !== 'flat') {
-    res.reason = win.want === 0 ? 'minimised' : 'not-flat';
+    res.reason = 'not-flat';
     return res;
   }
   if (slope.full === host) { res.reason = 'full'; return res; }
+  if (splitInfo && splitInfo.host === host) {
+    var lay = splitInfo.layout;
+    res.hostRect = { x: lay.host.x, y: lay.host.y, w: lay.host.w, h: lay.host.h };
+    res.dockable = true;
+    res.rect = lay.dock;
+    res.split = { list: lay.list, editor: lay.editor };
+    return res;
+  }
   var p = places && places[host];
   if (!p || p.mode !== 'flat') { res.reason = 'not-flat'; return res; }
   var hostRect = {
@@ -945,34 +1142,40 @@ function hostDockGeometry(host, places, dims) {
   res.room = room;
   return res;
 }
-function sendDockToScrap(host, path, shown) {
+function sendDockToScrap(host, path, shown, split) {
   if (!openWins[DOCK_APP]) return;
-  var key = (host || '') + '|' + (path || '') + '|' + (shown ? '1' : '0');
+  var sp = split ? split.list + ',' + split.editor : '0';
+  var key = (host || '') + '|' + (path || '') + '|' + (shown ? '1' : '0') + '|' + sp;
   if (dockScrapSent === key) return;
   dockScrapSent = key;
   var fr = openWins[DOCK_APP].querySelector('iframe');
-  if (fr && fr.contentWindow) postToWindow(fr.contentWindow, { airis: 1, event: 'dock', host: host || null, path: path || null, shown: !!shown });
+  if (fr && fr.contentWindow) postToWindow(fr.contentWindow, {
+    airis: 1, event: 'dock', host: host || null, path: path || null, shown: !!shown,
+    split: split ? { list: split.list, editor: split.editor } : null
+  });
 }
 function scrapDockPayload() {
   var host = scrapDockedHost || scrapHost;
   var dims = slopeDims();
-  var places = S.layoutSlope(slope, dims);
-  var g = host ? hostDockGeometry(host, places, dims) : { mode: 'inline', path: null, dockable: false };
-  var shown = !!(host && scrapWanted && g.mode === 'dock' && g.dockable && focusedWinId() === host);
-  return { host: host || null, path: hostDocs[host] || null, shown: shown };
+  var L = layoutFor(slope, dims);
+  var g = host ? hostDockGeometry(host, L.places, dims, L.split) : { mode: 'inline', path: null, dockable: false };
+  var shown = !!(host && dockShown(host, g));
+  var split = shown && g.split ? { list: g.split.list, editor: g.split.editor } : null;
+  return { host: host || null, path: hostDocs[host] || null, shown: shown, split: split };
 }
+var DOCK_FOLDER_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h4l1.6 1.8h7.4A1.5 1.5 0 0 1 18 7.3v7.2A1.5 1.5 0 0 1 16.5 16h-13A1.5 1.5 0 0 1 2 14.5v-9z"></path></svg>';
 function paintDockHead(el, host, path) {
   var head = el.querySelector(':scope > .slope-head[data-dock-head]');
   if (!head) {
     clearSlopeChrome(el);
-    var app = byId[DOCK_APP] || {};
     head = chromeNode('<div class="slope-head" data-dock-head>' +
-      '<button type="button" class="slope-btn slope-close" data-act="dock-close" aria-label="Close Scrapbook" title="Close Scrapbook">' + HUD_CLOSE + '</button>' +
-      '<span class="slope-mark" aria-hidden="true">' + esc(app.icon || '🗂️') + '</span>' +
-      '<b>' + esc(app.name || 'Scrapbook') + '</b>' +
-      '<span class="slope-place" data-dock-place></span></div>');
+      '<span class="slope-mark dock-folder" aria-hidden="true">' + DOCK_FOLDER_SVG + '</span>' +
+      '<b class="dock-title">SCRAPBOOK</b>' +
+      '<span class="slope-place" data-dock-place></span>' +
+      '<button type="button" class="slope-btn slope-close slope-dock-close" data-act="dock-close" aria-label="Close Scrapbook" title="Close Scrapbook">' + HUD_CLOSE + '</button>' +
+      '</div>');
     head.querySelector('[data-act="dock-close"]').addEventListener('click', function () {
-      act('close', { id: DOCK_APP }, 'human');
+      act('scrapbook', { id: scrapHost || scrapDockedHost, open: false }, 'human');
     });
     el.insertBefore(head, el.firstChild);
   }
@@ -1011,6 +1214,7 @@ function paintDockWindow(host, rect, shown, places) {
   el.style.height = rect.h + 'px';
   el.style.setProperty('--room-w', rect.w + 'px');
   el.style.setProperty('--room-h', rect.h + 'px');
+  el.style.setProperty('--dock-tuck', D.TUCK + 'px');
   el.style.left = '0px';
   el.style.top = '0px';
   el.style.transform = 'translate(' + x + 'px, ' + rect.y + 'px) scale(1)';
@@ -1039,7 +1243,6 @@ function removeDockedScrapWindow(keepScrap) {
     el.remove();
     delete openWins[DOCK_APP];
     focusOrder = focusOrder.filter(function (k) { return k !== DOCK_APP; });
-    if (!keepScrap) { scrapWanted = false; scrapHost = null; }
     renderPrograms();
   } finally {
     scrapDockedHost = null;
@@ -1073,49 +1276,46 @@ function convertScrapbookToDock(host) {
   scrapDockedHost = host;
   dockScrapSent = '';
 }
-function syncDock(places, dims) {
+function syncDock(places, dims, splitInfo) {
   if (!D || dockSyncing) return;
   dockSyncing = true;
   try {
     var pDims = dims || slopeDims();
-    var pPlaces = places || S.layoutSlope(slope, pDims);
     var focused = focusedWinId();
-    Object.keys(hostDocs).forEach(function (id) { if (!openWins[id]) { delete hostDocs[id]; delete dockHostSent[id]; } });
-    var target = D.targetHost({ wanted: scrapWanted, currentHost: scrapHost, focusedId: focused, hostDocs: hostDocs, scrapId: DOCK_APP });
-    if (scrapWanted) {
-      if (target) {
-        if (target !== scrapHost) { scrapHost = target; dockScrapSent = ''; }
-      } else if (!(scrapHost && openWins[scrapHost] && Object.prototype.hasOwnProperty.call(hostDocs, scrapHost))) {
-        scrapHost = null;
-      }
-    } else if (scrapHost && (!openWins[scrapHost] || !Object.prototype.hasOwnProperty.call(hostDocs, scrapHost))) {
-      scrapHost = null;
+    Object.keys(hostDocs).forEach(function (id) {
+      if (!openWins[id]) { delete hostDocs[id]; delete dockHostSent[id]; delete hostClipInfo[id]; }
+    });
+    var target = computeDockTarget(focused);
+    if (target !== scrapHost) { scrapHost = target; dockScrapSent = ''; }
+    var pPlaces, splitPlan;
+    if (places) {
+      pPlaces = places;
+      splitPlan = splitInfo !== undefined ? splitInfo : null;
+    } else {
+      var L = layoutFor(slope, pDims);
+      pPlaces = L.places;
+      splitPlan = L.split;
     }
-
-    if (!scrapWanted || !scrapHost) {
-      if (scrapDockedHost) closeDockWindowInternal(false);
+    var desired = scrapHost && hostWanted(scrapHost) ? scrapHost : null;
+    if (!desired) {
+      if (openWins[DOCK_APP] && scrapDockedHost) closeDockWindowInternal(false);
       dockScrapSent = '';
     } else {
-      var host = scrapHost;
-      var g = hostDockGeometry(host, pPlaces, pDims);
+      var host = desired;
+      var g = hostDockGeometry(host, pPlaces, pDims, splitPlan);
       if (g.mode === 'dock' && g.rect) {
         if (!openWins[DOCK_APP]) openDockWindow(host);
         else if (slope.wins[DOCK_APP]) convertScrapbookToDock(host);
         scrapDockedHost = host;
-        var shown = D.visible({
-          hostOpen: !!openWins[host],
-          hostFocused: focused === host,
-          hostMinimised: false,
-          dockable: g.dockable
-        });
+        var shown = dockShown(host, g);
         paintDockWindow(host, g.rect, shown, pPlaces);
-        sendDockToScrap(host, g.path, shown);
+        sendDockToScrap(host, g.path, shown, shown && g.split ? g.split : null);
       } else if (g.mode === 'dock') {
         if (openWins[DOCK_APP] && scrapDockedHost) {
           var del = openWins[DOCK_APP];
           del.style.visibility = 'hidden';
           del.classList.add('dock-hidden');
-          sendDockToScrap(host, g.path, false);
+          sendDockToScrap(host, g.path, false, null);
         } else {
           dockScrapSent = '';
         }
@@ -1128,10 +1328,10 @@ function syncDock(places, dims) {
     // Tell every open document host where its Scrapbook stands (mode, open, shown).
     Object.keys(hostDocs).forEach(function (host) {
       if (!openWins[host]) return;
-      var g = hostDockGeometry(host, pPlaces, pDims);
-      var open = !!(scrapWanted && scrapHost === host);
+      var g = hostDockGeometry(host, pPlaces, pDims, splitPlan);
+      var open = !!(scrapHost === host && hostWanted(host));
       var mode = g.mode;
-      var shown = !!(open && g.mode === 'dock' && g.dockable && focused === host);
+      var shown = !!(open && dockShown(host, g));
       var ev = { event: 'dock', host: host, path: hostDocs[host] || null, mode: mode, open: open, shown: shown };
       var key = [ev.host, ev.path, ev.mode, ev.open ? 1 : 0, ev.shown ? 1 : 0].join('|');
       if (dockHostSent[host] === key) return;
@@ -1141,6 +1341,7 @@ function syncDock(places, dims) {
     });
     Object.keys(dockHostSent).forEach(function (id) { if (!openWins[id]) delete dockHostSent[id]; });
     paintScrapToggles();
+    paintImportUpdates();
   } finally {
     dockSyncing = false;
   }
@@ -1221,6 +1422,59 @@ function paintScrapToggles() {
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
   });
 }
+function paintImportUpdates() {
+  Object.keys(openWins).forEach(function (id) {
+    if (id === DOCK_APP) return;
+    var el = openWins[id];
+    if (!el) return;
+    var head = el.querySelector(':scope > .slope-head');
+    if (!head) return;
+    var outdated = isOldImport(id);
+    var btn = head.querySelector(':scope > .slope-update');
+    if (!outdated || isPhone()) {
+      if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
+      return;
+    }
+    var rec = installs.records[id], cat = catById[id];
+    if (!rec || !cat) return;
+    var name = (byId[id] && byId[id].name) || (rec.entry && rec.entry.name) || id;
+    var x = recVersion(rec), y = cat.version;
+    var title = name + ' is an imported copy, version ' + x + '. Replace it with version ' + y + ' from this site. Your files are kept.';
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'slope-update';
+      btn.textContent = 'Update';
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var r = installs.records[id], c = catById[id];
+        if (!r || !c) return;
+        var nm = (byId[id] && byId[id].name) || (r.entry && r.entry.name) || c.name || id;
+        var pub = published[id];
+        if (pub && pub.state && pub.state.dirty === true) {
+          if (!window.confirm(nm + ' has unsaved changes. Replace it with version ' + c.version +
+              ' from this site? Unsaved changes will be lost.')) return;
+        }
+        act('install', { id: id }, 'human').then(function () {
+          if (openWins[id]) closeApp(id);
+          return openApp(id);
+        }).catch(function (err) {
+          whisperSay((err && err.message) || String(err), 'Update');
+        });
+      });
+    }
+    if (btn.getAttribute('title') !== title) {
+      btn.setAttribute('title', title);
+      btn.setAttribute('aria-label', title);
+    }
+    var btns = head.querySelector(':scope > .slope-btns');
+    if (btns) {
+      if (btn.nextSibling !== btns) head.insertBefore(btn, btns);
+    } else if (btn.parentNode !== head) {
+      head.appendChild(btn);
+    }
+  });
+}
 function paintSlope(state, held) {
   if (!slopeOn()) return;
   held = held || null;
@@ -1235,7 +1489,8 @@ function paintSlope(state, held) {
   }
   drawSlopeGround();
   var dims = slopeDims();
-  var places = S.layoutSlope(state, dims, held ? held.id : null);
+  var layout = layoutFor(state, dims, held);
+  var places = layout.places;
   var seen = {};
   Object.keys(state.wins).forEach(function (id) { seen[id] = true; });
   Object.keys(openWins).forEach(function (id) { seen[id] = true; });
@@ -1261,7 +1516,7 @@ function paintSlope(state, held) {
     dockPlaces = Object.assign({}, places);
     dockPlaces[held.id] = held.at;
   }
-  syncDock(dockPlaces, dims);
+  syncDock(dockPlaces, dims, layout.split);
 }
 /* ── Edge strips (phone): one slice per parked window ─────────────────────
    At rest the 20px strip shows only the edge of the window nearest the flat,
@@ -1315,7 +1570,7 @@ function commitSlope(next, activeId) {
   var dims = slopeDims();
   var active = activeId && slope.wins[activeId] && winEl(activeId) ? activeId : null;
   if (active && slopeOn()) {
-    var placed = S.layoutSlope(slope, dims)[active];
+    var placed = layoutFor(slope, dims).places[active];
     if (!placed || placed.mode === 'dock') active = null;
   }
   if (!active) active = S.nextActive(slope, dims);
@@ -1550,7 +1805,7 @@ function slopePointerFocus(id) {
   }
   if (!slopeOn()) { focusWin(id); return; }
   if (!winEl(id)) return;
-  var placed = S.layoutSlope(slope, slopeDims())[id];
+  var placed = layoutFor(slope, slopeDims()).places[id];
   var mode = placed ? placed.mode : 'dock';
   if (mode === 'dock') { attendSlope(id); return; }
   var win = slope.wins[id];
@@ -1626,8 +1881,9 @@ function startSlopeCarry(ev, id, grip) {
   if (ev.button !== 0) return;
   var target = ev.target;
   if (target && target.closest && target.closest('button:not([data-slope-grip]), a')) return;
+  endSplitForHost(id);
   var dims = slopeDims();
-  var at = S.layoutSlope(slope, dims)[id];
+  var at = layoutFor(slope, dims).places[id];
   if (!at) return;
   var from = slopePoint(ev);
   var g = {
@@ -1668,7 +1924,8 @@ function startSlopeCarry(ev, id, grip) {
 
 function startSlopeResize(ev, id, edge, handle) {
   if (slopeGesture || !slope.wins[id]) return;
-  var placed = S.layoutSlope(slope, slopeDims())[id];
+  endSplitForHost(id);
+  var placed = layoutFor(slope, slopeDims()).places[id];
   if (!placed || placed.mode !== 'flat' || slope.full === id) return;
   ev.preventDefault();
   ev.stopPropagation();
@@ -1940,8 +2197,39 @@ function sandboxFrame(title, code, url) {
   return frame;
 }
 
+function waitForPendingInstall(id, opts) {
+  if (pendingOpen[id]) return pendingOpen[id];
+  var pending = pendingInstalls[id];
+  var meta = byId[id] || catById[id] || {};
+  whisperSay('Updating ' + (meta.name || meta.title || id) + '\u2026', 'apps');
+  var gate = new Promise(function (resolve) {
+    var done = false, timer = null;
+    var finish = function () {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(finish, 15000);
+    Promise.resolve(pending).then(finish, finish);
+  });
+  var copy = {};
+  Object.keys(opts || {}).forEach(function (k) { copy[k] = opts[k]; });
+  copy._waited = true;
+  var p = gate.then(function () { return openApp(id, copy); }).then(function (v) {
+    delete pendingOpen[id];
+    return v;
+  }, function (err) {
+    delete pendingOpen[id];
+    throw err;
+  });
+  pendingOpen[id] = p;
+  return p;
+}
+
 function openApp(id, opts) {
   opts = opts || {};
+  if (!openWins[id] && pendingInstalls[id] && !opts._waited) return waitForPendingInstall(id, opts);
   var app = byId[id];
   if (!app) { floor.show('no such app: ' + id); return; }
   if (app.launch === 'standalone') {
@@ -1985,6 +2273,9 @@ function openApp(id, opts) {
   frameIds.set(frame, id);
   function newDocument() {
     if (openWins[id] !== el) return;
+    if (dragState && dragState.from === id) dragAbort();
+    else if (dragState && dragState.target === id) dragFinish(false);
+    delete dragAccepts[id];
     frameGen[id] = (frameGen[id] || 0) + 1;
     abortStreamsFor(id);
     clearPublished(id);
@@ -2010,7 +2301,7 @@ function openApp(id, opts) {
     var target = ev.target;
     if (!target || !target.closest) return;
     if (isPhone()) {
-      var placed = slope.wins[id] ? S.layoutSlope(slope, slopeDims())[id] : null;
+      var placed = slope.wins[id] ? layoutFor(slope, slopeDims()).places[id] : null;
       if (!placed || placed.mode === 'flat') {
         var phoneGrip = target.closest('[data-slope-grip]');
         if (phoneGrip && !target.closest('.slope-btn, button, a')) startSlopeCarry(ev, id, phoneGrip);
@@ -2043,13 +2334,26 @@ function openApp(id, opts) {
     slopePointerFocus(id);
   }, true);
   el.addEventListener('focusin', function () { if (slopeOn()) attendSlope(id); });
-  frame.addEventListener('focus', function () { if (slopeOn()) attendSlope(id); });
+  frame.addEventListener('focus', function () {
+    if (id === DOCK_APP && scrapDockedHost) {
+      if (slopeOn() && focusedWinId() !== scrapDockedHost) focusWin(scrapDockedHost);
+      return;
+    }
+    if (slopeOn()) attendSlope(id);
+  });
   title.querySelector('.w-close').addEventListener('click', function () { act('close', { id: id }, 'human'); });
   title.querySelector('.w-max').addEventListener('click', function () { act('maximise', { id: id }, 'human'); });
   title.querySelector('.w-min').addEventListener('click', function () { act('minimise', { id: id }, 'human'); });
 
   wins.appendChild(el);
   openWins[id] = el;
+  if (id !== DOCK_APP && isOldImport(id)) {
+    var rec = installs.records[id], cat = catById[id];
+    if (rec && cat) {
+      var nm = app.name || (rec.entry && rec.entry.name) || id;
+      whisperSay(nm + ' here is an old imported copy (v' + recVersion(rec) + '). Press Update in its title bar to get v' + cat.version + '.', 'imported copy');
+    }
+  }
   if (id === DOCK_APP && opts.dockHost) {
     scrapDockedHost = opts.dockHost;
     focusOrder = focusOrder.filter(function (k) { return k !== id && !!openWins[k]; });
@@ -2073,17 +2377,20 @@ function openApp(id, opts) {
 function closeApp(id, opts) {
   opts = opts || {};
   var el = openWins[id];
+  if (dragState && dragState.from === id) dragAbort();
+  else if (dragState && dragState.target === id) dragFinish(false);
+  delete dragAccepts[id];
+  if (scrapSplit && (id === DOCK_APP || id === scrapHost || id === scrapDockedHost)) endScrapSplit();
   harnessClose(id);
   if (id === DOCK_APP) {
+    if (!opts.keepScrap) recordScrapChoice(scrapHost || scrapDockedHost, false);
     scrapDockedHost = null;
     dockScrapSent = '';
-    if (!opts.keepScrap) { scrapWanted = false; scrapHost = null; }
-  } else if (id === scrapHost) {
-    scrapWanted = false;
-    scrapHost = null;
   }
   delete hostDocs[id];
+  delete hostClipInfo[id];
   delete dockHostSent[id];
+  delete restoreDocuments[id];
   if (!el) return;
   cancelSlopeGesture();
   var wasFocused = el.classList.contains('focused');
@@ -2578,7 +2885,10 @@ document.addEventListener('pointermove', function (e) {
 function route() {
   var h = location.hash;
   var m = h.match(/^#app\/(.+)$/);
-  if (m && byId[m[1]]) openApp(m[1]);
+  if (m && (byId[m[1]] || pendingInstalls[m[1]])) {
+    var res = openApp(m[1]);
+    if (res && typeof res.catch === 'function') res.catch(function () {});
+  }
 }
 window.addEventListener('hashchange', route);
 
@@ -2683,6 +2993,27 @@ function makeRecord(entry, code, source) {
   return { schema: CONTRACT.installRecord.schema, id: entry.id, version: entry.version, source: source,
     installedAt: new Date().toISOString(), entry: JSON.parse(JSON.stringify(entry)), code: entry.install === 'code' ? code : null };
 }
+function recVersion(rec) {
+  if (!rec) return '';
+  return rec.version != null ? rec.version : (rec.entry && rec.entry.version != null ? rec.entry.version : '');
+}
+function compareVersions(a, b) {
+  var pa = String(a == null ? '' : a).split('.');
+  var pb = String(b == null ? '' : b).split('.');
+  var n = Math.max(pa.length, pb.length);
+  for (var i = 0; i < n; i++) {
+    var xa = parseInt(pa[i] || '0', 10), xb = parseInt(pb[i] || '0', 10);
+    if (!isFinite(xa)) xa = 0;
+    if (!isFinite(xb)) xb = 0;
+    if (xa !== xb) return xa < xb ? -1 : 1;
+  }
+  return 0;
+}
+function isOldImport(id) {
+  var rec = installs.records[id], cat = catById[id];
+  if (!rec || !cat || rec.source !== 'import') return false;
+  return compareVersions(recVersion(rec), cat.version) < 0;
+}
 function fetchCode(entry) {
   return fetch(entry.url, { cache: 'no-store' }).then(function (r) {
     if (!r.ok) throw new Error(entry.url + ' HTTP ' + r.status);
@@ -2723,9 +3054,14 @@ function syncCatalogue() {
     if (stale && e.install === 'link' && rec.version === e.version) {
       installs.records[e.id] = makeRecord(e, null, 'catalogue'); return; // metadata-only refresh
     }
-    jobs.push(installFromCatalogue(e.id, null).then(function () {
+    var job = installFromCatalogue(e.id, null).then(function () {
       trailAdd('system', stale ? 'update' : 'install', e.id + ' v' + e.version);
-    }, function (err) { trailAdd('system', 'install-failed', e.id + ': ' + err.message); }));
+    }, function (err) { trailAdd('system', 'install-failed', e.id + ': ' + err.message); });
+    pendingInstalls[e.id] = job;
+    job.then(function () {
+      if (pendingInstalls[e.id] === job) delete pendingInstalls[e.id];
+    });
+    jobs.push(job);
   });
   Object.keys(installs.records).forEach(function (id) {
     var errs = validRecord(installs.records[id]);
@@ -2782,7 +3118,7 @@ function importBundle(text) {
   var b;
   try { b = JSON.parse(text); } catch (e) { throw new Error('not JSON: ' + e.message); }
   if (!b || b.schema !== CONTRACT.bundle.schema || !Array.isArray(b.records)) throw new Error('not an ' + CONTRACT.bundle.schema + ' bundle');
-  var imported = [], unchanged = [], skipped = [], queued = [];
+  var imported = [], unchanged = [], skipped = [], queued = [], refresh = [];
   b.records.forEach(function (r) {
     if (r && r.schema === 'airis.workspace/1') {
       queued.push(r.ws);
@@ -2794,19 +3130,37 @@ function importBundle(text) {
     var errs = validRecord(r);
     if (errs.length) { skipped.push({ id: r && r.id, reason: errs.join('; ') }); return; }
     var cur = installs.records[r.id];
-    // Identical to what is installed: leave it alone (keeps catalogue updates flowing).
+    var catEntry = catById[r.id];
+    var source = r.source === 'catalogue' && catEntry ? 'catalogue' : 'import';
+    // Identical to what is installed: leave it alone (keeps catalogue updates flowing),
+    // except a catalogue-sourced record adopting the catalogue source.
     if (cur && cur.version === r.version && cur.code === (r.code == null ? null : r.code) &&
-        JSON.stringify(cur.entry) === JSON.stringify(r.entry)) { unchanged.push(r.id); return; }
-    var rec = makeRecord(r.entry, r.code, 'import');
+        JSON.stringify(cur.entry) === JSON.stringify(r.entry) && cur.source === source) {
+      unchanged.push(r.id); return;
+    }
+    var rec = makeRecord(r.entry, r.code, source);
     rec.version = r.version || r.entry.version;
     installs.records[r.id] = rec;
     installs.removed = installs.removed.filter(function (x) { return x !== r.id; });
     imported.push(r.id);
+    if (source === 'catalogue' && String(rec.version) !== String(catEntry.version)) refresh.push(r.id);
   });
   imported.forEach(closeApp);   // a replaced app restarts from its new record
   if (!saveInstalls()) throw new Error('browser storage is full or blocked');
   rebuildApps();
-  return { imported: imported, unchanged: unchanged, skipped: skipped, queued: queued };
+  var jobs = [];
+  refresh.forEach(function (id) {
+    var job = installFromCatalogue(id, null).then(function () {
+      trailAdd('system', 'update', id + ' v' + catById[id].version);
+    }, function (err) {
+      trailAdd('system', 'install-failed', id + ': ' + err.message);
+    });
+    pendingInstalls[id] = job;
+    job.then(function () { if (pendingInstalls[id] === job) delete pendingInstalls[id]; });
+    jobs.push(job);
+  });
+  var result = { imported: imported, unchanged: unchanged, skipped: skipped, queued: queued };
+  return jobs.length ? Promise.all(jobs).then(function () { return result; }) : result;
 }
 
 /* ── state: the whole OS as plain data (no secret values, ever) ─────── */
@@ -2827,7 +3181,7 @@ function state() {
       where: w.where,
       r: { x: w.r.x, y: w.r.y, w: w.r.w, h: w.r.h },
       want: w.want,
-      mode: p ? p.mode : (w.want === 0 ? 'dock' : w.where === 'flat' ? 'flat' : 'slope')
+      mode: p ? p.mode : (w.want === 0 && w.where !== 'flat' ? 'dock' : w.where === 'flat' ? 'flat' : 'slope')
     };
   });
   return {
@@ -2847,7 +3201,11 @@ function state() {
     windows: {
       open: focusOrder.filter(function (id) { return !!openWins[id]; }),
       focused: focused,
-      dock: { host: scrapHost, dockedHost: scrapDockedHost, path: hostDocs[scrapHost] || null, open: scrapWanted, shown: !!(scrapWanted && scrapDockedHost && focused === scrapDockedHost) },
+      dock: (function () {
+        var st = scrapHost ? dockStatus(scrapHost) : null;
+        return { host: scrapHost, dockedHost: scrapDockedHost, path: hostDocs[scrapHost] || null,
+          open: !!(st && st.open), shown: !!(st && st.shown) };
+      })(),
       slope: {
         on: on,
         full: slope.full,
@@ -2867,8 +3225,12 @@ var STRETCH_EDGES = { n: true, s: true, e: true, w: true };
 var ACTIONS = {
   open: function (a) {
     if (a.id === 'programs') throw new Error('Program Manager is always on the desktop');
-    need(a.id);
-    return openApp(a.id) || 'open';
+    if (!byId[a.id] && !pendingInstalls[a.id]) throw new Error('no such installed app: ' + a.id);
+    var res = openApp(a.id);
+    if (res && typeof res.then === 'function') {
+      return res.then(function (v) { return typeof v === 'string' ? v : 'open'; });
+    }
+    return res || 'open';
   },
   close: function (a) {
     if (a.id === 'programs') throw new Error('Program Manager is not closed');
@@ -2884,13 +3246,20 @@ var ACTIONS = {
       return 'focused';
     }
     need(a.id);
-    if (!openWins[a.id]) return openApp(a.id) || 'opened';
+    if (!openWins[a.id]) {
+      var opened = openApp(a.id);
+      if (opened && typeof opened.then === 'function') {
+        return opened.then(function (v) { return typeof v === 'string' ? v : 'opened'; });
+      }
+      return opened || 'opened';
+    }
     if (!slopeOn()) openWins[a.id].classList.remove('min');
     focusWin(a.id);
     return 'focused';
   },
   minimise: function (a) {
     needWin(a.id);
+    endSplitForHost(a.id);
     if (slopeOn()) { commitSlope(S.minimise(slope, a.id), a.id); return 'minimised'; }
     openWins[a.id].classList.add('min');
     saveWins();
@@ -2899,6 +3268,7 @@ var ACTIONS = {
   maximise: function (a) {
     needWin(a.id);
     if (isPhone()) return 'phone: the focus window is already full';
+    endSplitForHost(a.id);
     if (slopeOn()) { commitSlope(S.toggleMax(slope, a.id), a.id); return 'maximised'; }
     return 'maximised';
   },
@@ -2906,6 +3276,7 @@ var ACTIONS = {
     requireSlope();
     needWin(a.id);
     if (a.side !== undefined && a.side !== null && a.side !== 'L' && a.side !== 'R') throw new Error("side must be 'L' or 'R'");
+    endSplitForHost(a.id);
     var next = S.sendWindow(slope, a.id, a.side == null ? undefined : a.side, a.icon ? 0 : 1);
     commitSlope(next, a.id);
     return 'sent';
@@ -2915,6 +3286,7 @@ var ACTIONS = {
     needWin(a.id);
     if (a.half !== 'top' && a.half !== 'bottom') throw new Error('half must be top or bottom');
     if (isPhone()) return 'phone: halves are desktop-only';
+    endSplitForHost(a.id);
     commitSlope(S.takeHalf(slope, a.id, a.half), a.id);
     return 'halved';
   },
@@ -2949,12 +3321,14 @@ var ACTIONS = {
     if (a.id === 'programs') throw new Error('Program Manager is not full screen');
     needWin(a.id);
     if (isPhone()) return 'phone: the focus window is already full';
+    endSplitForHost(a.id);
     commitSlope(S.toggleFull(slope, a.id), a.id);
     return slope.full === a.id ? 'full' : 'restored';
   },
   shunt: function (a) {
     requireSlope();
     needWin(a.id);
+    endSplitForHost(a.id);
     commitSlope(S.shuntOthers(slope, a.id), a.id);
     return 'shunted';
   },
@@ -2978,6 +3352,7 @@ var ACTIONS = {
       viewStartHold();
       return 'placed';
     }
+    endSplitForHost(a.id);
     var next = S.dropWindow(S.liftWindow(slope, a.id), a.id, a.x * dims.width, a.y * dims.height, dims, !!a.icon);
     commitSlope(next, a.id);
     return 'placed';
@@ -2988,6 +3363,7 @@ var ACTIONS = {
     if (!RESIZE_EDGES[a.edge]) throw new Error('edge must be n, s, e, w, ne, nw, se or sw');
     if (typeof a.dx !== 'number' || !Number.isFinite(a.dx)) throw new Error('dx must be a finite number');
     if (typeof a.dy !== 'number' || !Number.isFinite(a.dy)) throw new Error('dy must be a finite number');
+    endSplitForHost(a.id);
     commitSlope(S.resizeWindow(slope, a.id, a.edge, a.dx, a.dy, slopeDims()), a.id);
     return 'resized';
   },
@@ -2995,6 +3371,7 @@ var ACTIONS = {
     requireSlope();
     needWin(a.id);
     if (!STRETCH_EDGES[a.edge]) throw new Error('edge must be n, s, e or w');
+    endSplitForHost(a.id);
     commitSlope(S.stretchWindow(slope, a.id, a.edge, slopeDims()), a.id);
     return 'stretched';
   },
@@ -3013,10 +3390,13 @@ var ACTIONS = {
     var open = a.open !== false;
     var host = a.id || a.host;
     if (!open) {
-      var oldHost = scrapHost;
+      var oldHost = host || scrapHost || scrapDockedHost || focusedWinId();
+      var hideHost = host || scrapHost || scrapDockedHost || focusedWinId();
+      if (scrapSplit) endScrapSplit();
+      recordScrapChoice(hideHost, false);
       if (openWins[DOCK_APP] && scrapDockedHost) closeDockWindowInternal(false);
-      scrapWanted = false;
-      scrapHost = null;
+      scrapHost = scrapeTargetAfterHide(hideHost);
+      dockScrapSent = '';
       syncDock();
       return dockStatus(host || oldHost);
     }
@@ -3024,12 +3404,18 @@ var ACTIONS = {
     if (!host || host === DOCK_APP) host = scrapHost;
     if (!host || !openWins[host]) throw new Error('no document host window');
     if (!Object.prototype.hasOwnProperty.call(hostDocs, host)) throw new Error('window has no document open');
+    recordScrapChoice(host, true);
     scrapHost = host;
-    scrapWanted = true;
+    scrapDockedHost = scrapDockedHost || null;
+    dockScrapSent = '';
     syncDock();
     return dockStatus(host);
   }
 };
+function scrapeTargetAfterHide(host) {
+  if (host && openWins[host] && Object.prototype.hasOwnProperty.call(hostDocs, host)) return host;
+  return null;
+}
 function need(id) { if (!byId[id]) throw new Error('no such installed app: ' + id); }
 function needWin(id) {
   if (id === 'programs') {
@@ -3295,6 +3681,228 @@ function netUrl(u) {
   if (url.username || url.password) throw new Error('no credentials in urls');
   return url;
 }
+
+/* ── shell-carried drag ───────────────────────────────────────────────
+   HTML5 DnD is never delivered between opaque-origin sandboxed iframes,
+   so an app asks the shell to carry its drag and the shell hit-tests
+   accepting windows with elementsFromPoint while frames are click-through. */
+var dragState = null;
+var dragAccepts = Object.create(null);
+var DRAG_MAX_BYTES = 3 * 1024 * 1024;
+var DRAG_IDLE_MS = 60000;
+function dragBytes(data) {
+  var enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+  var total = 0;
+  Object.keys(data).forEach(function (k) {
+    var s = String(data[k]);
+    total += enc ? enc.encode(s).length : unescape(encodeURIComponent(s)).length;
+    total += k.length;
+  });
+  return total;
+}
+function dragFrameOf(id) {
+  var el = openWins[id];
+  return el ? el.querySelector('iframe') : null;
+}
+function dragSourcePoint(id, x, y) {
+  var fr = dragFrameOf(id);
+  if (!fr) return null;
+  var rect = fr.getBoundingClientRect();
+  var sx = fr.offsetWidth ? rect.width / fr.offsetWidth : 1;
+  var sy = fr.offsetHeight ? rect.height / fr.offsetHeight : 1;
+  if (!sx) sx = 1;
+  if (!sy) sy = 1;
+  return { x: rect.left + x * sx, y: rect.top + y * sy };
+}
+function dragTargetPoint(id, x, y) {
+  var fr = dragFrameOf(id);
+  if (!fr) return { x: x, y: y };
+  var rect = fr.getBoundingClientRect();
+  var sx = fr.offsetWidth ? rect.width / fr.offsetWidth : 1;
+  var sy = fr.offsetHeight ? rect.height / fr.offsetHeight : 1;
+  if (!sx) sx = 1;
+  if (!sy) sy = 1;
+  return { x: (x - rect.left) / sx, y: (y - rect.top) / sy };
+}
+function dragAcceptsTypes(id, types) {
+  var list = dragAccepts[id];
+  if (!Array.isArray(list) || !list.length) return false;
+  for (var i = 0; i < types.length; i++) {
+    if (list.indexOf(types[i]) !== -1) return true;
+  }
+  return false;
+}
+function dragHitTest(x, y, types) {
+  var els = [];
+  try { els = document.elementsFromPoint(x, y) || []; } catch (e) { els = []; }
+  var winEl = null;
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    if (!el) continue;
+    if (dragState && dragState.ghost && (el === dragState.ghost || (dragState.ghost.contains && dragState.ghost.contains(el)))) continue;
+    if (el.closest) {
+      var w = el.closest('.window[data-app-id]');
+      if (w) { winEl = w; break; }
+    }
+  }
+  if (!winEl) return null;
+  var id = winEl.getAttribute('data-app-id');
+  if (!id || !openWins[id] || openWins[id] !== winEl) return null;
+  if (!dragFrameOf(id)) return null;
+  if (!dragAcceptsTypes(id, types)) return null;
+  return id;
+}
+function dragGhostMove(x, y) {
+  if (!dragState || !dragState.ghost) return;
+  dragState.ghost.style.transform = 'translate(' + Math.round(x + 12) + 'px,' + Math.round(y + 12) + 'px)';
+}
+function dragIdleReset() {
+  if (!dragState) return;
+  clearTimeout(dragState.idleTimer);
+  dragState.idleTimer = setTimeout(function () {
+    if (dragState) dragFinish(false);
+  }, DRAG_IDLE_MS);
+}
+function dragSendToTarget(id, phase, x, y, extra) {
+  if (!dragState) return;
+  var fr = dragFrameOf(id);
+  if (!fr || !fr.contentWindow) return;
+  var pt = dragTargetPoint(id, x, y);
+  var msg = { airis: 1, event: 'drag', phase: phase, x: pt.x, y: pt.y, types: dragState.types.slice(), from: dragState.from };
+  if (extra) Object.keys(extra).forEach(function (k) { msg[k] = extra[k]; });
+  postToWindow(fr.contentWindow, msg);
+}
+function dragScheduleOver() {
+  if (!dragState || dragState.raf) return;
+  dragState.raf = requestAnimationFrame(function () {
+    if (!dragState) return;
+    dragState.raf = 0;
+    dragUpdateOver();
+  });
+}
+function dragUpdateOver() {
+  if (!dragState) return;
+  var x = dragState.x, y = dragState.y;
+  var target = dragHitTest(x, y, dragState.types);
+  var prev = dragState.target;
+  if (prev && prev !== target) dragSendToTarget(prev, 'leave', x, y);
+  dragState.target = target;
+  if (target) dragSendToTarget(target, 'over', x, y);
+}
+function dragMoveTo(x, y) {
+  if (!dragState) return;
+  if (x === dragState.x && y === dragState.y) return;
+  dragState.x = x;
+  dragState.y = y;
+  dragGhostMove(x, y);
+  dragIdleReset();
+  dragScheduleOver();
+}
+function dragTeardown() {
+  if (!dragState) return null;
+  var d = dragState;
+  if (d.raf) { try { cancelAnimationFrame(d.raf); } catch (e) {} d.raf = 0; }
+  clearTimeout(d.idleTimer);
+  dragState = null;
+  if (wins) wins.removeAttribute('data-app-drag');
+  if (d.ghost && d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+  return d;
+}
+function dragAbort() {
+  dragTeardown();
+}
+function dragFinish(drop, x, y) {
+  if (!dragState) return false;
+  var d = dragState;
+  if (typeof x === 'number' && isFinite(x)) d.x = x;
+  if (typeof y === 'number' && isFinite(y)) d.y = y;
+  if (d.raf) { try { cancelAnimationFrame(d.raf); } catch (e) {} d.raf = 0; }
+  var targetId = drop ? dragHitTest(d.x, d.y, d.types) : null;
+  if (d.target && d.target !== targetId) dragSendToTarget(d.target, 'leave', d.x, d.y);
+  var targetFr = targetId ? dragFrameOf(targetId) : null;
+  if (targetId && (!targetFr || !targetFr.contentWindow)) targetId = null;
+  var dropMsg = null;
+  if (targetId) {
+    var pt = dragTargetPoint(targetId, d.x, d.y);
+    dropMsg = {
+      airis: 1, event: 'drag', phase: 'drop', x: pt.x, y: pt.y,
+      types: d.types.slice(), from: d.from, data: d.data, self: targetId === d.from
+    };
+  }
+  clearTimeout(d.idleTimer);
+  dragState = null;
+  if (wins) wins.removeAttribute('data-app-drag');
+  if (d.ghost && d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+  if (dropMsg && targetFr && targetFr.contentWindow) postToWindow(targetFr.contentWindow, dropMsg);
+  var sourceFr = dragFrameOf(d.from);
+  if (sourceFr && sourceFr.contentWindow) {
+    postToWindow(sourceFr.contentWindow, { airis: 1, event: 'drag', phase: 'end', dropped: !!targetId });
+  }
+  if (targetId) {
+    trailAdd('app:' + d.from, 'drag.drop', d.from + ' -> ' + targetId + ' (' + d.types.join(', ') + ')');
+  }
+  return true;
+}
+function dragStart(id, a) {
+  if (dragState) throw new Error('another drag is active');
+  if (!a || !a.data || typeof a.data !== 'object' || Array.isArray(a.data)) throw new Error('drag data object required');
+  var data = {};
+  var keys = Object.keys(a.data);
+  if (!keys.length) throw new Error('drag data required');
+  keys.forEach(function (k) {
+    if (typeof k !== 'string' || !k) throw new Error('invalid drag type');
+    if (typeof a.data[k] !== 'string') throw new Error('drag data must be strings');
+    data[k] = a.data[k];
+  });
+  if (dragBytes(data) > DRAG_MAX_BYTES) throw new Error('drag data too large');
+  if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.isActive) {
+    throw new Error('drag needs a user gesture');
+  }
+  if (typeof a.x !== 'number' || !isFinite(a.x) || typeof a.y !== 'number' || !isFinite(a.y)) throw new Error('drag position required');
+  var fr = dragFrameOf(id);
+  if (!fr) throw new Error('source frame unavailable');
+  var pt = dragSourcePoint(id, a.x, a.y) || { x: a.x, y: a.y };
+  var ghost = document.createElement('div');
+  ghost.className = 'app-drag-ghost';
+  ghost.textContent = String(a.label == null ? '' : a.label);
+  ghost.style.transform = 'translate(' + Math.round(pt.x + 12) + 'px,' + Math.round(pt.y + 12) + 'px)';
+  document.body.appendChild(ghost);
+  dragState = {
+    from: id, sourceGen: frameGen[id] || 0,
+    data: data, types: keys,
+    x: pt.x, y: pt.y, target: null,
+    ghost: ghost, raf: 0, idleTimer: 0
+  };
+  if (wins) wins.setAttribute('data-app-drag', '');
+  dragIdleReset();
+  dragScheduleOver();
+  return true;
+}
+function initAppDrag() {
+  window.addEventListener('pointermove', function (ev) {
+    if (!dragState) return;
+    dragMoveTo(ev.clientX, ev.clientY);
+  }, true);
+  window.addEventListener('pointerup', function (ev) {
+    if (!dragState) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    dragFinish(true, ev.clientX, ev.clientY);
+  }, true);
+  window.addEventListener('pointercancel', function () {
+    if (dragState) dragFinish(false);
+  }, true);
+  window.addEventListener('blur', function () {
+    if (dragState) dragFinish(false);
+  });
+  window.addEventListener('keydown', function (ev) {
+    if (dragState && ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      dragFinish(false);
+    }
+  }, true);
+}
+
 var published = Object.create(null), selections = Object.create(null), publishTrail = Object.create(null);
 var pendingActs = Object.create(null), actSequence = 0;
 function clearPublished(id) {
@@ -3311,6 +3919,34 @@ function publishedTarget(id) {
 var OPS = {
   'harness.run': function (id, a) { return harnessRun(id, a.ws, a.path); },
   'harness.close': function (id) { return harnessClose(id); },
+  'drag.accept': function (id, a) {
+    var list = Array.isArray(a.types) ? a.types : [];
+    var clean = [];
+    list.forEach(function (t) {
+      if (typeof t === 'string' && t && clean.indexOf(t) === -1) clean.push(t);
+    });
+    dragAccepts[id] = clean;
+    return true;
+  },
+  'drag.start': function (id, a) { return dragStart(id, a); },
+  'drag.move': function (id, a) {
+    if (!dragState) return false;
+    if (dragState.from !== id) throw new Error('not the drag source');
+    if ((frameGen[id] || 0) !== dragState.sourceGen) throw new Error('drag source changed');
+    if (typeof a.x !== 'number' || !isFinite(a.x) || typeof a.y !== 'number' || !isFinite(a.y)) throw new Error('drag position required');
+    var pt = dragSourcePoint(id, a.x, a.y);
+    if (pt) dragMoveTo(pt.x, pt.y);
+    return true;
+  },
+  'drag.end': function (id, a) {
+    if (!dragState) return false;
+    if (dragState.from !== id) throw new Error('not the drag source');
+    if ((frameGen[id] || 0) !== dragState.sourceGen) throw new Error('drag source changed');
+    var pt = null;
+    if (typeof a.x === 'number' && isFinite(a.x) && typeof a.y === 'number' && isFinite(a.y)) pt = dragSourcePoint(id, a.x, a.y);
+    dragFinish(a.drop !== false, pt ? pt.x : dragState.x, pt ? pt.y : dragState.y);
+    return true;
+  },
   'app.publish': function (id, a) {
     if (!Array.isArray(a.actions) || !a.actions.every(function (x) {
       return x && typeof x.name === 'string' && x.name.length > 0 && ['read', 'write', 'external', 'secret'].indexOf(x.effect) !== -1 && typeof x.agent === 'boolean' && x.args && typeof x.args === 'object' && !Array.isArray(x.args);
@@ -3381,9 +4017,35 @@ var OPS = {
     if (!openWins[id]) throw new Error('window not open');
     var path = a.path == null || a.path === '' ? null : String(a.path);
     if (path !== null && path.charAt(0) !== '/') throw new Error('path must be absolute');
+    var had = Object.prototype.hasOwnProperty.call(hostDocs, id);
+    var prev = had ? hostDocs[id] : undefined;
+    var changed = had && prev !== path;
+    var savingNew = had && prev === null && typeof path === 'string' && !!path;
+    var wasWanted = had && hostWanted(id);
+    if (changed && !savingNew && (id === scrapHost || id === scrapDockedHost)) endSplitForHost(id);
     hostDocs[id] = path;
+    refreshHostClips(id, path);
+    if (savingNew && wasWanted) setScrapPref(path, true);
+    saveWins();
     syncDock();
     return { path: path };
+  },
+  'window.workspace': function (id, a) {
+    if (id !== DOCK_APP) throw new Error('only the Scrapbook window may use window.workspace');
+    if (!openWins[DOCK_APP] || !scrapDockedHost) throw new Error('Scrapbook is not docked');
+    var open = a.open !== false;
+    if (!open) {
+      if (scrapSplit) endScrapSplit();
+      else syncDock();
+      return { split: null };
+    }
+    scrapSplit = true;
+    dockScrapSent = '';
+    var dims = slopeDims();
+    var layout = isPhone() ? null : D.splitLayout({ width: dims.width, height: dims.height });
+    if (slopeOn()) paintSlope(slope, null);
+    else syncDock();
+    return { split: layout ? { list: layout.list, editor: layout.editor } : null };
   },
   'window.scrapbook': function (id, a) {
     return act('scrapbook', { id: id, open: a.open !== false }, 'app:' + id);
@@ -3392,6 +4054,10 @@ var OPS = {
     var a = byId[id];
     var v = { appId: id, entry: installs.records[id] ? installs.records[id].entry : a, theme: document.documentElement.getAttribute('data-theme'),
       capabilities: a.capabilities || [], contract: CONTRACT.contract };
+    if (Object.prototype.hasOwnProperty.call(restoreDocuments, id)) {
+      if (typeof restoreDocuments[id] === 'string' && restoreDocuments[id]) v.document = restoreDocuments[id];
+      delete restoreDocuments[id];
+    }
     if (id === DOCK_APP) v.dock = scrapDockPayload();
     return v;
   },
@@ -3420,6 +4086,8 @@ var OPS = {
     next.rev = curRev + 1;
     try { localStorage.setItem('airis.files.v1', JSON.stringify(next)); }
     catch (e) { return { ok: false, error: 'quota' }; }
+    refreshAllHostClips(next);
+    syncDock();
     broadcast({ event: 'files', rev: next.rev }, 'files');
     return { ok: true, rev: next.rev };
   },
@@ -3653,6 +4321,8 @@ window.addEventListener('message', function (e) {
   var gen = frameGen[id];
   if (!id || !byId[id]) return;             // not one of our frames
   var win = e.source, spec = CONTRACT.bridge.ops[m.op], caps = byId[id].capabilities || [];
+  if (!spec && m.op === 'window.workspace') spec = { cap: null, args: '{ open }' };
+  if (!spec && (m.op === 'drag.accept' || m.op === 'drag.start' || m.op === 'drag.move' || m.op === 'drag.end')) spec = { cap: null };
   var args = m.args && typeof m.args === 'object' ? m.args : {};
   var p;
   if (!spec) p = Promise.reject(new Error('unknown op ' + m.op));
@@ -3746,9 +4416,15 @@ function restoreSession() {
     toOpen = toOpen.filter(function (id) { return id !== deepId; });
     toOpen.push(deepId);
   }
+  var savedOpenIds = savedWins.open.slice();
+  var savedDocs = savedWins.docs && typeof savedWins.docs === 'object' ? savedWins.docs : {};
+  restoreDocuments = {};
   restoring = true;
   try {
     toOpen.forEach(function (id) {
+      if (savedOpenIds.indexOf(id) !== -1 && typeof savedDocs[id] === 'string' && savedDocs[id]) {
+        restoreDocuments[id] = savedDocs[id];
+      }
       try { openApp(id); } catch (e) {}
     });
   } finally {
@@ -3808,6 +4484,7 @@ function getJSON(u) {
 initRocker();
 initStageDrag();
 initProgramsWin();
+initAppDrag();
 Promise.all([getJSON('./airis.contract.json'), getJSON('./manifest.json')])
   .then(function (both) { CONTRACT = both[0]; return boot(both[1]); })
   .catch(function (err) {

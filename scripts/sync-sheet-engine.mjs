@@ -20,6 +20,18 @@ const BLOCKS = [
     begin: '/* scrap-folders:begin (generated from lib/scrap-folders.js by scripts/sync-sheet-engine.mjs; do not edit) */',
     end: '/* scrap-folders:end */',
     sourcePath: path.join(ROOT, 'lib', 'scrap-folders.js')
+  },
+  {
+    name: 'scrap-items',
+    begin: '/* scrap-items:begin (generated from lib/scrap-items.js by scripts/sync-sheet-engine.mjs; do not edit) */',
+    end: '/* scrap-items:end */',
+    sourcePath: path.join(ROOT, 'lib', 'scrap-items.js')
+  },
+  {
+    name: 'airis-drag',
+    begin: '/* airis-drag:begin (generated from lib/airis-drag.js by scripts/sync-sheet-engine.mjs; do not edit) */',
+    end: '/* airis-drag:end */',
+    sourcePath: path.join(ROOT, 'lib', 'airis-drag.js')
   }
 ];
 

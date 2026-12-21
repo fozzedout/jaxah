@@ -4,7 +4,7 @@
 // phone and standalone pages.
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 let playwright;
 if (process.env.PLAYWRIGHT_CORE) {
@@ -21,6 +21,8 @@ if (!playwright) {
 let fails = 0, passes = 0;
 const ok = (cond, what) => { if (cond) passes++; else { fails++; console.log('FAIL ' + what); } return cond; };
 const base = (process.argv[2] || 'http://localhost:8788').replace(/\/$/, '');
+const manifest = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../manifest.json', import.meta.url)), 'utf8'));
+const writeEntry = manifest.apps.find((a) => a.id === 'write');
 const shotDir = process.argv[3] ? path.resolve(process.argv[3]) : null;
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 
@@ -39,6 +41,17 @@ function savedStore(now) {
     },
     launch: { app: 'write', path: '/Documents/a.wri', at: now }
   };
+}
+async function setLaunch(page, app, path) {
+  await page.evaluate(({ app, path }) => {
+    try {
+      const s = JSON.parse(localStorage.getItem('airis.files.v1') || 'null');
+      if (!s) return;
+      s.launch = { app: app, path: path, at: Date.now() };
+      s.rev = (s.rev || 0) + 1;
+      localStorage.setItem('airis.files.v1', JSON.stringify(s));
+    } catch (e) {}
+  }, { app, path });
 }
 function blankStore(now) {
   return {
@@ -205,13 +218,15 @@ async function dockState(page, hostId) {
     };
     const hb = box(h);
     const db = box(d);
+    const dockTitle = d && d.querySelector(':scope > .slope-head[data-dock-head] .dock-title');
     return {
       host: hb, dock: db,
       dockHost: d ? d.getAttribute('data-dock-host') : null,
       dataDock: !!(d && d.hasAttribute('data-dock')),
       dockHiddenClass: !!(d && (d.classList.contains('dock-hidden') || d.classList.contains('dock-tucked'))),
       separateIframe: !!(d && h && d.querySelector('iframe') && d.querySelector('iframe') !== h.querySelector('iframe')),
-      dockContentVisible: !!(db && db.visible)
+      dockContentVisible: !!(db && db.visible),
+      dockTitle: dockTitle ? dockTitle.textContent.trim() : null
     };
   }, hostId);
 }
@@ -284,6 +299,7 @@ function assertDockGeometry(g, label, fullCheck) {
   ok(g && g.host && g.dock, label + ': host and dock windows exist');
   if (!g || !g.host || !g.dock) return;
   ok(g.dataDock && g.dockHost, label + ': dock is marked data-dock with data-dock-host (got ' + g.dockHost + ')');
+  ok(g.dockTitle === 'SCRAPBOOK', label + ': dock head shows SCRAPBOOK (got ' + JSON.stringify(g.dockTitle) + ')');
   ok(g.separateIframe, label + ': dock has its own iframe');
   ok(g.dockContentVisible && g.dock.visible, label + ': dock window is visible');
   ok(g.dock.z < g.host.z, label + ': dock z-index is below the host (' + g.dock.z + ' < ' + g.host.z + ')');
@@ -801,48 +817,216 @@ async function s9() {
 }
 
 async function s10() {
-  const label = 'S10 standalone write.html';
+  const label = 'S10 standalone write.html desktop';
   await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
     page.setDefaultTimeout(TIMEOUT);
     page.setDefaultNavigationTimeout(TIMEOUT);
     await page.goto(base + '/apps/write.html', { waitUntil: 'load', timeout: TIMEOUT });
-    await page.waitForFunction(() => {
-      const b = document.getElementById('scrapToggle');
-      const s = document.getElementById('scrap');
-      if (!b || !s) return false;
-      const r = b.getBoundingClientRect();
-      const cs = getComputedStyle(b);
-      return !document.documentElement.classList.contains('dock-mode') &&
-        cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-    }, null, { timeout: TIMEOUT, polling: 'raf' });
-    ok(true, label + ': #scrapToggle is visible on standalone write.html');
-    const initial = await page.evaluate(() => {
-      const s = document.getElementById('scrap');
-      const b = document.getElementById('scrapToggle');
-      const r = s.getBoundingClientRect();
-      return { width: r.width, height: r.height, collapsed: s.classList.contains('collapsed'), pressed: b.getAttribute('aria-pressed') };
+    await page.waitForFunction(() => !!document.getElementById('editor'), null, { timeout: TIMEOUT, polling: 'raf' });
+    const hidden = await page.evaluate(() => {
+      const size = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return { missing: true };
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return { width: r.width, height: r.height, display: cs.display, visibility: cs.visibility };
+      };
+      return { scrap: size('scrap'), toggle: size('scrapToggle') };
     });
-    ok(initial.width > 200 && initial.height > 0,
-      label + ': standalone inline aside is open initially (' + JSON.stringify(initial) + ')');
-    await page.locator('#scrapToggle').click();
-    await page.waitForFunction(() => {
-      const s = document.getElementById('scrap');
-      return s.classList.contains('collapsed') && s.getBoundingClientRect().width < 100;
-    }, null, { timeout: TIMEOUT, polling: 'raf' });
-    const collapsed = await page.evaluate(() => {
-      const s = document.getElementById('scrap');
-      const b = document.getElementById('scrapToggle');
-      const r = s.getBoundingClientRect();
-      return { width: r.width, pressed: b.getAttribute('aria-pressed') };
+    const notShown = (x) => x && (x.missing || x.display === 'none' || x.visibility === 'hidden' || (x.width === 0 && x.height === 0));
+    ok(notShown(hidden.scrap), label + ': no inline Scrapbook panel on standalone desktop (got ' + JSON.stringify(hidden.scrap) + ')');
+    ok(notShown(hidden.toggle), label + ': no inline Scrapbook toggle on standalone desktop (got ' + JSON.stringify(hidden.toggle) + ')');
+  });
+}
+
+async function seedBeforeBoot(page, installs, store) {
+  await page.addInitScript(({ installs, store }) => {
+    localStorage.setItem('airis.installs.v1', JSON.stringify(installs));
+    localStorage.setItem('airis.files.v1', JSON.stringify(store));
+    localStorage.removeItem('airis-os.windows.v1');
+    localStorage.removeItem('airis-os.scrapbook.v1');
+    localStorage.removeItem('airis-os.trail.v1');
+  }, { installs, store });
+}
+
+function simpleWriteRecord(source, version) {
+  return {
+    schema: 'airis.install/1',
+    id: 'write',
+    version: version,
+    source: source,
+    installedAt: new Date().toISOString(),
+    entry: Object.assign({}, writeEntry, { version: version }),
+    code: '<!DOCTYPE html><html><body><p id="old-write">old Write ' + version + '</p></body></html>'
+  };
+}
+
+async function s11() {
+  const label = 'S11 old imported Write Update';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    const now = Date.now();
+    await seedBeforeBoot(page,
+      { records: { write: simpleWriteRecord('import', '1.0.0') }, removed: [] },
+      savedStore(now));
+    await bootPage(page);
+    const { frame } = await openApp(page, 'write');
+    await waitForFrame(frame, () => !!document.getElementById('old-write'), null, label + ' old imported record runs');
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      const b = w && w.querySelector(':scope > .slope-head > .slope-update');
+      return !!(b && b.textContent.trim() === 'Update');
+    }, null, label + ' Update button shown');
+    const updateInfo = await page.evaluate(() => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      const b = w.querySelector(':scope > .slope-head > .slope-update');
+      return {
+        text: b.textContent.trim(),
+        title: b.getAttribute('title'),
+        beforeBtns: !!(b.nextElementSibling && b.nextElementSibling.classList.contains('slope-btns'))
+      };
     });
-    ok(collapsed.width < 100 && collapsed.pressed === 'false',
-      label + ': inline aside collapses on #scrapToggle click (' + JSON.stringify(collapsed) + ')');
-    await page.locator('#scrapToggle').click();
-    await page.waitForFunction(() => {
-      const s = document.getElementById('scrap');
-      return !s.classList.contains('collapsed') && s.getBoundingClientRect().width > 200;
-    }, null, { timeout: TIMEOUT, polling: 'raf' });
-    ok(true, label + ': inline aside expands again');
+    ok(updateInfo.text === 'Update' && updateInfo.beforeBtns,
+      label + ': Update button sits before .slope-btns (got ' + JSON.stringify(updateInfo) + ')');
+    ok(updateInfo.title && updateInfo.title.indexOf('imported copy, version 1.0.0') !== -1 &&
+      updateInfo.title.indexOf(writeEntry.version) !== -1,
+      label + ': Update title names old and catalogue versions (got ' + JSON.stringify(updateInfo.title) + ')');
+    await page.locator('.window[data-app-id="write"] > .slope-head > .slope-update').click();
+    await waitForPage(page, (wantVersion) => {
+      try {
+        const records = JSON.parse(localStorage.getItem('airis.installs.v1') || '{}').records || {};
+        const r = records.write;
+        return !!(r && r.source === 'catalogue' && r.version === wantVersion);
+      } catch (e) { return false; }
+    }, writeEntry.version, label + ' record replaced by catalogue version');
+    let newFrame = null;
+    for (let i = 0; i < 60 && !newFrame; i++) {
+      const win = page.locator('.window[data-app-id="write"]');
+      if (await win.count()) {
+        const handle = await win.locator('iframe').elementHandle().catch(() => null);
+        const candidate = handle && await handle.contentFrame().catch(() => null);
+        if (candidate) {
+          const isNew = await candidate.evaluate(() =>
+            !!document.getElementById('editor') && !document.getElementById('old-write')
+          ).catch(() => false);
+          if (isNew) newFrame = candidate;
+        }
+      }
+      if (!newFrame) await page.waitForTimeout(100);
+    }
+    ok(!!newFrame, label + ': window reopens with catalogue Write code');
+    if (!newFrame) return;
+    await waitWriteLoaded(newFrame, '/Documents/a.wri', label + ' new Write loaded document');
+    await waitToggle(page, 'write', false, label + ' new Write has shell toggle', 'a.wri');
+    ok((await page.locator('.window[data-app-id="write"] > .slope-head > .slope-update').count()) === 0,
+      label + ': Update button is gone after update');
+    await assertHeadFits(page, 'write', label + ' updated Write head');
+  });
+}
+
+async function s12() {
+  const label = 'S12 per-document Scrapbook reload';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    let opened = await openApp(page, 'write');
+    await waitWriteLoaded(opened.frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' show initially', 'a.wri');
+    await clickToggle(page, 'write', label + ' show');
+    await waitToggle(page, 'write', true, label + ' hide after show', 'a.wri');
+    await waitDockShown(page, 'write', label + ' shown');
+    assertDockGeometry(await dockState(page, 'write'), label + ' initially shown');
+
+    await page.evaluate(() => window.airis.do('open', { id: 'calculator' }));
+    await waitForPage(page, () => {
+      const c = document.querySelector('.window[data-app-id="calculator"]');
+      return !!(c && c.classList.contains('focused'));
+    }, null, label + ' calculator focused');
+    await waitDockShown(page, 'write', label + ' dock stays when another window has focus');
+    await page.evaluate(() => window.airis.do('close', { id: 'calculator' }));
+
+    await setLaunch(page, 'write', '/Documents/a.wri');
+    await page.reload({ waitUntil: 'load' });
+    await waitForPage(page, () => {
+      const os = document.getElementById('os');
+      const w = document.querySelector('.window[data-app-id="write"]');
+      return !!os && !os.hidden && !!w;
+    }, null, label + ' Write restored after reload');
+    opened = await appFrame(page, 'write');
+    await waitWriteLoaded(opened.frame, '/Documents/a.wri', label + ' write ready after reload');
+    await waitToggle(page, 'write', true, label + ' reload keeps open', 'a.wri');
+    await waitDockShown(page, 'write', label + ' dock open after reload');
+    const prefOpen = await page.evaluate(() => {
+      try { return JSON.parse(localStorage.getItem('airis-os.scrapbook.v1') || 'null'); } catch (e) { return null; }
+    });
+    ok(prefOpen && prefOpen.open && prefOpen.open['/Documents/a.wri'] === true,
+      label + ': Show recorded per document path (got ' + JSON.stringify(prefOpen) + ')');
+
+    await clickToggle(page, 'write', label + ' hide');
+    await waitToggle(page, 'write', false, label + ' hide after hide', 'a.wri');
+    await waitDockHidden(page, label + ' dock hidden');
+    const prefHide = await page.evaluate(() => {
+      try { return JSON.parse(localStorage.getItem('airis-os.scrapbook.v1') || 'null'); } catch (e) { return null; }
+    });
+    ok(prefHide && prefHide.open && prefHide.open['/Documents/a.wri'] === false,
+      label + ': Hide recorded per document path (got ' + JSON.stringify(prefHide) + ')');
+
+    await setLaunch(page, 'write', '/Documents/a.wri');
+    await page.reload({ waitUntil: 'load' });
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      return !!w;
+    }, null, label + ' Write restored after hide reload');
+    opened = await appFrame(page, 'write');
+    await waitWriteLoaded(opened.frame, '/Documents/a.wri', label + ' write ready after hide reload');
+    await waitToggle(page, 'write', false, label + ' reload keeps hidden', 'a.wri');
+    await waitDockHidden(page, label + ' dock stays hidden after reload');
+  });
+}
+
+async function s13() {
+  const label = 'S13 delayed catalogue update waits';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    const now = Date.now();
+    let releaseWrite;
+    const gate = new Promise((resolve) => { releaseWrite = resolve; });
+    let noteRequest;
+    const writeRequested = new Promise((resolve) => { noteRequest = resolve; });
+    await page.route('**/apps/write.html', async (route) => {
+      noteRequest();
+      await gate;
+      await route.continue().catch(() => {});
+    });
+    await seedBeforeBoot(page,
+      { records: { write: simpleWriteRecord('catalogue', '1.0.0') }, removed: [] },
+      blankStore(now));
+    try {
+      await page.goto(base + '/', { waitUntil: 'load', timeout: TIMEOUT });
+      await writeRequested;
+      await page.evaluate(() => { location.hash = '#app/write'; });
+      await page.waitForTimeout(250);
+      const early = await page.evaluate(() => {
+        const w = document.querySelector('.window[data-app-id="write"]');
+        return !!(w && w.querySelector('iframe'));
+      });
+      ok(!early, label + ': Write does not open with old code while update downloads');
+      releaseWrite();
+      await waitForPage(page, () => !!document.querySelector('.window[data-app-id="write"] iframe'), null, label + ' Write opens after update');
+      const opened = await appFrame(page, 'write');
+      await waitForFrame(opened.frame, () => {
+        const e = document.getElementById('editor');
+        const l = document.getElementById('pathLabel');
+        return !!(e && l && l.textContent === 'Untitled' && !document.getElementById('old-write'));
+      }, null, label + ' new catalogue Write runs');
+      ok(true, label + ': opening while update was pending ran the new code');
+      await waitToggle(page, 'write', false, label + ' new Write has shell toggle', 'this new document');
+      const rec = await page.evaluate(() => {
+        try { return JSON.parse(localStorage.getItem('airis.installs.v1') || '{}').records.write || null; } catch (e) { return null; }
+      });
+      ok(!!rec && rec.source === 'catalogue' && rec.version === writeEntry.version,
+        label + ': catalogue record updated before opening (got ' + JSON.stringify(rec && { source: rec.source, version: rec.version }) + ')');
+    } finally {
+      releaseWrite();
+    }
   });
 }
 
@@ -858,7 +1042,7 @@ try {
   ]) {
     for (const kind of ['saved', 'blank']) tasks.push(() => s1(viewport, kind));
   }
-  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10);
+  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13);
   let next = 0;
   async function worker() {
     for (;;) {
