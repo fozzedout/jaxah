@@ -126,7 +126,7 @@
   // ── state ─────────────────────────────────────────────────────────────────
   var catalog = null;     // { apps: [{id, name, description}], notInstalled: [id], theme }
   var history = [];       // model conversation: [{role, content}], last 12
-  var turns = [];         // what is on screen: [{q, a, kind, model, route, ms}]
+  var turns = [];         // what is on screen: [{q, a, kind}]
   var busy = false;
 
   function setStatus(text, kind) {
@@ -211,12 +211,11 @@
   function askModel(question, human) {
     if (human && framed) call('app.human', { action: 'ask' }).catch(function () {});
     var local = localAnswer(question);
-    if (local) return Promise.resolve({ kind: 'local', text: local === 'apps' ? appsText() : placeText(), ms: 0 });
+    if (local) return Promise.resolve({ kind: 'local', text: local === 'apps' ? appsText() : placeText() });
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return Promise.resolve({ kind: 'error', text: 'No network. The shell and your apps still work offline; the free queue needs the network.' });
     }
 
-    var started = Date.now();
     var messages = history.concat([{ role: 'user', content: question }]).slice(-12);
     var body = { messages: messages };
     if (consentEl.checked) body.consent = true;
@@ -239,10 +238,7 @@
         return { kind: 'error', text: 'The queue answered, but not with any text. Try once more.' };
       }
       history = history.concat([{ role: 'user', content: question }, { role: 'assistant', content: data.reply }]).slice(-12);
-      return {
-        kind: 'model', text: data.reply, model: String(data.model || ''), route: String(data.route || ''),
-        fallback: !!data.fallback, ms: Date.now() - started
-      };
+      return { kind: 'model', text: data.reply };
     }, function (err) {
       var msg = String((err && err.message) || err);
       if (/timed out|aborted/i.test(msg)) {
@@ -266,13 +262,7 @@
   function metaLine(result) {
     if (result.kind === 'local') return 'From the live app list of this OS.';
     if (result.kind !== 'model') return '';
-    var bits = [];
-    if (result.model) bits.push(result.model);
-    if (result.route === 'own-hardware') bits.push('on our own hardware');
-    else if (result.route === 'openrouter') bits.push('via OpenRouter');
-    if (result.fallback) bits.push('OpenRouter was rate-limited, so this job ran on our own hardware');
-    if (typeof result.ms === 'number' && result.ms > 0) bits.push('answered in ' + (result.ms / 1000).toFixed(1) + ' s');
-    return 'Free model' + (bits.length ? ' — ' + bits.join(' · ') : '') + '.';
+    return 'Free model.';
   }
 
   function render() {
@@ -304,8 +294,7 @@
         status: busy ? 'waiting' : 'idle',
         installed: catalog ? catalog.apps.map(function (a) { return a.name; }) : null,
         last: last ? {
-          question: clip(last.q, 200), answer: clip(last.a, 1200), source: last.kind,
-          model: last.model || null, route: last.route || null, ms: typeof last.ms === 'number' ? last.ms : null
+          question: clip(last.q, 200), answer: clip(last.a, 1200), source: last.kind
         } : null
       },
       actions: [
@@ -331,10 +320,6 @@
     return askModel(question, human).then(function (result) {
       turn.a = result.text;
       turn.kind = result.kind;
-      turn.model = result.model;
-      turn.route = result.route;
-      turn.fallback = result.fallback;
-      turn.ms = result.ms;
       busy = false;
       askButton.disabled = false;
       if (result.kind === 'error') setStatus(result.text, 'err');
@@ -367,7 +352,7 @@
         work = Promise.race([
           running.then(function (result) {
             return result
-              ? { answered: true, source: result.kind, answer: clip(result.text, 1500), model: result.model || null, route: result.route || null }
+              ? { answered: true, source: result.kind, answer: clip(result.text, 1500) }
               : { answered: false, reason: 'busy' };
           }),
           new Promise(function (resolve) { setTimeout(function () { resolve({ answered: false, queued: true, note: 'still waiting in the free queue; the answer lands in this app\'s published state' }); }, 8000); })

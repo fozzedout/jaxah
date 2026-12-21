@@ -214,7 +214,7 @@
           <p>The sparkle button proposes a filing system based on the material already collected. Nine suggested folders appear with clip counts and example contents. Accept all, rename, merge or dismiss.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Use the existing keyword algorithm to generate candidate clusters. Give the model representative excerpts from each cluster to produce a short, meaningful folder name. Then classify individual clips against the proposed names, allowing an unfiled result.</p>
         </div>
         <div class="block breaks">
@@ -238,7 +238,7 @@
           <p>The folder stays live. New clips are checked automatically.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>One clip, one folder description, one yes/no decision. Cache the result against the clip and folder definition. A clip can belong to several smart folders without duplication.</p>
         </div>
         <div class="block breaks">
@@ -262,7 +262,7 @@
           </ul>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Extract headings deterministically. Use each heading and a short surrounding passage as a relevance criterion. Test clips individually against likely sections, using keyword matching to reduce the candidate set.</p>
         </div>
         <div class="block breaks">
@@ -285,7 +285,7 @@
           <p>Open the episode to see clips in collection order, including the document passage being worked on at the time.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Record timestamps, source information, active document heading and a small snapshot of nearby text when a clip is captured. Group sessions deterministically using time gaps and context changes. Have the model suggest a title and short description from representative clips.</p>
         </div>
         <div class="block breaks">
@@ -309,7 +309,7 @@
           <p>The explanation sits alongside the original quotation, source and capture date. It can also become a searchable field.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>At capture time, provide the clip, active heading and nearby paragraph. Ask for one short sentence explaining a possible connection. Label it as an AI suggestion. Let the author replace it with their actual reason.</p>
         </div>
         <div class="block breaks">
@@ -331,7 +331,7 @@
           <p>Nothing gets permanently moved.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>After a pause in writing, extract the active paragraph and heading. Retrieve perhaps ten candidates using local keyword matching. Ask the model whether each candidate would help develop the current passage. Cache results until the passage changes materially.</p>
         </div>
         <div class="block breaks">
@@ -360,7 +360,7 @@
           <p>A single subject can appear in every folder.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Give the model a short statement of the document's central argument. Run independent yes/no tests for each relevant role. Allow multiple roles and leave uncertain clips unclassified.</p>
         </div>
         <div class="block breaks">
@@ -381,7 +381,7 @@
           <p>The author teaches the system by example, without having to articulate a category.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Ask the model to describe the shared idea in the selected examples. Show the proposed description for correction. Use it as a yes/no filter against every other clip.</p>
           <p>Optionally allow a negative example to narrow the definition.</p>
         </div>
@@ -411,7 +411,7 @@
           <p>Clicking a reference reveals the original clip.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Extract one principal claim from each clip independently. Group similar claims locally. Summarise small groups of those claims, carrying their clip identifiers through deterministic code. Use the thinking model for the final synthesis if necessary.</p>
         </div>
         <div class="block breaks">
@@ -435,7 +435,7 @@
           <p>A folder can also show what newly added material contributes to its previous summary.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Store a checkpoint when a writing session ends. Calculate additions, edits and folder changes deterministically. Classify each new clip as repeating, extending or potentially challenging an existing summary point. Generate a short session recap.</p>
         </div>
         <div class="block breaks">
@@ -460,7 +460,7 @@
           <p>It occasionally surfaces ideas that the current document structure has obscured.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Track clips rejected by existing folder filters. Run local clustering over that remainder. Ask the model to name promising clusters and independently check each proposed member.</p>
         </div>
         <div class="block breaks">
@@ -483,7 +483,7 @@
           <p>Any result can become a permanent smart folder.</p>
         </div>
         <div class="block">
-          <h4>How a 1.2B model does it</h4>
+          <h4>How the small model does it</h4>
           <p>Turn the question into a selection criterion. Run the proven single-clip yes/no filter, then generate an answer from the selected claims using the same machinery as folder summaries. For questions about dates or sources, use the stored metadata directly.</p>
         </div>
         <div class="block breaks">
@@ -516,7 +516,7 @@
   <section id="agy" aria-labelledby="agy-title">
     <h2 id="agy-title">agy</h2>
     <div class="intro">
-      <p>Here are 8 concrete ideas for AI folder management in the Writer Scrapbook, grounded in the current implementation in apps/write.html (per-document <code>scrapbook</code> array, 1.2B fast model scoring 29/30 on yes/no and 25/30 on single-clip folder choice, failing on batch JSON) and Airis OS's "shared room, visible trail" principle in docs/airis-os-design.md.</p>
+      <p>Here are 8 concrete ideas for AI folder management in the Writer Scrapbook, grounded in the current implementation in apps/write.html (per-document <code>scrapbook</code> array, fast free model scoring 29/30 on yes/no and 25/30 on single-clip folder choice, failing on batch JSON) and Airis OS's "shared room, visible trail" principle in docs/airis-os-design.md.</p>
     </div>
 
     <div class="cards">
@@ -526,11 +526,11 @@
         <h3>1. Human-Pinned vs. AI-Fluid <span class="subtitle">(The "Unfiled Only" Contract)</span></h3>
         <div class="block">
           <h4>What it is and how</h4>
-          <p>Right now <code>applySuggestedFolders</code> wipes and overwrites <code>e.folder</code> on every clip whenever you re-run it. Add a <code>folderBy: 'user' | 'ai'</code> flag (or <code>folderLocked: true</code>) on each clip: any folder the user creates, renames, or drags a clip into becomes a hard boundary the AI can never move a clip out of. On subsequent runs, the AI first tries to file new unfiled clips into the user's existing folders (using the 1.2B single-choice prompt with those folder names), and only invents new folders for whatever is left over.</p>
+          <p>Right now <code>applySuggestedFolders</code> wipes and overwrites <code>e.folder</code> on every clip whenever you re-run it. Add a <code>folderBy: 'user' | 'ai'</code> flag (or <code>folderLocked: true</code>) on each clip: any folder the user creates, renames, or drags a clip into becomes a hard boundary the AI can never move a clip out of. On subsequent runs, the AI first tries to file new unfiled clips into the user's existing folders (using the small single-choice prompt with those folder names), and only invents new folders for whatever is left over.</p>
         </div>
         <div class="block breaks">
           <h4>What breaks it</h4>
-          <p>Early catch-all folders ("Misc", "Notes") act as gravity wells for a 1.2B model, causing every new clip to get dumped there and calcifying a bad taxonomy.</p>
+          <p>Early catch-all folders ("Misc", "Notes") act as gravity wells for a small model, causing every new clip to get dumped there and calcifying a bad taxonomy.</p>
         </div>
       </article>
 
@@ -551,11 +551,11 @@
         <h3>3. Document-Outline-as-Folders <span class="subtitle">(Write-Driven Filing)</span></h3>
         <div class="block">
           <h4>What it is and how</h4>
-          <p>The Scrapbook lives on a Write document, yet <code>suggestFolders</code> ignores <code>#editor</code> completely and invents topics in a vacuum. Read the document's <code>h1</code>/<code>h2</code>/<code>h3</code> headings as the live folder list and classify each clip against those headings (plus "Background / Unassigned") using the 1.2B single-choice call. Because the user already manages their outline while writing, folder management disappears into outlining, and clips stay docked to the exact section they support.</p>
+          <p>The Scrapbook lives on a Write document, yet <code>suggestFolders</code> ignores <code>#editor</code> completely and invents topics in a vacuum. Read the document's <code>h1</code>/<code>h2</code>/<code>h3</code> headings as the live folder list and classify each clip against those headings (plus "Background / Unassigned") using the small single-choice call. Because the user already manages their outline while writing, folder management disappears into outlining, and clips stay docked to the exact section they support.</p>
         </div>
         <div class="block breaks">
           <h4>What breaks it</h4>
-          <p>Blank-page research before headings exist, or literary/metaphorical headings ("The Turning Point", "Act II") that a 1.2B model cannot match to literal clip text.</p>
+          <p>Blank-page research before headings exist, or literary/metaphorical headings ("The Turning Point", "Act II") that a small model cannot match to literal clip text.</p>
         </div>
       </article>
 
@@ -587,7 +587,7 @@
         <h3>6. Example-Seeded Folders <span class="subtitle">(Show, Don't Name)</span></h3>
         <div class="block">
           <h4>What it is and how</h4>
-          <p>Folder titles are lossy for a 1.2B model ("Pushback" or "Corridor" gives it almost nothing to work with). Let the user drag 2-3 clips into a new folder, then have the AI derive a short one-sentence membership rule from those exemplars and test unfiled clips against that rule with yes/no calls. The user teaches the folder's meaning by example rather than trying to guess the magic keyword that makes the classifier behave.</p>
+          <p>Folder titles are lossy for a small model ("Pushback" or "Corridor" gives it almost nothing to work with). Let the user drag 2-3 clips into a new folder, then have the AI derive a short one-sentence membership rule from those exemplars and test unfiled clips against that rule with yes/no calls. The user teaches the folder's meaning by example rather than trying to guess the magic keyword that makes the classifier behave.</p>
         </div>
         <div class="block breaks">
           <h4>What breaks it</h4>
@@ -626,7 +626,7 @@
       <p>Build #2 (Saved AI Filter = Smart Folder), paired with one strict rule from #1: manual folders are static (<code>e.folder</code>) and the AI is never allowed to touch them; AI folders are saved queries (<code>smartFolders: [{ id, name, query, ids }]</code>).</p>
       <p>Three reasons this is the right first bet for both jaxah.com and Scott's clipboard-file problem:</p>
       <ol>
-        <li>It plays to the small model's actual strength. Your own measurements in apps/write.html (lines 2040-2044) show the 1.2B model hits 29/30 on yes/no filtering versus 25/30 on forced-choice topic picking and 2/56 on batch JSON. Smart folders are literally built on that 29/30 primitive.</li>
+        <li>It plays to the small model's actual strength. Your own measurements in apps/write.html (lines 2040-2044) show the small model hits 29/30 on yes/no filtering versus 25/30 on forced-choice topic picking and 2/56 on batch JSON. Smart folders are literally built on that 29/30 primitive.</li>
         <li>Human and AI never fight because they never write to the same field. Static folders are 100% human territory; smart folders are 100% AI-maintained views. Re-running AI or adding clips can never overwrite a human filing decision.</li>
         <li>It fits how working memory actually behaves across close/reopen. Research clips are messy and multi-faceted — a clip about hotel room taxes funding a transit plaza belongs under both "Hotels" and "Transit" and "Funding". A single rigid folder tree forces a false choice and makes users dread organising; saved yes/no queries survive close/reopen on the file record, handle overlap natively, and let the user steer the AI in plain English ("only clips with numbers or survey stats") whenever a folder gets noisy.</li>
       </ol>
@@ -642,7 +642,7 @@
         <h3>1. Airis's pick</h3>
         <div class="block">
           <h4>What it is</h4>
-          <p>Don't fight about folder names at all. The scrapbook's real problem is not naming folders, it is that a research pile is never read from again. Keep the AI out of folder naming (a 1.2B model is poor at inventing taxonomies, 29/30 at yes/no), and instead use it as a relevance scorer against the paragraph being written — the clips you are actually working on surface first, the rest sit in an Unused pile the AI quietly re-ranks as the draft moves. Folders stay where Paul and Scott put them; the AI's only job is 'does this clip bear on what is being written now — yes/no'. Provenance rides with each clip so anything lifted back carries the page it came from.</p>
+          <p>Don't fight about folder names at all. The scrapbook's real problem is not naming folders, it is that a research pile is never read from again. Keep the AI out of folder naming (a small model is poor at inventing taxonomies, 29/30 at yes/no), and instead use it as a relevance scorer against the paragraph being written — the clips you are actually working on surface first, the rest sit in an Unused pile the AI quietly re-ranks as the draft moves. Folders stay where Paul and Scott put them; the AI's only job is 'does this clip bear on what is being written now — yes/no'. Provenance rides with each clip so anything lifted back carries the page it came from.</p>
         </div>
       </article>
     </div>
@@ -697,9 +697,9 @@
         <tbody>
           <tr><td>Preserve original clips and provenance</td><td>Application</td></tr>
           <tr><td>Remember collection order and document context</td><td>Application</td></tr>
-          <tr><td>Decide whether one clip matches one criterion</td><td>1.2B model</td></tr>
-          <tr><td>Suggest a descriptive folder name</td><td>1.2B model</td></tr>
-          <tr><td>Extract a claim from one clip</td><td>1.2B model</td></tr>
+          <tr><td>Decide whether one clip matches one criterion</td><td>Small model</td></tr>
+          <tr><td>Suggest a descriptive folder name</td><td>Small model</td></tr>
+          <tr><td>Extract a claim from one clip</td><td>Small model</td></tr>
           <tr><td>Maintain folder membership and references</td><td>Application</td></tr>
           <tr><td>Synthesise several competing claims</td><td>Thinking model</td></tr>
           <tr><td>Decide what the author actually intended</td><td>Author</td></tr>
