@@ -1,0 +1,2275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheet — Airis OS</title>
+<!--
+  Shared file store — airis.files.v1
+  Sheet files are type "sheet" with content = JSON string of a sheet document:
+  { v: 1, cols: 10, rows: 30, widths: { "A": 190 }, cells: { "A1": { v: "12", b, i, align, fmt } } }
+  Cells store the raw input string (formulas start with "=").
+  Shared by filemanager, notepad, write, paint, calendar, sheet and example.
+  Code apps have an opaque origin, so all storage goes through the bridge
+  files.get / files.set (capability "files") with compare-and-swap on rev.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #fffaf6;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --sel: rgba(255,107,90,.20);
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fffaf6;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+    --sel: rgba(179,56,42,.16);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg);
+  }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 5px; align-items: center;
+    padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border); flex: none;
+  }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 3px; }
+  button {
+    min-height: 32px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--strong); background: var(--elev); color: var(--fg);
+    font: 600 12.5px/1 var(--font);
+  }
+  button:hover { border-color: var(--control); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.08); }
+  button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  select {
+    min-height: 32px; padding: 0 8px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--strong); background: var(--elev); color: var(--fg);
+    font: 600 12.5px/1 var(--font);
+  }
+  .formula-bar {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+    background: var(--surface); border-bottom: 1px solid var(--border); flex: none;
+  }
+  .name-box {
+    flex: none; min-width: 78px; min-height: 32px; display: flex; align-items: center;
+    justify-content: center; padding: 0 8px; border: 1px solid var(--control); border-radius: 8px;
+    background: var(--elev); color: var(--fg2); font: 600 12px/1 var(--font); white-space: nowrap;
+  }
+  #formulaInput {
+    flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216;
+    font: 13px/1.3 var(--font); user-select: text;
+  }
+  .grid-wrap {
+    flex: 1; min-height: 0; min-width: 0; overflow: auto; position: relative;
+    background: var(--field); outline: none;
+  }
+  .sheet-table {
+    border-collapse: separate; border-spacing: 0; table-layout: fixed;
+    background: var(--field); color: #1a1216;
+  }
+  .sheet-table th, .sheet-table td {
+    border-right: 1px solid rgba(80,40,30,.22); border-bottom: 1px solid rgba(80,40,30,.22);
+    height: 26px; padding: 0 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font: 13px/1.25 var(--font); user-select: none;
+  }
+  .sheet-table thead th {
+    position: sticky; top: 0; z-index: 2;
+    background: linear-gradient(180deg, var(--elev), var(--surface));
+    color: var(--fg2); font-weight: 700; text-align: center; cursor: default;
+    box-shadow: inset 1px 1px 0 var(--subtle), inset -1px -1px 0 var(--border);
+  }
+  .sheet-table thead th.corner { left: 0; z-index: 4; width: 44px; }
+  .sheet-table tbody th {
+    position: sticky; left: 0; z-index: 1;
+    background: linear-gradient(90deg, var(--elev), var(--surface));
+    color: var(--muted); font-weight: 600; text-align: center; cursor: default;
+    box-shadow: inset 1px 1px 0 var(--subtle), inset -1px -1px 0 var(--border);
+  }
+  .sheet-table td {
+    background: var(--field); color: #1a1216; cursor: cell; position: relative;
+  }
+  .sheet-table td.sel { background: var(--sel); }
+  .sheet-table td.active { box-shadow: inset 0 0 0 2px var(--accent); z-index: 3; }
+  .sheet-table td.err { color: var(--accent); }
+  .col-resize {
+    position: absolute; top: 0; right: 0; width: 7px; height: 100%;
+    cursor: col-resize; z-index: 5;
+  }
+  .col-resize:hover { background: var(--accent); opacity: .35; }
+  .cell-editor {
+    position: absolute; inset: 0; width: 100%; height: 100%; padding: 0 4px;
+    border: 2px solid var(--accent); border-radius: 0; background: #fffdf9; color: #1a1216;
+    font: 13px/1.2 var(--font); z-index: 6; outline: none; text-align: left;
+    user-select: text;
+  }
+  .statusbar {
+    display: flex; gap: 14px; align-items: center; padding: 6px 12px;
+    background: var(--surface); border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 11.5px; flex: none;
+  }
+  .statusbar b { color: var(--fg2); }
+  .dirty { color: var(--gold) !important; }
+  .overlay { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.5); display: grid; place-items: center; padding: 18px; }
+  .overlay[hidden] { display: none; }
+  .dialog {
+    width: min(460px, 100%); max-height: min(78vh, 560px); display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--strong); border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); overflow: hidden;
+  }
+  .dialog header { padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 600; }
+  .dialog .body { padding: 12px 14px; overflow: auto; display: grid; gap: 8px; }
+  .dialog .body p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .dialog .body input {
+    width: 100%; min-height: 34px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
+  }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+    padding: 9px 10px; border-radius: 8px; text-align: left; cursor: pointer;
+    border: 1px solid var(--border); background: var(--elev); color: var(--fg);
+  }
+  .file-row:hover { border-color: var(--accent); }
+  .file-row span:last-child { color: var(--muted); font-size: 11px; flex: none; }
+  @media (max-width: 600px) {
+    .toolbar { gap: 4px; padding: 6px 8px; }
+    .formula-bar { padding: 6px 8px; gap: 6px; }
+    .name-box { min-width: 58px; padding: 0 6px; }
+    .sheet-table th, .sheet-table td { height: 34px; }
+    .statusbar { flex-wrap: wrap; gap: 4px 10px; font-size: 11px; padding: 5px 10px; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar" role="toolbar" aria-label="Sheet tools">
+    <button id="newBtn" type="button">New</button>
+    <button id="openBtn" type="button">Open…</button>
+    <button id="saveBtn" type="button" class="primary">Save</button>
+    <button id="saveAsBtn" type="button">Save As…</button>
+    <span class="sep"></span>
+    <button id="boldBtn" type="button" aria-pressed="false" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button id="italicBtn" type="button" aria-pressed="false" title="Italic (Ctrl+I)"><i>I</i></button>
+    <span class="sep"></span>
+    <button id="alignLeftBtn" type="button" aria-pressed="false" title="Align left">⇤</button>
+    <button id="alignCenterBtn" type="button" aria-pressed="false" title="Align centre">↔</button>
+    <button id="alignRightBtn" type="button" aria-pressed="false" title="Align right">⇥</button>
+    <span class="sep"></span>
+    <select id="fmtSelect" aria-label="Number format">
+      <option value="plain">General</option>
+      <option value="number">Number</option>
+      <option value="currency">Currency (£)</option>
+      <option value="percent">Percent</option>
+    </select>
+    <button id="decMinus" type="button" title="Decrease decimals">−</button>
+    <button id="decPlus" type="button" title="Increase decimals">+</button>
+    <span class="sep"></span>
+    <button id="widthMinus" type="button" title="Narrow selected column(s)">− W</button>
+    <button id="widthPlus" type="button" title="Widen selected column(s)">+ W</button>
+  </div>
+  <div class="formula-bar">
+    <div class="name-box" id="nameBox" aria-label="Active cell or range">A1</div>
+    <input id="formulaInput" type="text" spellcheck="false" autocomplete="off" aria-label="Cell input">
+  </div>
+  <div class="grid-wrap" id="gridWrap" tabindex="0" aria-label="Spreadsheet grid"></div>
+  <div class="statusbar">
+    <span><b id="pathLabel">Untitled</b></span>
+    <span id="dirtyLabel"></span>
+    <span style="flex:1"></span>
+    <span id="statsLabel">Sum 0 · Avg — · Count 0</span>
+  </div>
+
+  <div class="overlay" id="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <header id="dlgTitle"></header>
+      <div class="body" id="dlgBody"></div>
+      <div class="actions" id="dlgActions"></div>
+    </div>
+  </div>
+
+<script>
+/* sheet-engine:begin (generated from lib/sheet-engine.js by scripts/sync-sheet-engine.mjs; do not edit) */
+(function (root) {
+  'use strict';
+
+  var MAX_COLS = 702;   // A..ZZ
+  var MAX_ROWS = 9999;  // 1..9999
+
+  function colName(i) {
+    if (typeof i !== 'number' || !isFinite(i) || Math.floor(i) !== i || i < 0) return '';
+    var n = i + 1;
+    var out = '';
+    while (n > 0) {
+      var rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  function colIndex(s) {
+    if (typeof s !== 'string' || !/^[A-Za-z]+$/.test(s)) return -1;
+    s = s.toUpperCase();
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      n = n * 26 + (s.charCodeAt(i) - 64);
+      if (n > 1000000) return -1;
+    }
+    return n - 1;
+  }
+
+  function parseRef(s) {
+    if (typeof s !== 'string') return null;
+    var m = /^(\$?)([A-Za-z]+)(\$?)(\d+)$/.exec(s);
+    if (!m) return null;
+    if (m[4].length > 1 && m[4].charAt(0) === '0') return null;
+    var c = colIndex(m[2]);
+    var row = parseInt(m[4], 10);
+    if (c < 0 || c >= MAX_COLS) return null;
+    if (!(row >= 1 && row <= MAX_ROWS)) return null;
+    return { c: c, r: row - 1, absC: m[1] === '$', absR: m[3] === '$' };
+  }
+
+  function refName(c, r) {
+    if (typeof c !== 'number' || typeof r !== 'number') return '';
+    if (!isFinite(c) || !isFinite(r) || Math.floor(c) !== c || Math.floor(r) !== r) return '';
+    if (c < 0 || r < 0) return '';
+    return colName(c) + (r + 1);
+  }
+
+  /* ── values ─────────────────────────────────────────────────────────── */
+
+  function num(v) {
+    if (typeof v === 'number' && v === 0) v = 0;
+    return { k: 'number', v: v };
+  }
+  function str(v) { return { k: 'string', v: v }; }
+  function bool(v) { return { k: 'boolean', v: !!v }; }
+  function err(code) { return { k: 'error', v: code }; }
+  var EMPTY = { k: 'empty' };
+  function rangeValue(start, end) {
+    return { k: 'range', start: start, end: end };
+  }
+
+  var ERR_DIV0 = '#DIV/0!';
+  var ERR_REF = '#REF!';
+  var ERR_NAME = '#NAME?';
+  var ERR_VALUE = '#VALUE!';
+  var ERR_CIRC = '#CIRC!';
+  var ERR_SYNTAX = '#ERROR!';
+
+  var NUM_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+  var PCT_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?%$/;
+
+  function toNumber(val) {
+    if (val.k === 'error') return val;
+    if (val.k === 'number') return val;
+    if (val.k === 'empty') return num(0);
+    if (val.k === 'boolean') return num(val.v ? 1 : 0);
+    if (val.k === 'string') {
+      var t = val.v.trim();
+      if (t !== '' && NUM_RE.test(t)) {
+        var n = Number(t);
+        if (isFinite(n)) return num(n);
+      }
+      return err(ERR_VALUE);
+    }
+    return err(ERR_VALUE);
+  }
+
+  function numberToText(n) {
+    if (n === 0) return '0';
+    if (!isFinite(n)) return String(n);
+    var p = Number(n.toPrecision(15));
+    return String(p === 0 ? 0 : p);
+  }
+
+  function toText(val) {
+    if (val.k === 'error') return val;
+    if (val.k === 'string') return val;
+    if (val.k === 'empty') return str('');
+    if (val.k === 'number') return str(numberToText(val.v));
+    if (val.k === 'boolean') return str(val.v ? 'TRUE' : 'FALSE');
+    return err(ERR_VALUE);
+  }
+
+  function toBool(val) {
+    if (val.k === 'error') return val;
+    if (val.k === 'boolean') return val;
+    if (val.k === 'number') return bool(val.v !== 0);
+    if (val.k === 'empty') return bool(false);
+    if (val.k === 'string') {
+      var t = val.v.trim().toUpperCase();
+      if (t === 'TRUE') return bool(true);
+      if (t === 'FALSE') return bool(false);
+    }
+    return err(ERR_VALUE);
+  }
+
+  function cleanNumber(v) {
+    if (typeof v !== 'number' || !isFinite(v)) return err(ERR_VALUE);
+    if (v === 0) v = 0;
+    return num(v);
+  }
+
+  /* ── formula parser ─────────────────────────────────────────────────── */
+
+  function syntaxError() {
+    return new Error('formula syntax');
+  }
+
+  function tokenize(src) {
+    var tokens = [];
+    var i = 0;
+    var n = src.length;
+    function isDigit(ch) { return ch >= '0' && ch <= '9'; }
+    function isLetter(ch) { return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'); }
+    function isWordChar(ch) { return isLetter(ch) || isDigit(ch) || ch === '_' || ch === '$'; }
+
+    while (i < n) {
+      var ch = src.charAt(i);
+      if (/\s/.test(ch)) { i++; continue; }
+      if (ch === '"') {
+        i++;
+        var s = '';
+        var closed = false;
+        while (i < n) {
+          var c = src.charAt(i);
+          if (c === '"') {
+            if (src.charAt(i + 1) === '"') { s += '"'; i += 2; continue; }
+            i++;
+            closed = true;
+            break;
+          }
+          s += c;
+          i++;
+        }
+        if (!closed) throw syntaxError();
+        tokens.push({ t: 'str', v: s });
+        continue;
+      }
+      if (isDigit(ch) || (ch === '.' && isDigit(src.charAt(i + 1)))) {
+        var m = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(src.slice(i));
+        if (!m) throw syntaxError();
+        tokens.push({ t: 'num', v: Number(m[0]) });
+        i += m[0].length;
+        continue;
+      }
+      if (isLetter(ch) || ch === '$' || ch === '_') {
+        var j = i;
+        while (j < n && isWordChar(src.charAt(j))) j++;
+        tokens.push({ t: 'word', v: src.slice(i, j) });
+        i = j;
+        continue;
+      }
+      var two = src.slice(i, i + 2);
+      if (two === '<=' || two === '>=' || two === '<>') {
+        tokens.push({ t: 'op', v: two });
+        i += 2;
+        continue;
+      }
+      if ('+-*/^&%=<>:(),'.indexOf(ch) >= 0) {
+        if (ch === '(') tokens.push({ t: 'lparen' });
+        else if (ch === ')') tokens.push({ t: 'rparen' });
+        else if (ch === ',') tokens.push({ t: 'comma' });
+        else tokens.push({ t: 'op', v: ch });
+        i++;
+        continue;
+      }
+      throw syntaxError();
+    }
+    tokens.push({ t: 'eof' });
+    return tokens;
+  }
+
+  function Parser(tokens) {
+    this.tokens = tokens;
+    this.i = 0;
+  }
+  Parser.prototype.peek = function () { return this.tokens[this.i]; };
+  Parser.prototype.next = function () { return this.tokens[this.i++]; };
+  Parser.prototype.isOp = function (v) {
+    var t = this.peek();
+    return t.t === 'op' && t.v === v;
+  };
+  Parser.prototype.parse = function () {
+    if (this.peek().t === 'eof') throw syntaxError();
+    var node = this.parseComparison();
+    if (this.peek().t !== 'eof') throw syntaxError();
+    return node;
+  };
+  Parser.prototype.parseComparison = function () {
+    var node = this.parseConcat();
+    for (;;) {
+      var t = this.peek();
+      if (t.t === 'op' && (t.v === '=' || t.v === '<>' || t.v === '<' || t.v === '>' || t.v === '<=' || t.v === '>=')) {
+        this.next();
+        node = { type: 'binary', op: t.v, left: node, right: this.parseConcat() };
+      } else break;
+    }
+    return node;
+  };
+  Parser.prototype.parseConcat = function () {
+    var node = this.parseAdd();
+    while (this.isOp('&')) {
+      this.next();
+      node = { type: 'binary', op: '&', left: node, right: this.parseAdd() };
+    }
+    return node;
+  };
+  Parser.prototype.parseAdd = function () {
+    var node = this.parseMul();
+    while (this.isOp('+') || this.isOp('-')) {
+      var op = this.next().v;
+      node = { type: 'binary', op: op, left: node, right: this.parseMul() };
+    }
+    return node;
+  };
+  Parser.prototype.parseMul = function () {
+    var node = this.parsePow();
+    while (this.isOp('*') || this.isOp('/')) {
+      var op = this.next().v;
+      node = { type: 'binary', op: op, left: node, right: this.parsePow() };
+    }
+    return node;
+  };
+  Parser.prototype.parsePow = function () {
+    var node = this.parsePercent();
+    while (this.isOp('^')) {
+      this.next();
+      node = { type: 'binary', op: '^', left: node, right: this.parsePercent() };
+    }
+    return node;
+  };
+  Parser.prototype.parsePercent = function () {
+    var node = this.parseUnary();
+    while (this.isOp('%')) {
+      this.next();
+      node = { type: 'postfix', op: '%', arg: node };
+    }
+    return node;
+  };
+  Parser.prototype.parseUnary = function () {
+    if (this.isOp('+') || this.isOp('-')) {
+      var op = this.next().v;
+      return { type: 'unary', op: op, arg: this.parseUnary() };
+    }
+    return this.parsePrimary();
+  };
+  Parser.prototype.parsePrimary = function () {
+    var tok = this.peek();
+    if (tok.t === 'lparen') {
+      this.next();
+      var e = this.parseComparison();
+      if (this.peek().t !== 'rparen') throw syntaxError();
+      this.next();
+      return e;
+    }
+    if (tok.t === 'num') { this.next(); return { type: 'num', value: tok.v }; }
+    if (tok.t === 'str') { this.next(); return { type: 'str', value: tok.v }; }
+    if (tok.t === 'word') {
+      this.next();
+      if (this.peek().t === 'lparen') {
+        this.next();
+        var args = [];
+        if (this.peek().t === 'rparen') {
+          this.next();
+          return { type: 'call', name: tok.v.toUpperCase(), args: args };
+        }
+        for (;;) {
+          args.push(this.parseComparison());
+          if (this.peek().t === 'comma') { this.next(); continue; }
+          if (this.peek().t === 'rparen') { this.next(); break; }
+          throw syntaxError();
+        }
+        return { type: 'call', name: tok.v.toUpperCase(), args: args };
+      }
+      var raw = tok.v;
+      if (/^\$?[A-Za-z]+\$?\d+$/.test(raw)) {
+        var ref = parseRef(raw);
+        if (this.isOp(':')) {
+          this.next();
+          var rt = this.peek();
+          if (rt.t !== 'word' || !/^\$?[A-Za-z]+\$?\d+$/.test(rt.v)) throw syntaxError();
+          this.next();
+          var ref2 = parseRef(rt.v);
+          if (!ref || !ref2) return { type: 'range', invalid: true };
+          return {
+            type: 'range',
+            start: { c: ref.c, r: ref.r },
+            end: { c: ref2.c, r: ref2.r },
+            invalid: false
+          };
+        }
+        if (!ref) return { type: 'ref', invalid: true };
+        return { type: 'ref', c: ref.c, r: ref.r, absC: ref.absC, absR: ref.absR, invalid: false };
+      }
+      if (raw.indexOf('$') >= 0) return { type: 'ref', invalid: true };
+      if (/^(?:TRUE|FALSE)$/i.test(raw)) {
+        return { type: 'bool', value: /^TRUE$/i.test(raw) };
+      }
+      return { type: 'name', name: raw };
+    }
+    throw syntaxError();
+  };
+
+  function parseFormula(body) {
+    var parser = new Parser(tokenize(body));
+    return parser.parse();
+  }
+
+  /* ── literal cell values ────────────────────────────────────────────── */
+
+  function evalLiteral(raw) {
+    if (raw.charAt(0) === "'") return str(raw.slice(1));
+    var t = raw.trim();
+    if (t === '') return str(raw);
+    if (PCT_RE.test(t)) {
+      var pn = Number(t.slice(0, -1));
+      if (isFinite(pn)) return num(pn / 100);
+    }
+    if (NUM_RE.test(t)) {
+      var n = Number(t);
+      if (isFinite(n)) return num(n);
+    }
+    if (/^(?:true|false)$/i.test(t)) return bool(t.toLowerCase() === 'true');
+    return str(raw);
+  }
+
+  /* ── evaluation ─────────────────────────────────────────────────────── */
+
+  function compareValues(a, b) {
+    if (a.k === 'empty' && b.k === 'empty') return 0;
+    if (a.k === 'empty') {
+      if (b.k === 'number') a = num(0);
+      else if (b.k === 'string') a = str('');
+      else if (b.k === 'boolean') a = bool(false);
+      else return null;
+    } else if (b.k === 'empty') {
+      if (a.k === 'number') b = num(0);
+      else if (a.k === 'string') b = str('');
+      else if (a.k === 'boolean') b = bool(false);
+      else return null;
+    }
+    if (a.k === 'number' && b.k === 'number') {
+      return a.v < b.v ? -1 : a.v > b.v ? 1 : 0;
+    }
+    if (a.k === 'string' && b.k === 'string') {
+      var al = a.v.toLowerCase();
+      var bl = b.v.toLowerCase();
+      return al < bl ? -1 : al > bl ? 1 : 0;
+    }
+    if (a.k === 'boolean' && b.k === 'boolean') {
+      return a.v === b.v ? 0 : a.v ? 1 : -1;
+    }
+    var rank = function (v) { return v.k === 'number' ? 0 : v.k === 'string' ? 1 : v.k === 'boolean' ? 2 : 3; };
+    var ra = rank(a);
+    var rb = rank(b);
+    return ra < rb ? -1 : ra > rb ? 1 : 0;
+  }
+
+  function roundTo(n, digits) {
+    if (!isFinite(n)) return n;
+    digits = Math.trunc(digits);
+    if (!isFinite(digits)) return n;
+    if (digits > 15) digits = 15;
+    if (digits < -15) digits = -15;
+    var sign = n < 0 ? -1 : 1;
+    var ax = Math.abs(n);
+    var factor = Math.pow(10, digits);
+    var scaled = ax * factor;
+    if (!isFinite(scaled)) return n;
+    if (scaled === 0) return 0;
+    scaled = Number(scaled.toPrecision(15));
+    var rounded = Math.floor(scaled + 0.5);
+    var out = rounded / factor;
+    out = Number(out.toPrecision(15));
+    return sign * out;
+  }
+
+  function evaluate(cells) {
+    cells = cells || {};
+    var inputs = {};
+    var inputMeta = {};
+    var keys = Object.keys(cells);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var key = keys[ki];
+      var raw = cells[key];
+      if (raw == null) continue;
+      if (typeof raw !== 'string') raw = String(raw);
+      if (raw === '') continue;
+      var p = parseRef(key);
+      if (!p) continue;
+      var norm = refName(p.c, p.r);
+      inputs[norm] = raw;
+      inputMeta[norm] = { c: p.c, r: p.r };
+    }
+
+    var cache = {};
+    var visiting = {};
+    var astCache = {};
+
+    function getCell(refKey) {
+      if (!Object.prototype.hasOwnProperty.call(inputs, refKey)) return EMPTY;
+      if (Object.prototype.hasOwnProperty.call(cache, refKey)) return cache[refKey];
+      if (visiting[refKey]) return err(ERR_CIRC);
+      visiting[refKey] = true;
+      var raw = inputs[refKey];
+      var val;
+      try {
+        if (raw.charAt(0) === '=') {
+          var body = raw.slice(1);
+          var node;
+          if (Object.prototype.hasOwnProperty.call(astCache, body)) {
+            node = astCache[body];
+          } else {
+            try {
+              node = parseFormula(body);
+            } catch (parseErr) {
+              node = { type: 'error', code: ERR_SYNTAX };
+            }
+            astCache[body] = node;
+          }
+          if (node.type === 'error') val = err(node.code);
+          else val = evalNode(node);
+        } else {
+          val = evalLiteral(raw);
+        }
+        val = finalize(val);
+      } catch (e) {
+        val = err(ERR_SYNTAX);
+      }
+      cache[refKey] = val;
+      delete visiting[refKey];
+      return val;
+    }
+
+    function rangeValues(rv) {
+      var minC = Math.min(rv.start.c, rv.end.c);
+      var maxC = Math.max(rv.start.c, rv.end.c);
+      var minR = Math.min(rv.start.r, rv.end.r);
+      var maxR = Math.max(rv.start.r, rv.end.r);
+      var list = [];
+      var names = Object.keys(inputMeta);
+      for (var i = 0; i < names.length; i++) {
+        var nmKey = names[i];
+        var meta = inputMeta[nmKey];
+        if (meta.c >= minC && meta.c <= maxC && meta.r >= minR && meta.r <= maxR) {
+          list.push({ key: nmKey, c: meta.c, r: meta.r });
+        }
+      }
+      list.sort(function (a, b) { return a.r - b.r || a.c - b.c; });
+      var out = [];
+      for (var j = 0; j < list.length; j++) {
+        var v = getCell(list[j].key);
+        if (v.k === 'error') return { error: v };
+        out.push(v);
+      }
+      return { values: out };
+    }
+
+    function evalArgsScalar(args) {
+      var vals = [];
+      for (var i = 0; i < args.length; i++) {
+        var v = evalNode(args[i]);
+        if (v.k === 'error') return { error: v };
+        if (v.k === 'range') return { error: err(ERR_VALUE) };
+        vals.push(v);
+      }
+      return { values: vals };
+    }
+
+    function collectNumbers(args) {
+      var nums = [];
+      for (var i = 0; i < args.length; i++) {
+        var node = args[i];
+        var v = evalNode(node);
+        if (v.k === 'error') return { error: v };
+        if (v.k === 'range') {
+          var rv = rangeValues(v);
+          if (rv.error) return rv;
+          for (var j = 0; j < rv.values.length; j++) {
+            var cell = rv.values[j];
+            if (cell.k === 'number') nums.push(cell.v);
+          }
+        } else if (node.type === 'ref') {
+          if (v.k === 'number') nums.push(v.v);
+          // References to text, booleans and empty cells are skipped, like Excel.
+        } else if (v.k === 'empty') {
+          continue;
+        } else if (v.k === 'number') {
+          nums.push(v.v);
+        } else if (v.k === 'boolean') {
+          nums.push(v.v ? 1 : 0);
+        } else if (v.k === 'string') {
+          var nv = toNumber(v);
+          if (nv.k === 'error') return { error: nv };
+          nums.push(nv.v);
+        } else {
+          return { error: err(ERR_VALUE) };
+        }
+      }
+      return { nums: nums };
+    }
+
+    function collectAllValues(args) {
+      var vals = [];
+      for (var i = 0; i < args.length; i++) {
+        var v = evalNode(args[i]);
+        if (v.k === 'error') return { error: v };
+        if (v.k === 'range') {
+          var rv = rangeValues(v);
+          if (rv.error) return rv;
+          for (var j = 0; j < rv.values.length; j++) vals.push(rv.values[j]);
+        } else {
+          vals.push(v);
+        }
+      }
+      return { values: vals };
+    }
+
+    function evalCall(name, args) {
+      switch (name) {
+        case 'SUM': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var sr = collectNumbers(args);
+          if (sr.error) return sr.error;
+          var sum = 0;
+          for (var i = 0; i < sr.nums.length; i++) sum += sr.nums[i];
+          return cleanNumber(sum);
+        }
+        case 'AVERAGE': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var ar = collectNumbers(args);
+          if (ar.error) return ar.error;
+          if (ar.nums.length === 0) return err(ERR_DIV0);
+          var total = 0;
+          for (var j = 0; j < ar.nums.length; j++) total += ar.nums[j];
+          return cleanNumber(total / ar.nums.length);
+        }
+        case 'MIN': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var mr = collectNumbers(args);
+          if (mr.error) return mr.error;
+          if (mr.nums.length === 0) return num(0);
+          var min = mr.nums[0];
+          for (var k = 1; k < mr.nums.length; k++) if (mr.nums[k] < min) min = mr.nums[k];
+          return num(min);
+        }
+        case 'MAX': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var xr = collectNumbers(args);
+          if (xr.error) return xr.error;
+          if (xr.nums.length === 0) return num(0);
+          var max = xr.nums[0];
+          for (var l = 1; l < xr.nums.length; l++) if (xr.nums[l] > max) max = xr.nums[l];
+          return num(max);
+        }
+        case 'COUNT': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var cr = collectAllValues(args);
+          if (cr.error) return cr.error;
+          var count = 0;
+          for (var ci = 0; ci < cr.values.length; ci++) {
+            if (cr.values[ci].k === 'number') count++;
+          }
+          return num(count);
+        }
+        case 'COUNTA': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var car = collectAllValues(args);
+          if (car.error) return car.error;
+          var caCount = 0;
+          for (var cai = 0; cai < car.values.length; cai++) {
+            if (car.values[cai].k !== 'empty') caCount++;
+          }
+          return num(caCount);
+        }
+        case 'IF': {
+          if (args.length < 2 || args.length > 3) return err(ERR_VALUE);
+          var cond = evalNode(args[0]);
+          if (cond.k === 'error') return cond;
+          var cb = toBool(cond);
+          if (cb.k === 'error') return cb;
+          if (cb.v) return evalNode(args[1]);
+          if (args.length === 3) return evalNode(args[2]);
+          return bool(false);
+        }
+        case 'ROUND': {
+          if (args.length !== 2) return err(ERR_VALUE);
+          var rx = evalNode(args[0]);
+          if (rx.k === 'error') return rx;
+          var rn = evalNode(args[1]);
+          if (rn.k === 'error') return rn;
+          if (rx.k === 'range' || rn.k === 'range') return err(ERR_VALUE);
+          var rxn = toNumber(rx);
+          if (rxn.k === 'error') return rxn;
+          var rnn = toNumber(rn);
+          if (rnn.k === 'error') return rnn;
+          if (!isFinite(rnn.v)) return err(ERR_VALUE);
+          return cleanNumber(roundTo(rxn.v, rnn.v));
+        }
+        case 'ABS': {
+          if (args.length !== 1) return err(ERR_VALUE);
+          var av = evalNode(args[0]);
+          if (av.k === 'error') return av;
+          if (av.k === 'range') return err(ERR_VALUE);
+          var an = toNumber(av);
+          if (an.k === 'error') return an;
+          return cleanNumber(Math.abs(an.v));
+        }
+        case 'CONCAT':
+        case 'CONCATENATE': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var text = '';
+          for (var ti = 0; ti < args.length; ti++) {
+            var tv = evalNode(args[ti]);
+            if (tv.k === 'error') return tv;
+            if (tv.k === 'range') {
+              var trv = rangeValues(tv);
+              if (trv.error) return trv.error;
+              for (var tj = 0; tj < trv.values.length; tj++) {
+                var tt = toText(trv.values[tj]);
+                if (tt.k === 'error') return tt;
+                text += tt.v;
+              }
+            } else {
+              var st = toText(tv);
+              if (st.k === 'error') return st;
+              text += st.v;
+            }
+          }
+          return str(text);
+        }
+        case 'LEN': {
+          if (args.length !== 1) return err(ERR_VALUE);
+          var lv = evalNode(args[0]);
+          if (lv.k === 'error') return lv;
+          if (lv.k === 'range') return err(ERR_VALUE);
+          var lt = toText(lv);
+          if (lt.k === 'error') return lt;
+          return num(lt.v.length);
+        }
+        case 'AND':
+        case 'OR': {
+          if (args.length < 1) return err(ERR_VALUE);
+          var wantAll = name === 'AND';
+          var seen = 0;
+          var result = wantAll;
+          for (var ai = 0; ai < args.length; ai++) {
+            var argVal = evalNode(args[ai]);
+            if (argVal.k === 'error') return argVal;
+            if (argVal.k === 'range') {
+              var arv = rangeValues(argVal);
+              if (arv.error) return arv.error;
+              for (var aj = 0; aj < arv.values.length; aj++) {
+                var cv = arv.values[aj];
+                if (cv.k === 'error') return cv;
+                if (cv.k === 'boolean' || cv.k === 'number') {
+                  var bv = cv.k === 'boolean' ? cv.v : cv.v !== 0;
+                  seen++;
+                  result = wantAll ? (result && bv) : (result || bv);
+                }
+                // text/empty in a range are skipped
+              }
+            } else {
+              if (argVal.k === 'empty') continue;
+              var ab = toBool(argVal);
+              if (ab.k === 'error') return ab;
+              seen++;
+              result = wantAll ? (result && ab.v) : (result || ab.v);
+            }
+          }
+          if (seen === 0) return err(ERR_VALUE);
+          return bool(result);
+        }
+        case 'NOT': {
+          if (args.length !== 1) return err(ERR_VALUE);
+          var nv = evalNode(args[0]);
+          if (nv.k === 'error') return nv;
+          if (nv.k === 'range') return err(ERR_VALUE);
+          var nb = toBool(nv);
+          if (nb.k === 'error') return nb;
+          return bool(!nb.v);
+        }
+        case 'UPPER':
+        case 'LOWER': {
+          if (args.length !== 1) return err(ERR_VALUE);
+          var uv = evalNode(args[0]);
+          if (uv.k === 'error') return uv;
+          if (uv.k === 'range') return err(ERR_VALUE);
+          var ut = toText(uv);
+          if (ut.k === 'error') return ut;
+          return str(name === 'UPPER' ? ut.v.toUpperCase() : ut.v.toLowerCase());
+        }
+        default:
+          return err(ERR_NAME);
+      }
+    }
+
+    function evalNode(node) {
+      switch (node.type) {
+        case 'num': return num(node.value);
+        case 'str': return str(node.value);
+        case 'bool': return bool(node.value);
+        case 'error': return err(node.code);
+        case 'ref':
+          if (node.invalid) return err(ERR_REF);
+          return getCell(refName(node.c, node.r));
+        case 'range':
+          if (node.invalid) return err(ERR_REF);
+          return rangeValue(node.start, node.end);
+        case 'name':
+          return err(ERR_NAME);
+        case 'call':
+          return evalCall(node.name, node.args);
+        case 'unary': {
+          var uv = evalNode(node.arg);
+          if (uv.k === 'error') return uv;
+          var un = toNumber(uv);
+          if (un.k === 'error') return un;
+          return cleanNumber(node.op === '-' ? -un.v : un.v);
+        }
+        case 'postfix': {
+          var pv = evalNode(node.arg);
+          if (pv.k === 'error') return pv;
+          var pn = toNumber(pv);
+          if (pn.k === 'error') return pn;
+          return cleanNumber(pn.v / 100);
+        }
+        case 'binary': {
+          var lv = evalNode(node.left);
+          if (lv.k === 'error') return lv;
+          var rv = evalNode(node.right);
+          if (rv.k === 'error') return rv;
+          if (lv.k === 'range' || rv.k === 'range') return err(ERR_VALUE);
+          var op = node.op;
+          if (op === '&') {
+            var tl = toText(lv);
+            if (tl.k === 'error') return tl;
+            var tr = toText(rv);
+            if (tr.k === 'error') return tr;
+            return str(tl.v + tr.v);
+          }
+          if (op === '=' || op === '<>' || op === '<' || op === '>' || op === '<=' || op === '>=') {
+            var cmp = compareValues(lv, rv);
+            if (cmp === null) return err(ERR_VALUE);
+            if (op === '=') return bool(cmp === 0);
+            if (op === '<>') return bool(cmp !== 0);
+            if (op === '<') return bool(cmp < 0);
+            if (op === '>') return bool(cmp > 0);
+            if (op === '<=') return bool(cmp <= 0);
+            return bool(cmp >= 0);
+          }
+          var ln = toNumber(lv);
+          if (ln.k === 'error') return ln;
+          var rn = toNumber(rv);
+          if (rn.k === 'error') return rn;
+          var a = ln.v;
+          var b = rn.v;
+          if (op === '+') return cleanNumber(a + b);
+          if (op === '-') return cleanNumber(a - b);
+          if (op === '*') return cleanNumber(a * b);
+          if (op === '/') {
+            if (b === 0) return err(ERR_DIV0);
+            return cleanNumber(a / b);
+          }
+          if (op === '^') {
+            if (a === 0 && b < 0) return err(ERR_DIV0);
+            var pw = Math.pow(a, b);
+            if (!isFinite(pw)) return err(ERR_VALUE);
+            return cleanNumber(pw);
+          }
+          return err(ERR_SYNTAX);
+        }
+        default:
+          return err(ERR_SYNTAX);
+      }
+    }
+
+    function finalize(v) {
+      if (v.k === 'error') return v;
+      if (v.k === 'empty') return num(0);
+      if (v.k === 'range') return err(ERR_VALUE);
+      return v;
+    }
+
+    function toEntry(v) {
+      var type = v.k;
+      if (type === 'error') type = 'error';
+      return { value: v.v, type: type };
+    }
+
+    var result = {};
+    var outKeys = Object.keys(inputs).sort();
+    for (var oi = 0; oi < outKeys.length; oi++) {
+      result[outKeys[oi]] = toEntry(getCell(outKeys[oi]));
+    }
+    return result;
+  }
+
+  /* ── formatting ─────────────────────────────────────────────────────── */
+
+  function groupThousands(digits) {
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function fixedParts(absNumber, dp) {
+    var rounded = roundTo(absNumber, dp);
+    if (rounded === 0) rounded = 0;
+    var fixed = rounded.toFixed(dp);
+    var parts = fixed.split('.');
+    return { int: groupThousands(parts[0]), frac: parts.length > 1 ? parts[1] : '' };
+  }
+
+  function format(result, fmt) {
+    if (result == null) return '';
+    if (result.type === 'error') return String(result.value);
+    if (result.type === 'boolean') return result.value ? 'TRUE' : 'FALSE';
+    if (result.type === 'string') return String(result.value);
+    if (result.type !== 'number') return result.value == null ? '' : String(result.value);
+    var n = result.value;
+    if (typeof n !== 'number' || !isFinite(n)) return String(n);
+    var f = fmt && typeof fmt === 'object' ? fmt : null;
+    var type = f && f.type ? f.type : 'plain';
+    if (type === 'plain') {
+      if (n === 0) return '0';
+      var p = Number(n.toPrecision(10));
+      return String(p === 0 ? 0 : p);
+    }
+    var dp = f && typeof f.dp === 'number' && isFinite(f.dp) ? Math.max(0, Math.min(6, Math.trunc(f.dp))) : 2;
+    if (type === 'percent') {
+      var pv = n * 100;
+      var negP = pv < 0;
+      var pp = fixedParts(Math.abs(pv), dp);
+      var ps = pp.int + (dp > 0 ? '.' + pp.frac : '');
+      var pRoundedZero = roundTo(Math.abs(pv), dp) === 0;
+      return (negP && !pRoundedZero ? '-' : '') + ps + '%';
+    }
+    var neg = n < 0;
+    var fp = fixedParts(Math.abs(n), dp);
+    var body = fp.int + (dp > 0 ? '.' + fp.frac : '');
+    var roundedZero = roundTo(Math.abs(n), dp) === 0;
+    var prefix = neg && !roundedZero ? '-' : '';
+    if (type === 'currency') return prefix + '\u00a3' + body;
+    return prefix + body;
+  }
+
+  /* ── ranges and documents ───────────────────────────────────────────── */
+
+  function usedRange(cells) {
+    if (!cells || typeof cells !== 'object') return null;
+    var keys = Object.keys(cells);
+    var minC = Infinity, minR = Infinity, maxC = -1, maxR = -1;
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var val = cells[key];
+      var nonEmpty;
+      if (val && typeof val === 'object') {
+        nonEmpty = val.v != null && String(val.v) !== '';
+      } else {
+        nonEmpty = val != null && String(val) !== '';
+      }
+      if (!nonEmpty) continue;
+      var p = parseRef(key);
+      if (!p) continue;
+      if (p.c < minC) minC = p.c;
+      if (p.c > maxC) maxC = p.c;
+      if (p.r < minR) minR = p.r;
+      if (p.r > maxR) maxR = p.r;
+    }
+    if (maxC < 0) return null;
+    return refName(minC, minR) + ':' + refName(maxC, maxR);
+  }
+
+  function emptyDoc() {
+    return { v: 1, cols: 10, rows: 30, widths: {}, cells: {} };
+  }
+
+  function clampInt(value, min, max, fallback) {
+    if (typeof value !== 'number' || !isFinite(value)) return fallback;
+    var n = Math.round(value);
+    if (n < min) return min;
+    if (n > max) return max;
+    return n;
+  }
+
+  function parseDoc(json) {
+    var parsed;
+    if (typeof json === 'string') {
+      try {
+        parsed = JSON.parse(json);
+      } catch (e) {
+        return emptyDoc();
+      }
+    } else if (json && typeof json === 'object' && !Array.isArray(json)) {
+      parsed = json;
+    } else {
+      return emptyDoc();
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyDoc();
+    var doc = emptyDoc();
+    doc.v = 1;
+    doc.cols = clampInt(parsed.cols, 1, 52, 10);
+    doc.rows = clampInt(parsed.rows, 1, 500, 30);
+    if (parsed.widths && typeof parsed.widths === 'object' && !Array.isArray(parsed.widths)) {
+      var wkeys = Object.keys(parsed.widths);
+      for (var wi = 0; wi < wkeys.length; wi++) {
+        var wk = wkeys[wi];
+        var wv = parsed.widths[wk];
+        if (/^[A-Za-z]+$/.test(wk) && typeof wv === 'number' && isFinite(wv) && wv > 0) {
+          doc.widths[wk.toUpperCase()] = wv;
+        }
+      }
+    }
+    if (parsed.cells && typeof parsed.cells === 'object' && !Array.isArray(parsed.cells)) {
+      var ckeys = Object.keys(parsed.cells);
+      for (var ci = 0; ci < ckeys.length; ci++) {
+        var ck = ckeys[ci];
+        var p = parseRef(ck);
+        if (!p) continue;
+        var rawCell = parsed.cells[ck];
+        if (!rawCell || typeof rawCell !== 'object' || Array.isArray(rawCell)) continue;
+        var cell = {};
+        var props = Object.keys(rawCell);
+        for (var pi = 0; pi < props.length; pi++) {
+          var prop = props[pi];
+          var pv = rawCell[prop];
+          if (prop === 'v') {
+            cell.v = pv == null ? '' : String(pv);
+          } else if (prop === 'fmt' && pv && typeof pv === 'object' && !Array.isArray(pv)) {
+            cell.fmt = {};
+            var fkeys = Object.keys(pv);
+            for (var fi = 0; fi < fkeys.length; fi++) cell.fmt[fkeys[fi]] = pv[fkeys[fi]];
+          } else {
+            cell[prop] = pv;
+          }
+        }
+        if (!Object.prototype.hasOwnProperty.call(cell, 'v')) cell.v = '';
+        doc.cells[refName(p.c, p.r)] = cell;
+      }
+    }
+    return doc;
+  }
+
+  function rawCells(doc) {
+    var out = {};
+    if (!doc || typeof doc !== 'object' || !doc.cells || typeof doc.cells !== 'object') return out;
+    var keys = Object.keys(doc.cells);
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var cell = doc.cells[key];
+      if (!cell || typeof cell !== 'object') continue;
+      var p = parseRef(key);
+      if (!p) continue;
+      if (cell.v == null) continue;
+      var v = typeof cell.v === 'string' ? cell.v : String(cell.v);
+      if (v === '') continue;
+      out[refName(p.c, p.r)] = v;
+    }
+    return out;
+  }
+
+  var SheetEngine = {
+    colName: colName,
+    colIndex: colIndex,
+    parseRef: parseRef,
+    refName: refName,
+    evaluate: evaluate,
+    format: format,
+    usedRange: usedRange,
+    parseDoc: parseDoc,
+    emptyDoc: emptyDoc,
+    rawCells: rawCells
+  };
+  root.SheetEngine = SheetEngine;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* sheet-engine:end */
+</script>
+<script>
+(function () {
+  "use strict";
+  var APP_ID = 'sheet';
+  var framed = window.parent !== window;
+  var seq = 0, pending = {};
+  function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'theme') { setTheme(d.theme); return; }
+    if (d.event === 'act') { handleAct(d); return; }
+    if (d.event === 'files') { onStoreBroadcast(); return; }
+    var p = pending[d.re]; if (!p) return;
+    delete pending[d.re]; clearTimeout(p.timer);
+    if (d.ok) p.resolve(d.value);
+    else p.reject(new Error(d.error || 'bridge error'));
+  });
+  function call(op, args, ms) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () {
+        delete pending[id];
+        reject(new Error('timed out'));
+      }, ms || 8000);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+
+  // ── shared file store ──────────────────────────────────────────────────
+  var storeCache = null;
+  function emptyStore() { return { rev: 0, seeded: false, folders: {}, files: {}, launch: null }; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function byteLength(s) { return new TextEncoder().encode(String(s)).length; }
+  function dirname(p) { var i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+  function basename(p) { return p.slice(p.lastIndexOf('/') + 1); }
+  function normPath(p) {
+    p = String(p || '').trim().replace(/\\/g, '/');
+    if (!p) return '';
+    if (p.charAt(0) !== '/') p = '/' + p;
+    p = p.replace(/\/+/g, '/');
+    if (p.length > 1) p = p.replace(/\/+$/, '');
+    if (p.split('/').some(function (part) { return part === '..' || part === '.'; })) return '';
+    return p;
+  }
+  function ensureParents(store, path) {
+    var dir = dirname(path), now = Date.now();
+    if (dir === '/') return;
+    var cur = '';
+    dir.split('/').filter(Boolean).forEach(function (part) {
+      cur += '/' + part;
+      if (!store.folders[cur]) store.folders[cur] = { path: cur, name: part, created: now, modified: now };
+    });
+  }
+  function readStore() {
+    return call('files.get', {}).then(function (s) {
+      storeCache = s && typeof s === 'object' ? s : emptyStore();
+      if (!storeCache.folders) storeCache.folders = {};
+      if (!storeCache.files) storeCache.files = {};
+      return storeCache;
+    });
+  }
+  function transact(mutator) {
+    var tries = 0;
+    function attempt() {
+      return readStore().then(function (cur) {
+        var copy = clone(cur);
+        var out = mutator(copy, cur);
+        copy.rev = cur.rev || 0;
+        return call('files.set', { base: cur.rev || 0, store: copy }).then(function (res) {
+          if (res && res.ok) { copy.rev = res.rev; storeCache = copy; return out; }
+          if (res && res.error === 'conflict' && ++tries < 4) {
+            if (res.store) storeCache = res.store;
+            return attempt();
+          }
+          throw new Error((res && res.error) || 'save failed');
+        });
+      });
+    }
+    return attempt();
+  }
+  var STORE_CHAIN = Promise.resolve();
+  var lastLaunchAt = 0;
+  function checkLaunch() {
+    var l = storeCache && storeCache.launch;
+    if (!l || l.app !== APP_ID || l.at <= lastLaunchAt) return Promise.resolve(false);
+    lastLaunchAt = l.at;
+    return transact(function (s) { if (s.launch && s.launch.at === l.at) s.launch = null; })
+      .then(function () { return openPath(l.path, true); })
+      .then(function () { return true; }, function () { return false; });
+  }
+  function onStoreBroadcast() {
+    STORE_CHAIN = STORE_CHAIN.then(function () {
+      return readStore().then(function () {
+        return checkLaunch();
+      }).then(function () {
+        checkExternalChange();
+      }).catch(function () {});
+    });
+  }
+
+  // ── state ──────────────────────────────────────────────────────────────
+  var gridWrap = document.getElementById('gridWrap');
+  var formulaInput = document.getElementById('formulaInput');
+  var nameBox = document.getElementById('nameBox');
+  var pathLabel = document.getElementById('pathLabel');
+  var dirtyLabel = document.getElementById('dirtyLabel');
+  var statsLabel = document.getElementById('statsLabel');
+  var overlay = document.getElementById('overlay');
+  var dlgTitle = document.getElementById('dlgTitle');
+  var dlgBody = document.getElementById('dlgBody');
+  var dlgActions = document.getElementById('dlgActions');
+  var boldBtn = document.getElementById('boldBtn');
+  var italicBtn = document.getElementById('italicBtn');
+  var alignLeftBtn = document.getElementById('alignLeftBtn');
+  var alignCenterBtn = document.getElementById('alignCenterBtn');
+  var alignRightBtn = document.getElementById('alignRightBtn');
+  var fmtSelect = document.getElementById('fmtSelect');
+
+  var doc = SheetEngine.emptyDoc();
+  var results = {};
+  var cellEls = {};
+  var currentPath = null;
+  var baseline = JSON.stringify(doc);
+  var lastSeenContent = null;
+  var sel = { anchor: { c: 0, r: 0 }, focus: { c: 0, r: 0 } };
+  var lastSelKeys = {};
+  var lastActiveRef = null;
+  var editingRef = null;
+  var editingInput = null;
+  var cancelingEdit = false;
+  var formulaDirty = false;
+  var dragging = false;
+  var touchStart = null;
+  var ready = false;
+  var flashTimer = 0;
+  var flashText = '';
+
+  var ACTIONS = [
+    { name: 'open', args: { path: 'string' }, effect: 'read', agent: true },
+    { name: 'get', args: { range: 'string' }, effect: 'read', agent: true },
+    { name: 'set', args: { ref: 'string', value: 'string' }, effect: 'write', agent: true },
+    { name: 'save', args: { path: 'string' }, effect: 'write', agent: true }
+  ];
+
+  // ── document helpers ───────────────────────────────────────────────────
+  function hasFormatting(cell) {
+    if (!cell) return false;
+    return !!(cell.b || cell.i || cell.align || (cell.fmt && typeof cell.fmt === 'object' && Object.keys(cell.fmt).length));
+  }
+  function normalizeDoc(parsed) {
+    var d = parsed && typeof parsed === 'object' ? parsed : SheetEngine.emptyDoc();
+    if (!d.widths || typeof d.widths !== 'object' || Array.isArray(d.widths)) d.widths = {};
+    if (!d.cells || typeof d.cells !== 'object' || Array.isArray(d.cells)) d.cells = {};
+    d.v = 1;
+    Object.keys(d.cells).forEach(function (ref) {
+      var cell = d.cells[ref];
+      if (!cell || typeof cell !== 'object' || Array.isArray(cell)) { delete d.cells[ref]; return; }
+      if (typeof cell.v !== 'string') cell.v = cell.v == null ? '' : String(cell.v);
+      if (!cell.b) delete cell.b;
+      if (!cell.i) delete cell.i;
+      if (cell.align !== 'left' && cell.align !== 'center' && cell.align !== 'right') delete cell.align;
+      if (!cell.fmt || typeof cell.fmt !== 'object' || Array.isArray(cell.fmt) || !Object.keys(cell.fmt).length) delete cell.fmt;
+      if (cell.v === '' && !hasFormatting(cell)) delete d.cells[ref];
+    });
+    return d;
+  }
+  function sanitizeCell(ref) {
+    var cell = doc.cells[ref];
+    if (!cell) return;
+    if (typeof cell.v !== 'string') cell.v = cell.v == null ? '' : String(cell.v);
+    if (!cell.b) delete cell.b;
+    if (!cell.i) delete cell.i;
+    if (cell.align !== 'left' && cell.align !== 'center' && cell.align !== 'right') delete cell.align;
+    if (cell.fmt && typeof cell.fmt === 'object') {
+      if (!Object.keys(cell.fmt).length) delete cell.fmt;
+    } else delete cell.fmt;
+    if (cell.v === '' && !hasFormatting(cell)) delete doc.cells[ref];
+  }
+  function recalc() {
+    results = SheetEngine.evaluate(SheetEngine.rawCells(doc));
+  }
+  function rawCells() { return SheetEngine.rawCells(doc); }
+  function dirty() { return JSON.stringify(doc) !== baseline; }
+  function currentActiveRef() { return SheetEngine.refName(sel.anchor.c, sel.anchor.r); }
+  function currentCellRaw() {
+    var cell = doc.cells[currentActiveRef()];
+    return cell && typeof cell.v === 'string' ? cell.v : '';
+  }
+  function colWidth(c) {
+    var w = doc.widths && doc.widths[SheetEngine.colName(c)];
+    return (typeof w === 'number' && isFinite(w) && w > 0) ? w : 80;
+  }
+  function clampCell(c, r) {
+    return {
+      c: Math.max(0, Math.min(doc.cols - 1, c)),
+      r: Math.max(0, Math.min(doc.rows - 1, r))
+    };
+  }
+  function clampSelection() {
+    sel.anchor = clampCell(sel.anchor.c, sel.anchor.r);
+    sel.focus = clampCell(sel.focus.c, sel.focus.r);
+  }
+  function selectionBounds() {
+    return {
+      minC: Math.min(sel.anchor.c, sel.focus.c),
+      maxC: Math.max(sel.anchor.c, sel.focus.c),
+      minR: Math.min(sel.anchor.r, sel.focus.r),
+      maxR: Math.max(sel.anchor.r, sel.focus.r)
+    };
+  }
+
+  // ── grid rendering ─────────────────────────────────────────────────────
+  function updateCellDisplay(td, ref) {
+    if (!td) return;
+    if (editingRef === ref && td.querySelector('.cell-editor')) return;
+    var cell = doc.cells[ref];
+    var res = results[ref];
+    var text = res ? SheetEngine.format(res, cell && cell.fmt) : '';
+    td.textContent = text;
+    td.classList.toggle('err', !!(res && res.type === 'error'));
+    td.classList.toggle('num', !!(res && res.type === 'number'));
+    td.style.fontWeight = cell && cell.b ? '700' : '';
+    td.style.fontStyle = cell && cell.i ? 'italic' : '';
+    var align = 'left';
+    if (cell && cell.align) align = cell.align;
+    else if (res && res.type === 'number') align = 'right';
+    else if (res && res.type === 'boolean') align = 'center';
+    td.style.textAlign = align;
+  }
+  function updateAllCells() {
+    Object.keys(cellEls).forEach(function (ref) { updateCellDisplay(cellEls[ref], ref); });
+  }
+  function applySelectionClasses() {
+    var b = selectionBounds();
+    var nextSel = {};
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) nextSel[SheetEngine.refName(c, r)] = true;
+    }
+    Object.keys(lastSelKeys).forEach(function (ref) {
+      if (!nextSel[ref]) { var old = cellEls[ref]; if (old) old.classList.remove('sel'); }
+    });
+    Object.keys(nextSel).forEach(function (ref) {
+      var td = cellEls[ref]; if (td) td.classList.add('sel');
+    });
+    lastSelKeys = nextSel;
+    var activeRef = currentActiveRef();
+    if (lastActiveRef && lastActiveRef !== activeRef) {
+      var prev = cellEls[lastActiveRef]; if (prev) prev.classList.remove('active');
+    }
+    var atd = cellEls[activeRef]; if (atd) atd.classList.add('active');
+    lastActiveRef = activeRef;
+  }
+  function rebuildGrid() {
+    var table = document.createElement('table');
+    table.className = 'sheet-table';
+    var totalW = 44;
+    var colgroup = document.createElement('colgroup');
+    var cg0 = document.createElement('col');
+    cg0.style.width = '44px';
+    colgroup.appendChild(cg0);
+    var thead = document.createElement('thead');
+    var hr = document.createElement('tr');
+    var corner = document.createElement('th');
+    corner.className = 'corner';
+    corner.setAttribute('aria-hidden', 'true');
+    hr.appendChild(corner);
+    for (var c = 0; c < doc.cols; c++) {
+      var cw = colWidth(c);
+      totalW += cw;
+      var colEl = document.createElement('col');
+      colEl.style.width = cw + 'px';
+      colgroup.appendChild(colEl);
+      var th = document.createElement('th');
+      th.dataset.c = String(c);
+      th.scope = 'col';
+      th.appendChild(document.createTextNode(SheetEngine.colName(c)));
+      var rh = document.createElement('span');
+      rh.className = 'col-resize';
+      rh.title = 'Double-click to auto-fit column';
+      rh.setAttribute('aria-hidden', 'true');
+      th.appendChild(rh);
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    var tbody = document.createElement('tbody');
+    cellEls = {};
+    var frag = document.createDocumentFragment();
+    for (var r = 0; r < doc.rows; r++) {
+      var tr = document.createElement('tr');
+      var rth = document.createElement('th');
+      rth.scope = 'row';
+      rth.textContent = String(r + 1);
+      tr.appendChild(rth);
+      for (var c2 = 0; c2 < doc.cols; c2++) {
+        var ref = SheetEngine.refName(c2, r);
+        var td = document.createElement('td');
+        td.dataset.ref = ref;
+        td.dataset.c = String(c2);
+        td.dataset.r = String(r);
+        cellEls[ref] = td;
+        tr.appendChild(td);
+      }
+      frag.appendChild(tr);
+    }
+    tbody.appendChild(frag);
+    table.style.width = totalW + 'px';
+    table.appendChild(colgroup);
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    gridWrap.replaceChildren(table);
+    updateAllCells();
+    applySelectionClasses();
+  }
+
+  // ── status / toolbar / selection ───────────────────────────────────────
+  function formatNumber(n) {
+    return SheetEngine.format({ value: n, type: 'number' }, { type: 'plain' });
+  }
+  function updateStats() {
+    var b = selectionBounds();
+    var sum = 0, count = 0;
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) {
+        var res = results[SheetEngine.refName(c, r)];
+        if (res && res.type === 'number') { sum += res.value; count++; }
+      }
+    }
+    statsLabel.textContent = 'Sum ' + (count ? formatNumber(sum) : '0') +
+      ' · Avg ' + (count ? formatNumber(sum / count) : '—') +
+      ' · Count ' + count;
+  }
+  function updateToolbarState() {
+    var cell = doc.cells[currentActiveRef()];
+    var res = results[currentActiveRef()];
+    boldBtn.setAttribute('aria-pressed', cell && cell.b ? 'true' : 'false');
+    italicBtn.setAttribute('aria-pressed', cell && cell.i ? 'true' : 'false');
+    var align = cell && cell.align ? cell.align : (res && res.type === 'number' ? 'right' : 'left');
+    alignLeftBtn.setAttribute('aria-pressed', align === 'left' ? 'true' : 'false');
+    alignCenterBtn.setAttribute('aria-pressed', align === 'center' ? 'true' : 'false');
+    alignRightBtn.setAttribute('aria-pressed', align === 'right' ? 'true' : 'false');
+    var fmtType = cell && cell.fmt && cell.fmt.type ? cell.fmt.type : 'plain';
+    if (['plain', 'number', 'currency', 'percent'].indexOf(fmtType) === -1) fmtType = 'plain';
+    fmtSelect.value = fmtType;
+  }
+  function updateSelection() {
+    clampSelection();
+    applySelectionClasses();
+    var single = sel.anchor.c === sel.focus.c && sel.anchor.r === sel.focus.r;
+    if (single) nameBox.textContent = currentActiveRef();
+    else {
+      var b = selectionBounds();
+      nameBox.textContent = SheetEngine.refName(b.minC, b.minR) + ':' + SheetEngine.refName(b.maxC, b.maxR);
+    }
+    if (!formulaDirty) formulaInput.value = currentCellRaw();
+    updateToolbarState();
+    updateStats();
+    publish();
+  }
+  function refreshStatus() {
+    pathLabel.textContent = currentPath || 'Untitled';
+    if (flashText) {
+      dirtyLabel.textContent = flashText;
+      dirtyLabel.className = 'dirty';
+    } else {
+      dirtyLabel.textContent = dirty() ? '● unsaved' : '';
+      dirtyLabel.className = dirty() ? 'dirty' : '';
+    }
+    updateStats();
+    publish();
+  }
+  function flash(msg) {
+    flashText = msg;
+    dirtyLabel.textContent = msg;
+    dirtyLabel.className = 'dirty';
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () { flashText = ''; refreshStatus(); }, 2400);
+  }
+  function scrollCellIntoView(ref) {
+    var td = cellEls[ref]; if (!td) return;
+    var wr = gridWrap.getBoundingClientRect(), cr = td.getBoundingClientRect();
+    var head = gridWrap.querySelector('thead th');
+    var headH = head ? head.getBoundingClientRect().height : 26;
+    var rowHead = gridWrap.querySelector('tbody th');
+    var rowW = rowHead ? rowHead.getBoundingClientRect().width : 44;
+    if (cr.top < wr.top + headH) gridWrap.scrollTop -= (wr.top + headH - cr.top);
+    else if (cr.bottom > wr.bottom) gridWrap.scrollTop += (cr.bottom - wr.bottom);
+    if (cr.left < wr.left + rowW) gridWrap.scrollLeft -= (wr.left + rowW - cr.left);
+    else if (cr.right > wr.right) gridWrap.scrollLeft += (cr.right - wr.right);
+  }
+  function moveSelection(dc, dr, extend) {
+    var target = extend ? sel.focus : sel.anchor;
+    var nc = Math.max(0, Math.min(doc.cols - 1, target.c + dc));
+    var nr = Math.max(0, Math.min(doc.rows - 1, target.r + dr));
+    if (extend) sel.focus = { c: nc, r: nr };
+    else { sel.anchor = { c: nc, r: nr }; sel.focus = { c: nc, r: nr }; }
+    updateSelection();
+    scrollCellIntoView(currentActiveRef());
+  }
+
+  // ── editing and cell mutations ─────────────────────────────────────────
+  function setCell(ref, value) {
+    var p = SheetEngine.parseRef(ref);
+    if (!p) return false;
+    ref = SheetEngine.refName(p.c, p.r);
+    value = value == null ? '' : String(value);
+    var cell = doc.cells[ref];
+    if (!cell && value !== '') cell = doc.cells[ref] = { v: '' };
+    if (cell) {
+      cell.v = value;
+      sanitizeCell(ref);
+    }
+    recalc();
+    updateAllCells();
+    formulaDirty = false;
+    updateSelection();
+    refreshStatus();
+    return true;
+  }
+  function commitFormula() {
+    if (!formulaDirty) { formulaInput.value = currentCellRaw(); return; }
+    formulaDirty = false;
+    var ref = currentActiveRef();
+    setCell(ref, formulaInput.value);
+  }
+  function beginCellEdit(ref, initial) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var td = cellEls[ref];
+    if (!td) return;
+    var cellData = doc.cells[ref];
+    var existing = cellData && typeof cellData.v === 'string' ? cellData.v : '';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'cell-editor';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Edit ' + ref);
+    input.value = (typeof initial === 'string') ? initial : existing;
+    td.appendChild(input);
+    editingRef = ref;
+    editingInput = input;
+    cancelingEdit = false;
+    formulaDirty = false;
+    formulaInput.value = input.value;
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    input.addEventListener('input', function () {
+      formulaDirty = false;
+      formulaInput.value = input.value;
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        var down = !e.shiftKey;
+        commitEdit();
+        moveSelection(0, down ? 1 : -1, false);
+        gridWrap.focus({ preventScroll: true });
+      } else if (e.key === 'Tab') {
+        e.preventDefault(); e.stopPropagation();
+        var dir = e.shiftKey ? -1 : 1;
+        commitEdit();
+        moveSelection(dir, 0, false);
+        gridWrap.focus({ preventScroll: true });
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        cancelEdit();
+        gridWrap.focus({ preventScroll: true });
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i')) {
+        e.preventDefault(); e.stopPropagation();
+        var prop = e.key.toLowerCase() === 'b' ? 'b' : 'i';
+        commitEdit();
+        toggleStyle(prop);
+      }
+    });
+    input.addEventListener('blur', function () {
+      if (editingRef === ref && !cancelingEdit) commitEdit();
+    });
+  }
+  function commitEdit() {
+    if (!editingRef) return;
+    var ref = editingRef;
+    var input = editingInput;
+    var value = input ? input.value : '';
+    cancelingEdit = true;
+    editingRef = null;
+    editingInput = null;
+    if (input && input.parentNode) input.parentNode.removeChild(input);
+    cancelingEdit = false;
+    setCell(ref, value);
+  }
+  function cancelEdit() {
+    if (!editingRef) return;
+    var ref = editingRef;
+    var input = editingInput;
+    cancelingEdit = true;
+    editingRef = null;
+    editingInput = null;
+    if (input && input.parentNode) input.parentNode.removeChild(input);
+    cancelingEdit = false;
+    formulaDirty = false;
+    updateCellDisplay(cellEls[ref], ref);
+    updateSelection();
+  }
+  function toggleStyle(prop) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var activeCell = doc.cells[currentActiveRef()];
+    var on = !(activeCell && activeCell[prop]);
+    var b = selectionBounds();
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) {
+        var ref = SheetEngine.refName(c, r);
+        var cell = doc.cells[ref];
+        if (on) {
+          if (!cell) cell = doc.cells[ref] = { v: '' };
+          cell[prop] = true;
+        } else if (cell) {
+          delete cell[prop];
+          sanitizeCell(ref);
+        }
+      }
+    }
+    updateAllCells();
+    updateSelection();
+    refreshStatus();
+  }
+  function setAlign(align) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var b = selectionBounds();
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) {
+        var ref = SheetEngine.refName(c, r);
+        var cell = doc.cells[ref];
+        if (!cell) cell = doc.cells[ref] = { v: '' };
+        cell.align = align;
+      }
+    }
+    updateAllCells();
+    updateSelection();
+    refreshStatus();
+  }
+  function applyFormatType(type) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var b = selectionBounds();
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) {
+        var ref = SheetEngine.refName(c, r);
+        var cell = doc.cells[ref];
+        if (!cell) { if (type === 'plain') continue; cell = doc.cells[ref] = { v: '' }; }
+        if (type === 'plain') {
+          delete cell.fmt;
+          sanitizeCell(ref);
+        } else {
+          var prev = cell.fmt && typeof cell.fmt === 'object' ? cell.fmt : {};
+          var dp = typeof prev.dp === 'number' && isFinite(prev.dp) ? prev.dp : 2;
+          cell.fmt = { type: type, dp: dp };
+        }
+      }
+    }
+    updateAllCells();
+    updateSelection();
+    refreshStatus();
+  }
+  function adjustDecimals(delta) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var b = selectionBounds();
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) {
+        var ref = SheetEngine.refName(c, r);
+        var cell = doc.cells[ref];
+        if (!cell) cell = doc.cells[ref] = { v: '' };
+        var prev = cell.fmt && typeof cell.fmt === 'object' ? cell.fmt : {};
+        var type = prev.type && prev.type !== 'plain' ? prev.type : 'number';
+        var dp = typeof prev.dp === 'number' && isFinite(prev.dp) ? prev.dp : 2;
+        dp = Math.max(0, Math.min(6, dp + delta));
+        cell.fmt = { type: type, dp: dp };
+      }
+    }
+    updateAllCells();
+    updateSelection();
+    refreshStatus();
+  }
+  function clearSelectionCells() {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var b = selectionBounds();
+    var changed = false;
+    for (var r = b.minR; r <= b.maxR; r++) {
+      for (var c = b.minC; c <= b.maxC; c++) {
+        var ref = SheetEngine.refName(c, r);
+        var cell = doc.cells[ref];
+        if (!cell || !cell.v) continue;
+        cell.v = '';
+        sanitizeCell(ref);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    recalc();
+    updateAllCells();
+    updateSelection();
+    refreshStatus();
+  }
+  function changeWidth(delta) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var b = selectionBounds();
+    for (var c = b.minC; c <= b.maxC; c++) {
+      var letter = SheetEngine.colName(c);
+      var w = colWidth(c);
+      w = Math.max(32, Math.min(400, w + delta));
+      doc.widths[letter] = w;
+    }
+    rebuildGrid();
+    refreshStatus();
+    updateSelection();
+  }
+  function autoFitColumn(c) {
+    if (editingRef) commitEdit();
+    if (formulaDirty) commitFormula();
+    var maxLen = 0;
+    for (var r = 0; r < doc.rows; r++) {
+      var td = cellEls[SheetEngine.refName(c, r)];
+      var text = td ? td.textContent : '';
+      if (text.length > maxLen) maxLen = text.length;
+    }
+    var width = maxLen === 0 ? 80 : Math.max(48, Math.min(400, Math.round(maxLen * 7.5 + 18)));
+    doc.widths[SheetEngine.colName(c)] = width;
+    rebuildGrid();
+    refreshStatus();
+    updateSelection();
+  }
+
+  // ── pointer and keyboard interaction ───────────────────────────────────
+  gridWrap.addEventListener('pointerdown', function (e) {
+    if (e.target.closest('.col-resize') || e.target.closest('input')) return;
+    var td = e.target.closest('td[data-ref]');
+    if (!td) return;
+    if (e.pointerType === 'touch') {
+      touchStart = { ref: td.dataset.ref, x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
+      return;
+    }
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    if (formulaDirty) commitFormula();
+    if (editingRef) commitEdit();
+    var p = SheetEngine.parseRef(td.dataset.ref);
+    if (!p) return;
+    if (e.shiftKey) sel.focus = { c: p.c, r: p.r };
+    else { sel.anchor = { c: p.c, r: p.r }; sel.focus = { c: p.c, r: p.r }; }
+    dragging = true;
+    updateSelection();
+    gridWrap.focus({ preventScroll: true });
+  });
+  function onPointerMove(e) {
+    if (dragging && (e.pointerType === 'mouse' || e.pointerType === 'pen')) {
+      var el = document.elementFromPoint(e.clientX, e.clientY);
+      var td = el && el.closest ? el.closest('td[data-ref]') : null;
+      if (td && gridWrap.contains(td)) {
+        var p = SheetEngine.parseRef(td.dataset.ref);
+        if (p && (p.c !== sel.focus.c || p.r !== sel.focus.r)) {
+          sel.focus = { c: p.c, r: p.r };
+          updateSelection();
+        }
+      }
+    }
+    if (touchStart && e.pointerId === touchStart.id) {
+      if (Math.abs(e.clientX - touchStart.x) > 10 || Math.abs(e.clientY - touchStart.y) > 10) touchStart.moved = true;
+    }
+  }
+  function onPointerUp(e) {
+    if (dragging) dragging = false;
+    if (touchStart && e.pointerId === touchStart.id) {
+      var ts = touchStart;
+      touchStart = null;
+      if (ts.moved) return;
+      var p = SheetEngine.parseRef(ts.ref);
+      if (!p) return;
+      if (formulaDirty) commitFormula();
+      if (editingRef) {
+        if (editingRef === ts.ref) return;
+        commitEdit();
+      }
+      if (ts.ref === currentActiveRef()) {
+        beginCellEdit(ts.ref, null);
+      } else {
+        sel.anchor = { c: p.c, r: p.r };
+        sel.focus = { c: p.c, r: p.r };
+        updateSelection();
+      }
+    }
+  }
+  function onPointerCancel(e) {
+    dragging = false;
+    if (touchStart && e.pointerId === touchStart.id) touchStart = null;
+  }
+  document.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerCancel);
+  gridWrap.addEventListener('dblclick', function (e) {
+    var handle = e.target.closest('.col-resize');
+    if (handle) {
+      e.preventDefault();
+      var th = handle.parentElement;
+      var c = Number(th && th.dataset.c);
+      if (isFinite(c)) autoFitColumn(c);
+      return;
+    }
+    var td = e.target.closest('td[data-ref]');
+    if (!td) return;
+    if (e.target.closest('input')) return;
+    var ref = td.dataset.ref;
+    if (editingRef === ref) return;
+    if (formulaDirty) commitFormula();
+    if (editingRef) commitEdit();
+    var p = SheetEngine.parseRef(ref);
+    if (p) {
+      sel.anchor = { c: p.c, r: p.r };
+      sel.focus = { c: p.c, r: p.r };
+      updateSelection();
+    }
+    beginCellEdit(ref, null);
+  });
+  window.addEventListener('keydown', function (e) {
+    var key = e.key;
+    if ((e.ctrlKey || e.metaKey) && key && key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (formulaDirty) commitFormula();
+      if (editingRef) commitEdit();
+      save().catch(function (err) { flash(err.message || String(err)); });
+      return;
+    }
+    var t = e.target;
+    var tag = t && t.tagName ? t.tagName.toLowerCase() : '';
+    if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+    if (tag === 'button' && (key === ' ' || key === 'Enter')) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      var lk = key ? key.toLowerCase() : '';
+      if (lk === 'b') { e.preventDefault(); toggleStyle('b'); return; }
+      if (lk === 'i') { e.preventDefault(); toggleStyle('i'); return; }
+    }
+    if (e.altKey) return;
+    switch (key) {
+      case 'ArrowUp': e.preventDefault(); moveSelection(0, -1, e.shiftKey); return;
+      case 'ArrowDown': e.preventDefault(); moveSelection(0, 1, e.shiftKey); return;
+      case 'ArrowLeft': e.preventDefault(); moveSelection(-1, 0, e.shiftKey); return;
+      case 'ArrowRight': e.preventDefault(); moveSelection(1, 0, e.shiftKey); return;
+      case 'Enter': e.preventDefault(); moveSelection(0, e.shiftKey ? -1 : 1, false); return;
+      case 'Tab': e.preventDefault(); moveSelection(e.shiftKey ? -1 : 1, 0, false); return;
+      case 'Delete':
+      case 'Backspace': e.preventDefault(); clearSelectionCells(); return;
+      case 'F2': e.preventDefault(); beginCellEdit(currentActiveRef(), null); return;
+      case 'Escape':
+        if (formulaDirty) { e.preventDefault(); formulaDirty = false; formulaInput.value = currentCellRaw(); }
+        return;
+    }
+    if (key && key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      beginCellEdit(currentActiveRef(), key);
+    }
+  });
+  formulaInput.addEventListener('input', function () { formulaDirty = true; });
+  formulaInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      var down = !e.shiftKey;
+      commitFormula();
+      moveSelection(0, down ? 1 : -1, false);
+      gridWrap.focus({ preventScroll: true });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      formulaDirty = false;
+      formulaInput.value = currentCellRaw();
+      gridWrap.focus({ preventScroll: true });
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      var dir = e.shiftKey ? -1 : 1;
+      commitFormula();
+      moveSelection(dir, 0, false);
+      gridWrap.focus({ preventScroll: true });
+    }
+  });
+  formulaInput.addEventListener('blur', function () {
+    if (formulaDirty) commitFormula();
+  });
+
+  // ── dialogs ────────────────────────────────────────────────────────────
+  function closeDialog() { overlay.hidden = true; dlgBody.replaceChildren(); dlgActions.replaceChildren(); }
+  function openDialog(title, build, actions) {
+    dlgTitle.textContent = title;
+    dlgBody.replaceChildren(); dlgActions.replaceChildren();
+    build(dlgBody);
+    actions.forEach(function (a) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = a.label;
+      if (a.primary) b.className = 'primary';
+      b.addEventListener('click', a.onClick);
+      dlgActions.appendChild(b);
+    });
+    overlay.hidden = false;
+    var first = dlgBody.querySelector('input, textarea');
+    if (first) { first.focus(); if (first.select) first.select(); }
+  }
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDialog(); });
+  function promptPath(title, initial, onOk) {
+    var input = document.createElement('input');
+    input.type = 'text'; input.value = initial; input.setAttribute('aria-label', 'Spreadsheet path');
+    openDialog(title, function (body) {
+      var p = document.createElement('p');
+      p.textContent = 'Use a path in the shared store, e.g. /Documents/Budget.sheet';
+      body.append(p, input);
+    }, [
+      { label: 'Cancel', onClick: closeDialog },
+      { label: 'OK', primary: true, onClick: function () {
+        var path = normPath(input.value);
+        if (!path || path === '/') { input.focus(); return; }
+        closeDialog();
+        Promise.resolve(onOk(path)).catch(function (e) { flash(e.message || String(e)); });
+      } }
+    ]);
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); dlgActions.querySelector('.primary').click(); }
+    });
+  }
+
+  // ── file operations ────────────────────────────────────────────────────
+  function loadContent(content, path, preserveSel) {
+    doc = normalizeDoc(SheetEngine.parseDoc(content));
+    currentPath = path;
+    lastSeenContent = content;
+    baseline = JSON.stringify(doc);
+    recalc();
+    formulaDirty = false;
+    if (editingRef) { editingRef = null; editingInput = null; }
+    if (!preserveSel) sel = { anchor: { c: 0, r: 0 }, focus: { c: 0, r: 0 } };
+    clampSelection();
+    rebuildGrid();
+    updateSelection();
+    refreshStatus();
+  }
+  function newDoc() {
+    doc = normalizeDoc(SheetEngine.emptyDoc());
+    currentPath = null;
+    lastSeenContent = null;
+    baseline = JSON.stringify(doc);
+    recalc();
+    formulaDirty = false;
+    editingRef = null; editingInput = null;
+    sel = { anchor: { c: 0, r: 0 }, focus: { c: 0, r: 0 } };
+    rebuildGrid();
+    updateSelection();
+    refreshStatus();
+  }
+  function openPath(path, force) {
+    path = normPath(path);
+    return readStore().then(function (store) {
+      var f = store.files[path];
+      if (!f) throw new Error('file not found: ' + path);
+      if (f.type !== 'sheet') throw new Error('not a spreadsheet: ' + path);
+      if (dirty() && !force && !window.confirm('Discard unsaved changes?')) return false;
+      loadContent(f.content, path, false);
+      return true;
+    });
+  }
+  function saveTo(path) {
+    path = normPath(path);
+    if (!path || path === '/') return Promise.reject(new Error('path required'));
+    var content = JSON.stringify(doc);
+    return transact(function (s) {
+      ensureParents(s, path);
+      var now = Date.now();
+      var existing = s.files[path];
+      s.files[path] = {
+        path: path, name: basename(path), type: 'sheet',
+        size: byteLength(content), created: existing ? existing.created : now, modified: now,
+        content: content
+      };
+      if (s.folders[dirname(path)]) s.folders[dirname(path)].modified = now;
+    }).then(function () {
+      currentPath = path;
+      baseline = content;
+      lastSeenContent = content;
+      refreshStatus();
+      return { path: path, size: byteLength(content) };
+    });
+  }
+  function save() { return currentPath ? saveTo(currentPath) : saveAs(); }
+  function saveAs() {
+    return new Promise(function (resolve, reject) {
+      promptPath('Save As', currentPath || '/Documents/Untitled.sheet', function (path) {
+        saveTo(path).then(resolve, reject);
+      });
+    });
+  }
+  function openDialogFiles() {
+    var store = storeCache || emptyStore();
+    var files = Object.keys(store.files).map(function (k) { return store.files[k]; })
+      .filter(function (f) { return f.type === 'sheet'; })
+      .sort(function (a, b) { return a.path.localeCompare(b.path); });
+    openDialog('Open spreadsheet', function (body) {
+      if (!files.length) {
+        var p = document.createElement('p');
+        p.textContent = 'No spreadsheets yet. Save one first.';
+        body.appendChild(p);
+        return;
+      }
+      files.forEach(function (f) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'file-row'; b.dataset.path = f.path;
+        var n = document.createElement('span'); n.textContent = f.path;
+        var m = document.createElement('span'); m.textContent = f.size + ' B';
+        b.append(n, m);
+        b.addEventListener('click', function () {
+          closeDialog();
+          openPath(f.path, false).then(function () { gridWrap.focus({ preventScroll: true }); }).catch(function (e) { flash(e.message || String(e)); });
+        });
+        body.appendChild(b);
+      });
+    }, [{ label: 'Cancel', onClick: closeDialog }]);
+  }
+  function checkExternalChange() {
+    if (currentPath === null || !storeCache) return;
+    var f = storeCache.files[currentPath];
+    if (!f || f.type !== 'sheet') return;
+    if (f.content === lastSeenContent) return;
+    if (dirty()) return;
+    loadContent(f.content, currentPath, true);
+    flash('reloaded ' + currentPath);
+  }
+
+  // ── published state and actions ────────────────────────────────────────
+  var lastPublish = '';
+  function publish() {
+    if (!framed || !ready) return;
+    var payload = {
+      state: {
+        path: currentPath,
+        dirty: dirty(),
+        active: currentActiveRef(),
+        used: SheetEngine.usedRange(rawCells())
+      },
+      actions: ACTIONS
+    };
+    var json = JSON.stringify(payload);
+    if (json === lastPublish) return;
+    lastPublish = json;
+    call('app.publish', payload).catch(function () {});
+  }
+  function rangeBounds(range) {
+    if (typeof range !== 'string' || !range.trim()) return null;
+    var parts = range.trim().split(':');
+    if (parts.length > 2) throw new Error('bad range');
+    var a = SheetEngine.parseRef(parts[0].trim());
+    if (!a) throw new Error('bad range');
+    var b = parts.length === 2 ? SheetEngine.parseRef(parts[1].trim()) : a;
+    if (!b) throw new Error('bad range');
+    return {
+      minC: Math.min(a.c, b.c), maxC: Math.max(a.c, b.c),
+      minR: Math.min(a.r, b.r), maxR: Math.max(a.r, b.r)
+    };
+  }
+  function doAction(action, args) {
+    if (action === 'open') {
+      if (typeof args.path !== 'string') throw new Error('path required');
+      return openPath(args.path, true).then(function () { return { path: currentPath }; });
+    }
+    if (action === 'get') {
+      var bounds = null;
+      if (args.range !== undefined && args.range !== null && args.range !== '') bounds = rangeBounds(args.range);
+      if (!bounds) {
+        var used = SheetEngine.usedRange(rawCells());
+        if (!used) return { range: null, values: {}, displays: {} };
+        bounds = rangeBounds(used);
+      }
+      var rangeText = (bounds.minC === bounds.maxC && bounds.minR === bounds.maxR)
+        ? SheetEngine.refName(bounds.minC, bounds.minR)
+        : SheetEngine.refName(bounds.minC, bounds.minR) + ':' + SheetEngine.refName(bounds.maxC, bounds.maxR);
+      var values = {}, displays = {};
+      Object.keys(doc.cells).forEach(function (ref) {
+        var p = SheetEngine.parseRef(ref);
+        if (!p) return;
+        if (p.c < bounds.minC || p.c > bounds.maxC || p.r < bounds.minR || p.r > bounds.maxR) return;
+        var cell = doc.cells[ref];
+        var res = results[ref];
+        if (!res && !(cell && cell.v)) return;
+        values[ref] = res ? res.value : (cell ? cell.v : '');
+        displays[ref] = res ? SheetEngine.format(res, cell && cell.fmt) : '';
+      });
+      return { range: rangeText, values: values, displays: displays };
+    }
+    if (action === 'set') {
+      if (typeof args.ref !== 'string') throw new Error('ref required');
+      var p = SheetEngine.parseRef(args.ref.trim());
+      if (!p) throw new Error('invalid ref: ' + args.ref);
+      if (p.c >= 52 || p.r >= 500) throw new Error('ref outside sheet grid: ' + args.ref);
+      var ref = SheetEngine.refName(p.c, p.r);
+      var oldCols = doc.cols, oldRows = doc.rows;
+      if (p.c + 1 > doc.cols) doc.cols = Math.min(52, p.c + 1);
+      if (p.r + 1 > doc.rows) doc.rows = Math.min(500, p.r + 1);
+      var grew = doc.cols !== oldCols || doc.rows !== oldRows;
+      var value = args.value == null ? '' : String(args.value);
+      setCell(ref, value);
+      if (grew) rebuildGrid();
+      var res = results[ref];
+      var cell = doc.cells[ref];
+      return {
+        ref: ref,
+        value: res ? res.value : (cell ? cell.v : ''),
+        display: res ? SheetEngine.format(res, cell && cell.fmt) : ''
+      };
+    }
+    if (action === 'save') {
+      var path = args.path || currentPath;
+      if (!path) throw new Error('path required for a new sheet');
+      return saveTo(path);
+    }
+    throw new Error('unknown action: ' + action);
+  }
+  function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
+    function err(e) { call('app.reply', { re: re, ok: false, error: String((e && e.message) || e) }).catch(function () {}); }
+    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+  }
+
+  // ── toolbar and boot ───────────────────────────────────────────────────
+  document.getElementById('newBtn').addEventListener('click', function () {
+    if (dirty() && !window.confirm('Discard unsaved changes?')) return;
+    newDoc();
+    gridWrap.focus({ preventScroll: true });
+  });
+  document.getElementById('openBtn').addEventListener('click', function () {
+    readStore().then(openDialogFiles).catch(function (e) { flash(e.message || String(e)); });
+  });
+  document.getElementById('saveBtn').addEventListener('click', function () {
+    save().catch(function (e) { flash(e.message || String(e)); });
+  });
+  document.getElementById('saveAsBtn').addEventListener('click', function () {
+    saveAs().catch(function (e) { flash(e.message || String(e)); });
+  });
+  boldBtn.addEventListener('click', function () { toggleStyle('b'); gridWrap.focus({ preventScroll: true }); });
+  italicBtn.addEventListener('click', function () { toggleStyle('i'); gridWrap.focus({ preventScroll: true }); });
+  alignLeftBtn.addEventListener('click', function () { setAlign('left'); gridWrap.focus({ preventScroll: true }); });
+  alignCenterBtn.addEventListener('click', function () { setAlign('center'); gridWrap.focus({ preventScroll: true }); });
+  alignRightBtn.addEventListener('click', function () { setAlign('right'); gridWrap.focus({ preventScroll: true }); });
+  fmtSelect.addEventListener('change', function () { applyFormatType(fmtSelect.value); gridWrap.focus({ preventScroll: true }); });
+  document.getElementById('decMinus').addEventListener('click', function () { adjustDecimals(-1); gridWrap.focus({ preventScroll: true }); });
+  document.getElementById('decPlus').addEventListener('click', function () { adjustDecimals(1); gridWrap.focus({ preventScroll: true }); });
+  document.getElementById('widthMinus').addEventListener('click', function () { changeWidth(-10); gridWrap.focus({ preventScroll: true }); });
+  document.getElementById('widthPlus').addEventListener('click', function () { changeWidth(10); gridWrap.focus({ preventScroll: true }); });
+
+  function boot() {
+    return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
+      .then(readStore)
+      .then(checkLaunch)
+      .then(function () {
+        ready = true;
+        refreshStatus();
+      });
+  }
+
+  newDoc();
+  boot().catch(function (e) { flash((e && e.message) || String(e)); });
+})();
+</script>
+</body>
+</html>

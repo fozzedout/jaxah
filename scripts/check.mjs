@@ -45,6 +45,41 @@ for (const e of M.apps) {
     ok(!/<script[^>]+src=/i.test(html) && !/<link[^>]+rel=["']?stylesheet/i.test(html), `${e.url}: code app is self-contained (no external script/style)`);
   }
 }
+// Sheet engine inlined verbatim: every apps/*.html carrying the begin marker must match lib/sheet-engine.js;
+// apps/sheet.html and apps/write.html are required to have it.
+{
+  const engine = read('lib/sheet-engine.js').trim();
+  const begin = '/* sheet-engine:begin (generated from lib/sheet-engine.js by scripts/sync-sheet-engine.mjs; do not edit) */';
+  const end = '/* sheet-engine:end */';
+  const appDir = path.join(root, 'apps');
+  const names = fs.readdirSync(appDir).filter((n) => n.endsWith('.html')).sort();
+  const required = ['sheet.html', 'write.html'];
+  for (const r of required) ok(names.includes(r), `apps/${r} exists`);
+  for (const name of names) {
+    if (required.indexOf(name) === -1) {
+      const html = read('apps/' + name);
+      if (!html.includes(begin)) continue;
+    }
+    const html = read('apps/' + name);
+    const b = html.indexOf(begin);
+    const e = b >= 0 ? html.indexOf(end, b + begin.length) : -1;
+    ok(b >= 0 && e > b, `apps/${name}: has the sheet-engine marker block`);
+    const inlined = (b >= 0 && e > b) ? html.slice(b + begin.length, e).trim() : null;
+    ok(inlined === engine, `apps/${name}: inlined sheet engine equals lib/sheet-engine.js`);
+  }
+}
+// ── example document app ships the worked example (offline)
+{
+  const example = read('apps/example.html');
+  const exampleEntry = M.apps.find((a) => a.id === 'example');
+  ok(example.includes('/Documents/Examples/Wigan railway mileage.sheet'), 'apps/example.html contains the example sheet path');
+  ok(/<figure\b[^>]*class=["'][^"']*\bsheet-embed\b[^"']*["'][^>]*data-sheet=["']\/Documents\/Examples\/Wigan railway mileage\.sheet["']/.test(example), 'apps/example.html embeds a sheet-embed figure with data-sheet for the example sheet');
+  const citedClips = (example.match(/<blockquote\b[^>]*class=["'][^"']*\bclip\b[^"']*["'][^>]*cite=["'][^"']*en\.wikipedia\.org[^"']*["']/g) || []).length;
+  ok(citedClips >= 2, `apps/example.html has at least two blockquote.clip quotes cited to en.wikipedia.org (${citedClips})`);
+  ok(/<img\b[^>]*src=["']data:image\/jpeg;base64,/.test(example), 'apps/example.html embeds a data:image/jpeg image');
+  ok(/<table\b[^>]*class=["'][^"']*\bdoc-table\b[^"']*["']/.test(example), 'apps/example.html embeds a doc-table');
+  ok(!!exampleEntry && Array.isArray(exampleEntry.capabilities) && exampleEntry.capabilities.includes('files') && exampleEntry.capabilities.includes('actions'), 'manifest example entry has capabilities files and actions');
+}
 const session = M.apps.find((a) => a.id === 'session');
 ok(session && Array.isArray(session.settings?.presets) && session.settings.presets.length >= 2, 'session has data presets');
 for (const p of session?.settings?.presets || []) {

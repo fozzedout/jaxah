@@ -20,10 +20,10 @@
     files: {
       "/Documents/Read Me.txt": {
         path, name,
-        type: "text" | "write" | "image" | "event",
+        type: "text" | "write" | "image" | "event" | "sheet",
         size: number,                        // UTF-8 byte length of content
         created, modified,                   // ms since epoch
-        content: string                      // plain text / HTML / data URL / event JSON
+        content: string                      // plain text / HTML / data URL / event JSON / sheet JSON
       }
     },
     launch: null | { app, path, at }         // one-shot "open this file in that app"
@@ -321,14 +321,15 @@
     });
     return store.folders;
   }
-  function typeLabel(t) { return { text: 'Text', write: 'Document', image: 'Image', event: 'Event' }[t] || 'File'; }
-  function typeIcon(t) { return { text: '📄', write: '✍️', image: '🖼️', event: '📅' }[t] || '📄'; }
-  function appForType(t) { return { text: 'notepad', write: 'write', image: 'paint', event: 'calendar' }[t] || 'notepad'; }
+  function typeLabel(t) { return { text: 'Text', write: 'Document', image: 'Image', event: 'Event', sheet: 'Spreadsheet' }[t] || 'File'; }
+  function typeIcon(t) { return { text: '📄', write: '✍️', image: '🖼️', event: '📅', sheet: '📊' }[t] || '📄'; }
+  function appForType(t) { return { text: 'notepad', write: 'write', image: 'paint', event: 'calendar', sheet: 'sheet' }[t] || 'notepad'; }
   function defaultTypeForPath(path) {
     var n = basename(path).toLowerCase();
     if (/\.(wri|write|write\.html)$/.test(n)) return 'write';
     if (/\.(png|jpe?g|gif|webp|bmp)$/.test(n)) return 'image';
     if (/\.event$/.test(n)) return 'event';
+    if (/\.sheet$/.test(n)) return 'sheet';
     return 'text';
   }
   function makeBlankImage() {
@@ -355,6 +356,7 @@
       var date = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
       return JSON.stringify({ title: title || basename(path).replace(/\.[^.]+$/, ''), date: date, time: '', notes: '' });
     }
+    if (type === 'sheet') return JSON.stringify({ v: 1, cols: 10, rows: 30, widths: {}, cells: {} });
     return '';
   }
   function fileEntry(path, type, content, existing, now) {
@@ -648,7 +650,7 @@
     path = normPath(path);
     if (!path || path === '/') return Promise.reject(new Error('file path required'));
     type = type || defaultTypeForPath(path);
-    if (['text', 'write', 'image', 'event'].indexOf(type) === -1) throw new Error('unknown file type');
+    if (['text', 'write', 'image', 'event', 'sheet'].indexOf(type) === -1) throw new Error('unknown file type');
     var body = content === undefined ? defaultContent(type, path, basename(path).replace(/\.[^.]+$/, '')) : String(content);
     return transact(function (s) {
       if (s.files[path] || s.folders[path]) throw new Error('already exists: ' + path);
@@ -853,7 +855,7 @@
     var pathInput = document.createElement('input'); pathInput.type = 'text';
     pathInput.value = joinPath(currentFolder, 'New File.txt');
     var typeSel = document.createElement('select');
-    [['text', 'Text file (Notepad)'], ['write', 'Document (Write)'], ['image', 'Image (Paint)'], ['event', 'Event (Calendar)']].forEach(function (o) {
+    [['text', 'Text file (Notepad)'], ['write', 'Document (Write)'], ['image', 'Image (Paint)'], ['event', 'Event (Calendar)'], ['sheet', 'Spreadsheet (Sheet)']].forEach(function (o) {
       var opt = document.createElement('option'); opt.value = o[0]; opt.textContent = o[1]; typeSel.appendChild(opt);
     });
     var autoType = true;

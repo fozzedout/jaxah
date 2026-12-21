@@ -1,0 +1,1036 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiki Reader — Airis OS</title>
+<!--
+  Wiki Reader — reads Wikipedia article text through the Airis OS Worker.
+  Code apps run in an opaque-origin sandbox, so all traffic and app-to-app
+  calls go through the bridge (capabilities "net" and "actions"):
+    net.stream GET /api/wiki/page/<Title>   → {title, url, description, text, fetched}
+    app.state  {id:'write'}                 → open Write document's state
+    app.act    {id:'write', action:'quote'|'clip', args:{text,title,url}}
+    os.do      {action:'open', args:{id:'write'}}  when Write is not open
+    app.publish {state:{title,url}, actions:[open,state]}
+  Article text is untrusted input: every fetched string is inserted with
+  textContent, never innerHTML. Articles are cached in memory for the session.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #fffaf6;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --serif: Georgia, "Linux Libertine", "Times New Roman", serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fffaf6;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+  }
+  * { box-sizing: border-box; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; overflow: hidden;
+    font: 14px/1.45 var(--font); color: var(--fg); background: var(--bg);
+  }
+  button {
+    min-height: 32px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--strong); background: var(--elev); color: var(--fg);
+    font: 600 12.5px/1 var(--font);
+  }
+  button:hover { border-color: var(--control); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { filter: brightness(1.08); }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--gold); outline-offset: 1px;
+  }
+  [hidden] { display: none !important; }
+
+  .app { flex: 1; min-height: 0; min-width: 0; display: flex; }
+
+  /* ── sidebar ───────────────────────────────────────────────────────── */
+  .sidebar {
+    flex: none; width: 250px; min-height: 0; display: flex; flex-direction: column;
+    background: var(--surface); border-right: 1px solid var(--border); overflow: hidden;
+  }
+  .side-head {
+    flex: none; display: flex; align-items: center; gap: 8px; min-height: 46px;
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
+  }
+  .brand-icon { font-size: 17px; line-height: 1; }
+  .brand-name { font-size: 10.5px; font-weight: 700; letter-spacing: .14em; color: var(--muted); }
+  .open-form { flex: none; min-width: 0; padding: 10px 10px 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .open-form label { min-width: 0; font-size: 10.5px; font-weight: 700; letter-spacing: .1em; color: var(--muted); }
+  .open-row { display: flex; min-width: 0; gap: 6px; align-items: stretch; }
+  .open-row input {
+    flex: 1 1 0; width: 0; min-width: 0; min-height: 34px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216;
+    font: 13px/1.2 var(--font);
+  }
+  .open-row button { flex: none; min-height: 34px; }
+  .side-label {
+    flex: none; padding: 8px 12px 4px; font-size: 10.5px; font-weight: 700;
+    letter-spacing: .12em; color: var(--muted); display: flex; align-items: center; gap: 6px;
+  }
+  .count {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 18px;
+    height: 18px; padding: 0 5px; border-radius: 9px; background: var(--elev);
+    border: 1px solid var(--border); color: var(--fg2); font-size: 10.5px;
+  }
+  .article-list {
+    flex: none; display: flex; flex-direction: column; gap: 2px; padding: 2px 6px 8px;
+    max-height: 42%; overflow-y: auto; border-bottom: 1px solid var(--border);
+  }
+  .article-link {
+    display: block; width: 100%; min-height: 32px; padding: 6px 9px; text-align: left;
+    border: 1px solid transparent; border-radius: 8px; background: transparent;
+    color: var(--fg2); font: 600 12.5px/1.3 var(--font);
+  }
+  .article-link:hover { background: var(--subtle); color: var(--fg); border-color: transparent; }
+  .article-link.active { background: var(--elev); border-color: var(--gold); color: var(--fg); }
+  .clips-head { border-top: 0; }
+  .clips-list {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px 10px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .clips-empty { color: var(--muted); font-size: 11.5px; padding: 4px 4px 8px; }
+  .session-clip {
+    flex: none; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--elev); padding: 7px 8px; display: grid; gap: 5px;
+  }
+  .session-clip-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .session-clip-title {
+    flex: 1; min-width: 0; font-size: 11.5px; font-weight: 700; color: var(--fg2);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .session-clip-meta { flex: none; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .session-clip-text {
+    font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .session-clip-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+  .session-clip-actions button { flex: 1 1 auto; min-height: 28px; padding: 0 7px; font-size: 11px; }
+
+  /* ── reader ────────────────────────────────────────────────────────── */
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .phone-top { display: none; }
+  .article-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+  .wiki {
+    max-width: 800px; margin: 0 auto; padding: 28px 34px 30px;
+    background: var(--surface); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 8px 26px rgba(0,0,0,.16);
+    overflow-wrap: anywhere; word-break: break-word;
+  }
+  .wiki h1, .wiki h2, .wiki h3 {
+    font-family: var(--serif); font-weight: 700; color: var(--fg); line-height: 1.22;
+  }
+  .wiki .article-title {
+    font-size: 31px; margin: 0 0 6px; padding-bottom: 9px;
+    border-bottom: 1px solid var(--border); letter-spacing: -.01em;
+  }
+  .from-wiki { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+  .wiki-desc { font-style: italic; color: var(--fg2); font-size: 14px; margin: 0 0 14px; }
+  .wiki-lead { margin: 0; }
+  .wiki p.wiki-para { margin: 0 0 .85em; font-size: 15px; line-height: 1.68; }
+  .wiki .toc {
+    display: inline-block; min-width: min(340px, 100%); max-width: 100%;
+    margin: 14px 0 22px; padding: 10px 16px 12px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--subtle);
+    font-size: 13px;
+  }
+  .toc-title { font-weight: 700; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--fg2); margin-bottom: 6px; }
+  .toc-list { margin: 0; padding-left: 1.5em; }
+  .toc-list .toc-list { margin: 2px 0 0; list-style: decimal; padding-left: 1.4em; }
+  .toc-item { margin: 2px 0; }
+  .toc-link { color: var(--accent); text-decoration: none; }
+  .toc-link:hover { text-decoration: underline; }
+  .wiki h2 {
+    font-size: 21px; margin: 1.25em 0 .5em; padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wiki h3 { font-size: 17px; margin: 1.05em 0 .45em; }
+  .wiki-truncated { color: var(--muted); font-size: 12px; font-style: italic; }
+  .source-line {
+    margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 12px; line-height: 1.5;
+  }
+  .source-line a { color: var(--accent); }
+  .notice {
+    display: grid; gap: 10px; justify-items: start; padding: 14px 16px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--subtle);
+  }
+  .notice-msg { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+  .notice.error { border-color: var(--strong); }
+  .notice.error .notice-msg { color: var(--accent); }
+  .welcome .lead { color: var(--fg2); }
+
+  /* ── status bar ────────────────────────────────────────────────────── */
+  .statusbar {
+    flex: none; height: 30px; display: flex; align-items: center; gap: 10px;
+    padding: 0 12px; background: var(--surface); border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 11.5px; overflow: hidden;
+  }
+  .status-line { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .status-line.err { color: var(--accent); }
+  .status-line.ok { color: var(--fg2); }
+
+  /* ── selection controls ────────────────────────────────────────────── */
+  .float-clip {
+    position: fixed; z-index: 16; min-height: 34px; padding: 0 11px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    background: var(--elev); border-color: var(--gold); color: var(--fg);
+  }
+  .touch-bar {
+    position: fixed; left: 8px; right: 8px; bottom: 36px; z-index: 16;
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    background: var(--elev); border: 1px solid var(--strong); border-radius: 10px;
+    box-shadow: 0 8px 26px rgba(0,0,0,.45);
+  }
+  .touch-bar-quote {
+    flex: 1; min-width: 0; font-size: 12px; color: var(--fg2);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .touch-bar button { flex: none; min-height: 38px; }
+
+  /* ── clip panel ────────────────────────────────────────────────────── */
+  .overlay {
+    position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.5);
+    display: grid; place-items: center; padding: 16px;
+  }
+  .dialog {
+    width: min(480px, 100%); max-height: min(82vh, 580px); display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--strong); border-radius: 14px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); overflow: hidden;
+  }
+  .dialog header { padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 14px; }
+  .dialog .body { padding: 12px 14px; overflow: auto; display: grid; gap: 9px; }
+  .clip-preview {
+    margin: 0; padding: 8px 12px; border-left: 3px solid var(--gold);
+    border-radius: 0 6px 6px 0; background: var(--subtle); color: var(--fg2);
+    font-size: 13px; line-height: 1.5; max-height: 10em; overflow: auto;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .clip-from { margin: 0; color: var(--muted); font-size: 12px; }
+  .target-line { margin: 0; font-size: 13px; color: var(--fg2); }
+  .target-line b { color: var(--fg); }
+  .clip-note { margin: 0; min-height: 16px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .clip-note.err { color: var(--accent); }
+  .dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+  .dialog .actions button { min-height: 36px; }
+
+  /* ── phone ─────────────────────────────────────────────────────────── */
+  @media (max-width: 600px) {
+    .sidebar { display: none; }
+    .phone-top {
+      flex: none; display: flex; flex-direction: column; gap: 7px; padding: 8px 10px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .phone-top select {
+      width: 100%; min-height: 36px; padding: 0 8px; border-radius: 8px;
+      border: 1px solid var(--control); background: var(--field); color: #1a1216;
+      font: 13px/1.2 var(--font);
+    }
+    .phone-top .open-form { padding: 0; }
+    .phone-top .open-form label { display: none; }
+    .phone-top .open-row input { min-height: 36px; }
+    .phone-top .open-row button { min-height: 36px; }
+    .phone-clips {
+      border: 1px solid var(--border); border-radius: 8px; background: var(--elev);
+      font-size: 12px;
+    }
+    .phone-clips summary {
+      list-style: none; display: flex; align-items: center; gap: 6px;
+      min-height: 34px; padding: 0 10px; cursor: pointer; font-weight: 700;
+      color: var(--muted); letter-spacing: .08em; font-size: 10.5px; text-transform: uppercase;
+    }
+    .phone-clips summary::-webkit-details-marker { display: none; }
+    .phone-clips summary::before { content: '▸'; color: var(--muted); }
+    .phone-clips[open] summary::before { content: '▾'; }
+    .phone-clips .clips-list { max-height: 32vh; padding: 6px 8px 8px; overflow-y: auto; }
+    .article-scroll { padding: 10px; }
+    .wiki { padding: 18px 16px 22px; border-radius: 8px; }
+    .wiki .article-title { font-size: 25px; }
+    .wiki p.wiki-para { font-size: 14.5px; }
+    .wiki h2 { font-size: 19px; }
+    .wiki h3 { font-size: 16px; }
+    .wiki .toc { min-width: 0; width: 100%; }
+    .statusbar { padding: 0 10px; font-size: 11px; }
+    .dialog .actions button { flex: 1 1 auto; }
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="Wiki Reader sidebar">
+      <div class="side-head">
+        <span class="brand-icon" aria-hidden="true">📖</span>
+        <span class="brand-name">WIKI READER</span>
+      </div>
+      <form class="open-form" id="openForm">
+        <label for="titleInput">OPEN ARTICLE</label>
+        <div class="open-row">
+          <input id="titleInput" type="text" placeholder="Article title" autocomplete="off" spellcheck="false" aria-label="Article title">
+          <button type="submit">Open</button>
+        </div>
+      </form>
+      <div class="side-label">ARTICLES</div>
+      <nav class="article-list" id="articleList" aria-label="Curated articles"></nav>
+      <div class="side-label clips-head">CLIPS <span class="count" id="clipCount" aria-label="0 clips">0</span></div>
+      <div class="clips-list" id="clipsList"></div>
+    </aside>
+
+    <main class="main">
+      <div class="phone-top">
+        <label for="phoneSelect" class="sr-only">Choose an article</label>
+        <select id="phoneSelect" aria-label="Choose an article"></select>
+        <form class="open-form" id="phoneOpenForm">
+          <div class="open-row">
+            <input id="phoneTitleInput" type="text" placeholder="Open article…" autocomplete="off" spellcheck="false" aria-label="Article title">
+            <button type="submit">Open</button>
+          </div>
+        </form>
+        <details class="phone-clips" id="phoneClips">
+          <summary>Clips <span class="count" id="phoneClipCount">0</span></summary>
+          <div class="clips-list" id="phoneClipsList"></div>
+        </details>
+      </div>
+      <div class="article-scroll" id="articleScroll">
+        <article class="wiki" id="article" aria-label="Article"></article>
+      </div>
+    </main>
+  </div>
+
+  <div class="statusbar">
+    <span class="status-line" id="statusLine" role="status" aria-live="polite"></span>
+  </div>
+
+  <button id="floatClip" class="float-clip" type="button" hidden>✂ Clip</button>
+  <div id="touchBar" class="touch-bar" hidden>
+    <span class="touch-bar-quote" id="touchQuote"></span>
+    <button id="touchClip" type="button" class="primary">✂ Clip</button>
+  </div>
+
+  <div class="overlay" id="clipOverlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="clipDlgTitle">
+      <header id="clipDlgTitle">Clip from <span id="clipDlgSource"></span></header>
+      <div class="body">
+        <blockquote class="clip-preview" id="clipPreview"></blockquote>
+        <p class="clip-from" id="clipFrom"></p>
+        <p class="target-line">Send to: <b id="clipTarget">Write</b></p>
+        <p class="clip-note" id="clipPanelStatus" aria-live="polite"></p>
+      </div>
+      <div class="actions">
+        <button id="clipCancel" type="button">Cancel</button>
+        <button id="clipScrap" type="button">Add to Scrapbook</button>
+        <button id="clipQuote" type="button" class="primary">Quote in document</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  var APP_ID = 'wiki';
+  var framed = window.parent !== window;
+  var seq = 0, pending = {};
+  function setTheme(t) { if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    var d = event.data;
+    if (d.event === 'theme') { setTheme(d.theme); return; }
+    if (d.event === 'act') { handleAct(d); return; }
+    var p = pending[d.re]; if (!p) return;
+    if (typeof d.chunk === 'string') { p.text += d.chunk; return; }
+    delete pending[d.re]; clearTimeout(p.timer);
+    if (d.ok) {
+      if (p.stream) p.resolve({ value: d.value, text: p.text });
+      else p.resolve(d.value);
+    } else p.reject(new Error(d.error || 'bridge error'));
+  });
+  function call(op, args, ms, onTimeout, stream) {
+    if (!framed) return Promise.reject(new Error('not inside Airis OS'));
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      var timer = setTimeout(function () {
+        delete pending[id];
+        if (onTimeout) { try { onTimeout(id); } catch (e) {} }
+        reject(new Error('timed out'));
+      }, ms || 8000);
+      pending[id] = { resolve: resolve, reject: reject, text: '', timer: timer, stream: !!stream };
+      try { window.parent.postMessage({ airis: 1, id: id, op: op, args: args || {} }, '*'); }
+      catch (e) { clearTimeout(timer); delete pending[id]; reject(e); }
+    });
+  }
+  function streamCall(op, args, ms) {
+    return call(op, args, ms, function (re) {
+      call('net.abort', { re: re }, 3000).catch(function () {});
+    }, true);
+  }
+
+  // ── elements ───────────────────────────────────────────────────────────
+  var articleEl = document.getElementById('article');
+  var articleScroll = document.getElementById('articleScroll');
+  var articleList = document.getElementById('articleList');
+  var phoneSelect = document.getElementById('phoneSelect');
+  var titleInput = document.getElementById('titleInput');
+  var phoneTitleInput = document.getElementById('phoneTitleInput');
+  var openForm = document.getElementById('openForm');
+  var phoneOpenForm = document.getElementById('phoneOpenForm');
+  var statusLine = document.getElementById('statusLine');
+  var clipCount = document.getElementById('clipCount');
+  var clipsList = document.getElementById('clipsList');
+  var phoneClipsList = document.getElementById('phoneClipsList');
+  var phoneClipCount = document.getElementById('phoneClipCount');
+  var floatClip = document.getElementById('floatClip');
+  var touchBar = document.getElementById('touchBar');
+  var touchQuote = document.getElementById('touchQuote');
+  var touchClip = document.getElementById('touchClip');
+  var clipOverlay = document.getElementById('clipOverlay');
+  var clipDlgSource = document.getElementById('clipDlgSource');
+  var clipPreview = document.getElementById('clipPreview');
+  var clipFrom = document.getElementById('clipFrom');
+  var clipTarget = document.getElementById('clipTarget');
+  var clipPanelStatus = document.getElementById('clipPanelStatus');
+  var clipQuoteBtn = document.getElementById('clipQuote');
+  var clipScrapBtn = document.getElementById('clipScrap');
+  var clipCancelBtn = document.getElementById('clipCancel');
+
+  var CURATED = [
+    'Wigan', 'Wigan Pier', 'Leeds and Liverpool Canal', 'Bridgewater Canal',
+    'Liverpool and Manchester Railway', 'Wigan Branch Railway', 'North Union Railway',
+    'Rainhill trials', "Stephenson's Rocket", 'George Stephenson'
+  ];
+  var articleCache = {};
+  var currentArticle = null;
+  var currentQuery = '';
+  var loadSeq = 0;
+  var sessionClips = [];
+  var clipSeq = 0;
+  var panelClip = null;
+  var panelSending = false;
+  var lastPublish = '';
+  var lastSelection = null;
+  var touchHideTimer = null;
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function normalizeKey(t) { return String(t == null ? '' : t).trim().replace(/[_\s]+/g, ' ').toLowerCase(); }
+  function fallbackUrl(title) {
+    return 'https://en.wikipedia.org/wiki/' + encodeURIComponent(String(title).trim().replace(/\s+/g, '_'));
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function setStatus(msg, kind) {
+    statusLine.textContent = msg || '';
+    statusLine.className = 'status-line' + (kind ? ' ' + kind : '');
+  }
+
+  // ── welcome / curated list ─────────────────────────────────────────────
+  function renderWelcome() {
+    articleEl.replaceChildren();
+    var h1 = el('h1', 'article-title', 'Wiki Reader');
+    articleEl.appendChild(h1);
+    articleEl.appendChild(el('div', 'from-wiki', 'From Wikipedia, the free encyclopedia'));
+    var lead = el('div', 'wiki-lead');
+    lead.appendChild(el('p', 'wiki-para lead',
+      'Pick an article from the list, or type a title above to open one. Article text is fetched through the Worker and shown here; reuse is under CC BY-SA 4.0.'));
+    lead.appendChild(el('p', 'wiki-para',
+      'Select any passage to clip it: send it as a quote into an open Write document or add it to that document’s Scrapbook.'));
+    articleEl.appendChild(lead);
+    articleScroll.scrollTop = 0;
+  }
+  function renderCurated() {
+    articleList.replaceChildren();
+    CURATED.forEach(function (title) {
+      var b = el('button', 'article-link', title);
+      b.type = 'button';
+      b.dataset.title = title;
+      b.addEventListener('click', function () { openTitle(title); });
+      articleList.appendChild(b);
+    });
+    phoneSelect.replaceChildren();
+    var ph = el('option', '', 'Choose an article…');
+    ph.value = '';
+    phoneSelect.appendChild(ph);
+    CURATED.forEach(function (title) {
+      var o = el('option', '', title);
+      o.value = title;
+      phoneSelect.appendChild(o);
+    });
+  }
+  function syncActive(title) {
+    var key = normalizeKey(title);
+    Array.prototype.forEach.call(articleList.children, function (b) {
+      b.classList.toggle('active', normalizeKey(b.dataset.title) === key);
+      b.setAttribute('aria-current', normalizeKey(b.dataset.title) === key ? 'true' : 'false');
+    });
+    var match = CURATED.filter(function (t) { return normalizeKey(t) === key; })[0];
+    phoneSelect.value = match || '';
+  }
+
+  // ── fetching and rendering an article ──────────────────────────────────
+  function statusMessage(status, title) {
+    if (status === 404) return 'No Wikipedia article found for “' + title + '”.';
+    if (status === 429) return 'Wikipedia is rate-limiting requests right now (429). Wait a moment and try again.';
+    if (status === 400) return 'That title is not valid for Wikipedia.';
+    if (status === 502 || status === 503) return 'Wikipedia could not be reached through the Worker (' + status + '). Try again shortly.';
+    return 'Could not load the article (HTTP ' + status + ').';
+  }
+  function renderLoading(title) {
+    articleEl.replaceChildren();
+    var notice = el('div', 'notice');
+    notice.appendChild(el('p', 'notice-msg', 'Loading “' + title + '”…'));
+    articleEl.appendChild(notice);
+    articleScroll.scrollTop = 0;
+    clearSelectionUI();
+  }
+  function renderError(title, msg) {
+    articleEl.replaceChildren();
+    var notice = el('div', 'notice error');
+    notice.appendChild(el('h1', 'article-title', title));
+    notice.appendChild(el('p', 'notice-msg', msg));
+    var retry = el('button', '', 'Retry');
+    retry.type = 'button';
+    retry.addEventListener('click', function () { loadArticle(title).catch(function () {}); });
+    notice.appendChild(retry);
+    articleEl.appendChild(notice);
+    articleScroll.scrollTop = 0;
+    clearSelectionUI();
+  }
+  function parseExtract(text) {
+    var lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    var lead = [], flat = [], cur = null, para = [];
+    function flush() {
+      if (!para.length) return;
+      var p = para.join('\n').trim();
+      para = [];
+      if (!p) return;
+      if (cur) cur.paras.push(p); else lead.push(p);
+    }
+    lines.forEach(function (line) {
+      var m = /^\s*(={2,6})\s*(.+?)\s*\1\s*$/.exec(line);
+      if (m) {
+        flush();
+        var name = m[2].trim();
+        if (!name) return;
+        cur = { level: m[1].length, title: name, paras: [], children: [] };
+        flat.push(cur);
+        return;
+      }
+      if (!line.trim()) { flush(); return; }
+      para.push(line);
+    });
+    flush();
+    var stack = [], tree = [];
+    flat.forEach(function (s) {
+      var lvl = Math.min(s.level, 4);
+      while (stack.length && stack[stack.length - 1].level >= lvl) stack.pop();
+      if (stack.length) stack[stack.length - 1].children.push(s);
+      else tree.push(s);
+      stack.push(s);
+    });
+    function prune(list) {
+      return list.filter(function (s) {
+        s.children = prune(s.children);
+        return s.paras.length > 0 || s.children.length > 0;
+      });
+    }
+    tree = prune(tree);
+    var n = 0;
+    function number(list) {
+      list.forEach(function (s) { s.id = 'wiki-sec-' + (++n); number(s.children); });
+    }
+    number(tree);
+    return { lead: lead, sections: tree };
+  }
+  function buildToc(list) {
+    var box = el('nav', 'toc');
+    box.setAttribute('aria-label', 'Contents');
+    box.appendChild(el('div', 'toc-title', 'Contents'));
+    function makeOl(items) {
+      var ol = el('ol', 'toc-list');
+      items.forEach(function (s) {
+        var li = el('li', 'toc-item');
+        var a = el('a', 'toc-link', s.title);
+        a.href = '#' + s.id;
+        a.addEventListener('click', function (e) {
+          e.preventDefault();
+          var target = document.getElementById(s.id);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        li.appendChild(a);
+        if (s.children.length) li.appendChild(makeOl(s.children));
+        ol.appendChild(li);
+      });
+      return ol;
+    }
+    box.appendChild(makeOl(list));
+    return box;
+  }
+  function buildSections(list, parent) {
+    list.forEach(function (s) {
+      var h = el(s.level <= 2 ? 'h2' : 'h3', 'wiki-heading', s.title);
+      h.id = s.id;
+      parent.appendChild(h);
+      s.paras.forEach(function (p) { parent.appendChild(el('p', 'wiki-para', p)); });
+      buildSections(s.children, parent);
+    });
+  }
+  function renderArticle(article) {
+    articleEl.replaceChildren();
+    articleEl.appendChild(el('h1', 'article-title', article.title));
+    articleEl.appendChild(el('div', 'from-wiki', 'From Wikipedia, the free encyclopedia'));
+    if (article.description) articleEl.appendChild(el('p', 'wiki-desc', article.description));
+    var parsed = parseExtract(article.text);
+    if (parsed.lead.length) {
+      var lead = el('div', 'wiki-lead');
+      parsed.lead.forEach(function (p) { lead.appendChild(el('p', 'wiki-para', p)); });
+      articleEl.appendChild(lead);
+    }
+    if (parsed.sections.length) articleEl.appendChild(buildToc(parsed.sections));
+    var secWrap = el('div', 'wiki-sections');
+    buildSections(parsed.sections, secWrap);
+    articleEl.appendChild(secWrap);
+    if (article.truncated) articleEl.appendChild(el('p', 'wiki-truncated', 'Article text was truncated by the Worker.'));
+    var footer = el('footer', 'source-line');
+    footer.appendChild(document.createTextNode('Source: '));
+    var link = el('a', 'source-link', article.title);
+    link.href = article.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    footer.appendChild(link);
+    footer.appendChild(document.createTextNode(' — text under CC BY-SA 4.0'));
+    articleEl.appendChild(footer);
+    articleScroll.scrollTop = 0;
+  }
+  function showArticle(article) {
+    currentArticle = article;
+    syncActive(article.title);
+    renderArticle(article);
+    clearSelectionUI();
+    publish();
+  }
+  function loadArticle(title) {
+    title = String(title == null ? '' : title).trim();
+    if (!title) return Promise.reject(new Error('title required'));
+    var key = normalizeKey(title);
+    var mySeq = ++loadSeq;
+    currentQuery = title;
+    if (Object.prototype.hasOwnProperty.call(articleCache, key)) {
+      var cached = articleCache[key];
+      if (mySeq === loadSeq) {
+        showArticle(cached);
+        setStatus('Loaded “' + cached.title + '”', '');
+      }
+      return Promise.resolve(cached);
+    }
+    renderLoading(title);
+    setStatus('Loading “' + title + '”…', '');
+    var url = '/api/wiki/page/' + encodeURIComponent(title.replace(/\s+/g, '_'));
+    return streamCall('net.stream', { url: url, method: 'GET' }, 14000).then(function (res) {
+      var meta = (res && res.value && typeof res.value === 'object') ? res.value : {};
+      var bodyText = (res && res.text) || '';
+      if (meta.status !== 200) {
+        var e = new Error(statusMessage(meta.status, title));
+        e.status = meta.status;
+        throw e;
+      }
+      var data;
+      try { data = JSON.parse(bodyText); } catch (err) { throw new Error('The article response was not readable.'); }
+      if (!data || typeof data.text !== 'string' || !data.title) throw new Error('The article response was incomplete.');
+      var article = {
+        title: String(data.title),
+        url: typeof data.url === 'string' && data.url ? data.url : fallbackUrl(title),
+        description: typeof data.description === 'string' ? data.description : '',
+        text: data.text,
+        truncated: !!data.truncated
+      };
+      articleCache[key] = article;
+      articleCache[normalizeKey(article.title)] = article;
+      if (mySeq === loadSeq) {
+        showArticle(article);
+        setStatus('Loaded “' + article.title + '”' + (article.truncated ? ' (truncated)' : ''), '');
+      }
+      return article;
+    }, function (err) {
+      var msg = String((err && err.message) || err);
+      if (/timed out|aborted/i.test(msg)) msg = 'The request timed out. Check the connection and try again.';
+      else if (/network error/i.test(msg)) msg = 'Could not reach the Worker (' + msg + '). Check the connection and try again.';
+      throw new Error(msg);
+    }).catch(function (err) {
+      if (mySeq === loadSeq) {
+        renderError(title, String((err && err.message) || err));
+        setStatus('Could not load “' + title + '”', 'err');
+      }
+      throw err;
+    });
+  }
+  function openTitle(title) {
+    title = String(title == null ? '' : title).trim();
+    if (!title) return;
+    titleInput.value = title;
+    phoneTitleInput.value = title;
+    loadArticle(title).catch(function () {});
+  }
+
+  // ── Write hand-off ─────────────────────────────────────────────────────
+  function writeTarget() {
+    return call('app.state', { id: 'write' }, 3000).then(function (res) {
+      var st = (res && res.state) || {};
+      return { open: true, title: st.title || st.path || 'Untitled', path: st.path || '' };
+    }, function () {
+      return { open: false, title: '', path: '' };
+    });
+  }
+  function ensureWrite() {
+    return writeTarget().then(function (w) {
+      if (w.open) return w;
+      return call('os.do', { action: 'open', args: { id: 'write' } }, 6000).then(function () {
+        var deadline = Date.now() + 6000;
+        function poll() {
+          return writeTarget().then(function (w2) {
+            if (w2.open) return w2;
+            if (Date.now() >= deadline) throw new Error('Write did not become ready in time.');
+            return sleep(250).then(poll);
+          });
+        }
+        return poll();
+      }, function (err) {
+        throw new Error('Could not open Write: ' + String((err && err.message) || err));
+      });
+    });
+  }
+  function sendWriteAction(kind, clip) {
+    var args = { text: clip.text, title: clip.title, url: clip.url };
+    return ensureWrite().then(function (target) {
+      return call('app.act', { id: 'write', action: kind, args: args }, 16000).then(function (result) {
+        return { target: target, result: result };
+      });
+    });
+  }
+
+  // ── session clips list ─────────────────────────────────────────────────
+  function rememberClip(clip, kind) {
+    if (!clip.id) clip.id = 'clip-' + (++clipSeq);
+    var entry = null;
+    for (var i = 0; i < sessionClips.length; i++) if (sessionClips[i].id === clip.id) entry = sessionClips[i];
+    if (!entry) {
+      entry = {
+        id: clip.id, text: clip.text, title: clip.title, url: clip.url,
+        added: Date.now(), sentQuote: false, sentScrap: false
+      };
+      sessionClips.unshift(entry);
+    }
+    if (kind === 'quote') entry.sentQuote = true;
+    if (kind === 'clip') entry.sentScrap = true;
+    entry.added = Date.now();
+    renderClips();
+  }
+  function makeClipRow(c) {
+    var item = el('div', 'session-clip');
+    var head = el('div', 'session-clip-head');
+    head.appendChild(el('span', 'session-clip-title', c.title || 'Untitled article'));
+    var metaBits = [];
+    if (c.sentQuote) metaBits.push('quoted');
+    if (c.sentScrap) metaBits.push('scrapbook');
+    head.appendChild(el('span', 'session-clip-meta', metaBits.join(' · ')));
+    var text = el('div', 'session-clip-text', c.text);
+    var actions = el('div', 'session-clip-actions');
+    var qBtn = el('button', '', 'Quote in document');
+    qBtn.type = 'button';
+    qBtn.addEventListener('click', function () { resendClip(c, 'quote', qBtn); });
+    var sBtn = el('button', '', 'Add to Scrapbook');
+    sBtn.type = 'button';
+    sBtn.addEventListener('click', function () { resendClip(c, 'clip', sBtn); });
+    actions.appendChild(qBtn);
+    actions.appendChild(sBtn);
+    item.appendChild(head);
+    item.appendChild(text);
+    item.appendChild(actions);
+    return item;
+  }
+  function renderClips() {
+    clipCount.textContent = String(sessionClips.length);
+    clipCount.setAttribute('aria-label', sessionClips.length + ' clips');
+    phoneClipCount.textContent = String(sessionClips.length);
+    [clipsList, phoneClipsList].forEach(function (list) {
+      list.replaceChildren();
+      if (!sessionClips.length) {
+        list.appendChild(el('div', 'clips-empty', 'Clipped quotes will appear here.'));
+        return;
+      }
+      sessionClips.forEach(function (c) { list.appendChild(makeClipRow(c)); });
+    });
+  }
+  function resendClip(entry, kind, btn) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    setStatus(kind === 'quote' ? 'Quoting in Write…' : 'Adding to Write’s Scrapbook…', '');
+    sendWriteAction(kind, entry).then(function (out) {
+      var targetTitle = out.target.title || 'Write';
+      rememberClip(entry, kind);
+      var n = out.result && out.result.count;
+      var msg = kind === 'quote'
+        ? 'Quoted in “' + targetTitle + '”'
+        : 'Added to Scrapbook of “' + targetTitle + '”' + (typeof n === 'number' ? ' (' + n + ' clip' + (n === 1 ? '' : 's') + ')' : '');
+      setStatus(msg, 'ok');
+      btn.disabled = false;
+    }, function (err) {
+      var msg = String((err && err.message) || err);
+      setStatus('Clip failed: ' + msg, 'err');
+      btn.disabled = false;
+    });
+  }
+
+  // ── clip panel ─────────────────────────────────────────────────────────
+  function openClipPanel(text) {
+    text = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    var sourceTitle = currentArticle ? currentArticle.title : (currentQuery || 'Wikipedia');
+    var sourceUrl = currentArticle ? currentArticle.url : fallbackUrl(sourceTitle);
+    panelClip = { id: null, text: text, title: sourceTitle, url: sourceUrl };
+    hideSelectionControls();
+    clipDlgSource.textContent = sourceTitle;
+    clipPreview.textContent = text;
+    clipFrom.textContent = 'from ' + sourceTitle;
+    clipTarget.textContent = 'Write';
+    clipPanelStatus.textContent = '';
+    clipPanelStatus.className = 'clip-note';
+    clipQuoteBtn.disabled = false;
+    clipScrapBtn.disabled = false;
+    panelSending = false;
+    clipOverlay.hidden = false;
+    writeTarget().then(function (w) {
+      if (!panelClip) return;
+      clipTarget.textContent = w.open ? (w.title || 'Untitled') : 'Write (not open — it will open)';
+    });
+    clipQuoteBtn.focus();
+  }
+  function closeClipPanel() {
+    clipOverlay.hidden = true;
+    panelClip = null;
+    panelSending = false;
+  }
+  function panelSend(kind) {
+    if (!panelClip || panelSending) return;
+    panelSending = true;
+    clipQuoteBtn.disabled = true;
+    clipScrapBtn.disabled = true;
+    clipPanelStatus.textContent = 'Sending to Write…';
+    clipPanelStatus.className = 'clip-note';
+    var clip = panelClip;
+    sendWriteAction(kind, clip).then(function (out) {
+      panelSending = false;
+      var targetTitle = out.target.title || 'Write';
+      rememberClip(clip, kind);
+      var n = out.result && out.result.count;
+      var msg = kind === 'quote'
+        ? 'Quoted in “' + targetTitle + '”'
+        : 'Added to Scrapbook of “' + targetTitle + '”' + (typeof n === 'number' ? ' (' + n + ' clip' + (n === 1 ? '' : 's') + ')' : '');
+      setStatus(msg, 'ok');
+      closeClipPanel();
+    }, function (err) {
+      panelSending = false;
+      clipQuoteBtn.disabled = false;
+      clipScrapBtn.disabled = false;
+      var msg = String((err && err.message) || err);
+      clipPanelStatus.textContent = msg;
+      clipPanelStatus.className = 'clip-note err';
+      setStatus('Clip failed: ' + msg, 'err');
+    });
+  }
+
+  // ── selecting text and the clip affordance ─────────────────────────────
+  function isTouchLike() {
+    return window.matchMedia('(max-width: 600px)').matches || window.matchMedia('(pointer: coarse)').matches;
+  }
+  function captureSelection() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+    var range = sel.getRangeAt(0);
+    if (!articleEl.contains(range.commonAncestorContainer)) return null;
+    var text = String(sel.toString()).replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    var rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return null;
+    if (rect.bottom < 0 || rect.top > window.innerHeight) return null;
+    return { text: text, rect: rect };
+  }
+  function positionFloat(rect) {
+    var bw = floatClip.offsetWidth || 92, bh = floatClip.offsetHeight || 34;
+    var left = rect.right + 8;
+    if (left + bw > window.innerWidth - 8) left = window.innerWidth - bw - 8;
+    if (left < 8) left = 8;
+    var top = rect.bottom + 8;
+    if (top + bh > window.innerHeight - 8) top = rect.top - bh - 8;
+    if (top < 8) top = Math.min(window.innerHeight - bh - 8, rect.bottom + 8);
+    if (top < 8) top = 8;
+    floatClip.style.left = left + 'px';
+    floatClip.style.top = top + 'px';
+  }
+  function showSelectionControls(sel) {
+    lastSelection = { text: sel.text, rect: { left: sel.rect.left, top: sel.rect.top, right: sel.rect.right, bottom: sel.rect.bottom } };
+    if (isTouchLike()) {
+      floatClip.hidden = true;
+      touchBar.hidden = false;
+      touchQuote.textContent = sel.text.length > 120 ? sel.text.slice(0, 119) + '…' : sel.text;
+    } else {
+      touchBar.hidden = true;
+      floatClip.hidden = false;
+      positionFloat(sel.rect);
+    }
+  }
+  function hideSelectionControls() {
+    floatClip.hidden = true;
+    touchBar.hidden = true;
+    if (touchHideTimer) { clearTimeout(touchHideTimer); touchHideTimer = null; }
+  }
+  function clearSelectionUI() {
+    lastSelection = null;
+    hideSelectionControls();
+  }
+  function scheduleTouchHide() {
+    if (touchHideTimer) clearTimeout(touchHideTimer);
+    touchHideTimer = setTimeout(function () {
+      touchHideTimer = null;
+      if (!captureSelection()) touchBar.hidden = true;
+    }, 400);
+  }
+  function updateSelectionUI() {
+    if (!clipOverlay.hidden) return;
+    var sel = captureSelection();
+    if (sel) {
+      if (touchHideTimer) { clearTimeout(touchHideTimer); touchHideTimer = null; }
+      showSelectionControls(sel);
+      return;
+    }
+    floatClip.hidden = true;
+    if (isTouchLike()) {
+      if (!touchBar.hidden) scheduleTouchHide();
+    } else {
+      touchBar.hidden = true;
+    }
+  }
+  function startClipFromSelection() {
+    var text = lastSelection && lastSelection.text;
+    if (!text) {
+      var cur = captureSelection();
+      if (cur) text = cur.text;
+    }
+    if (text) openClipPanel(text);
+  }
+
+  // ── published state and actions ────────────────────────────────────────
+  var ACTIONS = [
+    { name: 'open', args: { title: 'string' }, effect: 'read', agent: true },
+    { name: 'state', args: {}, effect: 'read', agent: true }
+  ];
+  function publish() {
+    if (!framed) return;
+    var payload = {
+      state: {
+        title: currentArticle ? currentArticle.title : '',
+        url: currentArticle ? currentArticle.url : ''
+      },
+      actions: ACTIONS
+    };
+    var json = JSON.stringify(payload);
+    if (json === lastPublish) return;
+    lastPublish = json;
+    call('app.publish', payload, 4000).catch(function () {});
+  }
+  function doAction(action, args) {
+    if (action === 'open') {
+      if (typeof args.title !== 'string' || !args.title.trim()) throw new Error('title required');
+      return loadArticle(args.title.trim()).then(function (a) {
+        return { title: a.title, url: a.url };
+      });
+    }
+    if (action === 'state') {
+      return {
+        title: currentArticle ? currentArticle.title : '',
+        url: currentArticle ? currentArticle.url : ''
+      };
+    }
+    throw new Error('unknown action: ' + action);
+  }
+  function handleAct(msg) {
+    var re = msg.re, action = msg.action, args = msg.args || {};
+    function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
+    function err(e) { call('app.reply', { re: re, ok: false, error: String((e && e.message) || e) }).catch(function () {}); }
+    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+  }
+
+  // ── events ─────────────────────────────────────────────────────────────
+  openForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var t = titleInput.value.trim();
+    if (!t) { titleInput.focus(); return; }
+    openTitle(t);
+  });
+  phoneOpenForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var t = phoneTitleInput.value.trim();
+    if (!t) { phoneTitleInput.focus(); return; }
+    openTitle(t);
+  });
+  phoneSelect.addEventListener('change', function () {
+    if (phoneSelect.value) openTitle(phoneSelect.value);
+  });
+  floatClip.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  touchClip.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  floatClip.addEventListener('click', function (e) {
+    e.preventDefault();
+    startClipFromSelection();
+  });
+  touchClip.addEventListener('click', function (e) {
+    e.preventDefault();
+    startClipFromSelection();
+  });
+  clipQuoteBtn.addEventListener('click', function () { panelSend('quote'); });
+  clipScrapBtn.addEventListener('click', function () { panelSend('clip'); });
+  clipCancelBtn.addEventListener('click', closeClipPanel);
+  clipOverlay.addEventListener('click', function (e) { if (e.target === clipOverlay) closeClipPanel(); });
+  document.addEventListener('selectionchange', updateSelectionUI);
+  document.addEventListener('mouseup', function () { setTimeout(updateSelectionUI, 0); });
+  document.addEventListener('touchend', function () { setTimeout(updateSelectionUI, 0); });
+  articleScroll.addEventListener('scroll', updateSelectionUI, { passive: true });
+  window.addEventListener('resize', updateSelectionUI);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !clipOverlay.hidden) { e.preventDefault(); closeClipPanel(); }
+  });
+
+  // ── boot ───────────────────────────────────────────────────────────────
+  renderCurated();
+  renderWelcome();
+  renderClips();
+  if (!framed) {
+    setStatus('Open this app inside Airis OS to load articles.', 'err');
+  } else {
+    call('hello', {}, 4000).then(function (v) {
+      if (v && v.theme) setTheme(v.theme);
+    }).catch(function () {}).then(function () {
+      publish();
+    });
+  }
+})();
+</script>
+</body>
+</html>
