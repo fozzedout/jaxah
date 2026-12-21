@@ -380,7 +380,8 @@ function clearSlopeChrome(el) {
   for (var i = el.children.length - 1; i >= 0; i--) {
     var c = el.children[i];
     if (c.classList.contains('slope-head') || c.classList.contains('slope-edge') ||
-        c.classList.contains('slope-icon') || c.classList.contains('slope-icon-close')) {
+        c.classList.contains('slope-icon') || c.classList.contains('slope-icon-face') ||
+        c.classList.contains('slope-icon-close')) {
       el.removeChild(c);
     }
   }
@@ -411,9 +412,11 @@ function renderSlopeChrome(id, el, mode) {
   el._slopeChromeSig = sig;
   var closing = isPrograms ? null : 'Close the ' + text + ' window';
   if (mode === 'dock') {
+    var face = document.createElement('div');
+    face.className = 'slope-icon-face' + (hot ? ' hot' : '');
     var iconBtn = document.createElement('button');
     iconBtn.type = 'button';
-    iconBtn.className = 'slope-icon' + (hot ? ' hot' : '');
+    iconBtn.className = 'slope-icon';
     iconBtn.setAttribute('data-slope-grip', '');
     iconBtn.setAttribute('aria-label', 'Bring ' + text + ' to the centre');
     iconBtn.title = detail ? text + ' \u00b7 ' + detail : place ? text + ' \u00b7 ' + place : text;
@@ -423,7 +426,8 @@ function renderSlopeChrome(id, el, mode) {
     iconBtn.addEventListener('click', function (ev) {
       if (ev.detail === 0) act('focus', { id: id }, 'human');
     });
-    el.insertBefore(iconBtn, el.firstChild);
+    face.appendChild(iconBtn);
+    el.insertBefore(face, el.firstChild);
     if (closing) {
       var iconClose = document.createElement('button');
       iconClose.type = 'button';
@@ -432,7 +436,7 @@ function renderSlopeChrome(id, el, mode) {
       iconClose.title = 'Close ' + text;
       iconClose.innerHTML = HUD_CLOSE;
       iconClose.addEventListener('click', function () { act('close', { id: id }, 'human'); });
-      el.insertBefore(iconClose, iconBtn.nextSibling);
+      el.insertBefore(iconClose, face.nextSibling);
     }
     return;
   }
@@ -799,8 +803,11 @@ function initStageDrag() {
     if (!isPhone() || ev.button !== 0 || rkView.dragging || slopeGesture) return;
     var target = ev.target;
     if (!target || !target.closest) return;
-    if (target.closest('.window, #rocker')) return;
-    if (target !== stage && target !== wins && !target.closest('.slope-ground')) return;
+    var tileWhitespace = target.closest('.slope-icon-face') && !target.closest('.slope-icon') && !target.closest('.slope-icon-close');
+    if (!tileWhitespace) {
+      if (target.closest('.window, #rocker')) return;
+      if (target !== stage && target !== wins && !target.closest('.slope-ground')) return;
+    }
     if (!phonePlaneNow()) return;
     var g = { pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, startPan: pan, drag: false };
     var move, end;
@@ -1632,6 +1639,10 @@ function openApp(id) {
         if (phoneGrip && !target.closest('.slope-btn, button, a')) startSlopeCarry(ev, id, phoneGrip);
         return;
       }
+      if (placed.mode === 'dock') {
+        if (target.closest('.slope-icon')) startSlopeCarry(ev, id, el);
+        return;
+      }
       startSlopeCarry(ev, id, el);
       return;
     }
@@ -1644,7 +1655,11 @@ function openApp(id) {
     var grip = target.closest('[data-slope-grip]');
     if (grip && !target.closest('.slope-btn')) startSlopeCarry(ev, id, grip);
   });
-  el.addEventListener('pointerdown', function () { slopePointerFocus(id); }, true);
+  el.addEventListener('pointerdown', function (ev) {
+    var target = ev.target;
+    if (target && target.closest && target.closest('.slope-icon-face') && !target.closest('.slope-icon')) return;
+    slopePointerFocus(id);
+  }, true);
   el.addEventListener('focusin', function () { if (slopeOn()) attendSlope(id); });
   frame.addEventListener('focus', function () { if (slopeOn()) attendSlope(id); });
   title.querySelector('.w-close').addEventListener('click', function () { act('close', { id: id }, 'human'); });
@@ -1765,6 +1780,8 @@ function programLift(e) {
   if (target.closest('select, input, .program-tool')) return;
   var cell = target.closest('.program-cell');
   if (!cell) return;
+  var program = target.closest('.program');
+  if (!program || !cell.contains(program)) return;
   var btn = cell.querySelector('button');
   if (btn && btn.setPointerCapture && e.pointerId != null) {
     try { btn.setPointerCapture(e.pointerId); } catch (err) {}
@@ -2005,6 +2022,10 @@ function initProgramsWin() {
         if (pgrip && !target.closest('.slope-btn, button, a')) startSlopeCarry(ev, 'programs', pgrip);
         return;
       }
+      if (pplaced.mode === 'dock') {
+        if (target.closest('.slope-icon')) startSlopeCarry(ev, 'programs', programsWin);
+        return;
+      }
       startSlopeCarry(ev, 'programs', programsWin);
       return;
     }
@@ -2017,7 +2038,11 @@ function initProgramsWin() {
     var grip = target.closest('[data-slope-grip]');
     if (grip && !target.closest('.slope-btn')) startSlopeCarry(ev, 'programs', grip);
   });
-  programsWin.addEventListener('pointerdown', function () { slopePointerFocus('programs'); }, true);
+  programsWin.addEventListener('pointerdown', function (ev) {
+    var target = ev.target;
+    if (target && target.closest && target.closest('.slope-icon-face') && !target.closest('.slope-icon')) return;
+    slopePointerFocus('programs');
+  }, true);
 }
 
 /* ── Summon: app/command palette. Never auto-opens. ───────────── */

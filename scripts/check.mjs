@@ -360,6 +360,9 @@ const baseNoMedia = stripMedia(css);
 ok(hasRule(baseNoMedia, '.slope-head'), 'pet .slope-head rule exists outside every @media block');
 ok(hasRule(baseNoMedia, '.window[data-slope]'), 'pet .window[data-slope] rule exists outside every @media block');
 ok(hasRule(baseNoMedia, '.w-title', (b) => /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/.test(b)), '.w-title has display:none outside every @media block');
+ok(hasRule(baseNoMedia, '.slope-icon', (b) => !/(?:^|;)\s*inset\s*:\s*0(?:\s|;|$)/.test(b) && !/(?:^|;)\s*position\s*:\s*absolute\b/.test(b)), '.slope-icon is not an absolute full-tile box');
+ok(hasRule(baseNoMedia, '.slope-icon-face', (b) => /(?:^|;)\s*inset\s*:\s*0(?:\s|;|$)/.test(b)), '.slope-icon-face fills the dock tile (inset: 0)');
+ok(hasRule(baseNoMedia, '.program-cell', (b) => !/(?:^|;)\s*touch-action\s*:\s*none\s*(?:;|$)/.test(b)), '.program-cell does not block touch scrolling');
 const min768Blocks = mediaBlocks(css, (prelude) => /\(min-width:\s*768px\)/.test(prelude));
 ok(min768Blocks.every((body) => !/\.slope-head\b/.test(body)), 'no @media (min-width: 768px) block contains .slope-head');
 // Phone hides refused head buttons: the hiding rule must outrank the base `.slope-btn` display rule.
@@ -381,6 +384,8 @@ const phoneRule = (sel) => {
 ok(rules(phoneBlock).some((r) => r.sel.split(',').map((x) => x.trim()).some((s) => /^(?:html\[data-rocker\]\s+)?#rocker$/.test(s)) && /(?:^|;)\s*display\s*:\s*flex\s*(?:;|$)/.test(r.body.trim())), 'phone #rocker gets display:flex');
 const stageRule = phoneRule('#stage') || '';
 ok(/(?:^|;)\s*touch-action\s*:\s*pan-y\s*(?:;|$)/.test(stageRule), 'phone #stage leaves vertical gestures to the page (touch-action: pan-y)');
+const dockWindowRule = phoneRule('.window[data-slope="dock"]') || '';
+ok(/(?:^|;)\s*touch-action\s*:\s*pan-y\s*(?:;|$)/.test(dockWindowRule) && !/(?:^|;)\s*touch-action\s*:\s*none\s*(?:;|$)/.test(dockWindowRule), 'phone dock window leaves vertical gestures to the page (touch-action: pan-y)');
 const insetDecl = stageRule.match(/(?:^|;)\s*inset\s*:\s*([^;]*)/)?.[1] || '';
 const topDecl = stageRule.match(/(?:^|;)\s*top\s*:\s*([^;]*)/)?.[1] || '';
 const bottomDecl = stageRule.match(/(?:^|;)\s*bottom\s*:\s*([^;]*)/)?.[1] || '';
@@ -416,6 +421,8 @@ const inlineCanvasRules = [...stripMedia(inlineStyle).matchAll(/#status-tint\s*\
 ok(inlineCanvasRules.length === 1, 'inline #status-tint paints --bg-canvas once outside any media query');
 ok(!/767\.98px/.test(inlineStyle), 'inline head style has no 767.98px media rule');
 ok(shell.includes('S.snapBackDue'), 'shell.js uses S.snapBackDue');
+const programLiftSrc = shell.slice(shell.indexOf('function programLift(e)'), shell.indexOf('function programCarry(e)'));
+ok(programLiftSrc.length > 0 && /\.closest\(\s*['"]\.program['"]\s*\)/.test(programLiftSrc), 'shell.js programLift checks .program');
 ok(shell.includes('S.rockerDeadZone'), 'shell.js uses S.rockerDeadZone');
 ok(shell.includes('S.slopeOccupied'), 'shell.js uses S.slopeOccupied when sizing the phone plane');
 ok(/setAttribute\(\s*['"]data-side['"]/.test(shell) && /removeAttribute\(\s*['"]data-side['"]\)/.test(shell), 'shell.js sets and clears slope window data-side');
