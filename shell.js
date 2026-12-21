@@ -874,6 +874,146 @@ function normalisePhone() {
   }
   return changed;
 }
+/* ── Sidecar (Write's Scrapbook drawer docked behind the window's left edge) ── */
+var SIDECAR_W = 280, SIDECAR_MIN = 220, SIDECAR_TOP = 14, SIDECAR_BOTTOM = 20;
+var SIDECAR_SLIDE_MS = 280;
+var sidecarState = {};        // app id -> { want, open }
+var sidecarSent = {};         // app id -> last sent info key
+var sidecarReveal = {};       // app id -> drawer part currently in the clip path
+var sidecarHideTimers = {};   // app id -> timer keeping the drawer clip during slide-back
+function sidecarInlineInfo() {
+  return { dock: 'inline', width: 0, top: SIDECAR_TOP, bottom: SIDECAR_BOTTOM, shown: false };
+}
+function sidecarInfo(id) {
+  var st = sidecarState[id];
+  if (!st || !st.want) return sidecarInlineInfo();
+  var el = winEl(id);
+  if (!el || id === 'programs') return sidecarInlineInfo();
+  if (!slopeOn() || isPhone()) return sidecarInlineInfo();
+  if (slope.full === id) return sidecarInlineInfo();
+  var win = slope.wins[id];
+  if (!win) return sidecarInlineInfo();
+  if (el.classList.contains('has-harness')) return sidecarInlineInfo();
+  var dims = slopeDims();
+  var layout = S.layoutSlope(slope, dims);
+  var p = layout[id];
+  if (!p || p.mode !== 'flat') return sidecarInlineInfo();
+  var winTop = p.y - (p.height * p.scale) / 2;
+  var drawerTop = winTop + 34 + SIDECAR_TOP;
+  var drawerBottom = winTop + p.height * p.scale - SIDECAR_BOTTOM;
+  var limit = 0;
+  Object.keys(layout).forEach(function (oid) {
+    if (oid === id) return;
+    var q = layout[oid];
+    if (!q || q.mode !== 'dock' || !(q.x < p.x)) return;
+    var tileRight = q.x + S.DOCK_WIDTH / 2;
+    var tileTop = q.y - S.DOCK_HEIGHT / 2;
+    var tileBottom = q.y + S.DOCK_HEIGHT / 2;
+    if (tileBottom < drawerTop || tileTop > drawerBottom) return;
+    limit = Math.max(limit, tileRight + (S.GAP != null ? S.GAP : 12) / 2);
+  });
+  var room = (p.x - (p.width * p.scale) / 2) - limit;
+  var width = Math.min(SIDECAR_W, Math.floor(room - 8));
+  if (width < SIDECAR_MIN) return sidecarInlineInfo();
+  return {
+    dock: 'side', width: width, top: SIDECAR_TOP, bottom: SIDECAR_BOTTOM,
+    shown: !!st.open && focusedWinId() === id
+  };
+}
+function sidecarClipPath(W, roomW, roomH, top, bottom, includeDrawer) {
+  var H = roomH - 36;
+  var X1 = W + roomW - 2;
+  var n = function (v) { return String(Math.round(v * 100) / 100); };
+  var d = 'M' + n(W) + ' 0 L' + n(X1) + ' 0 L' + n(X1) + ' ' + n(H - 11) +
+    ' A11 11 0 0 1 ' + n(X1 - 11) + ' ' + n(H) +
+    ' L' + n(W + 11) + ' ' + n(H) +
+    ' A11 11 0 0 1 ' + n(W) + ' ' + n(H - 11);
+  if (includeDrawer) {
+    d += ' L' + n(W) + ' ' + n(H - bottom) +
+      ' L12 ' + n(H - bottom) +
+      ' A12 12 0 0 1 0 ' + n(H - bottom - 12) +
+      ' L0 ' + n(top + 12) +
+      ' A12 12 0 0 1 12 ' + n(top) +
+      ' L' + n(W) + ' ' + n(top);
+  }
+  return d + ' Z';
+}
+function setSidecarClip(id, info) {
+  var el = openWins[id];
+  if (!el) return;
+  var frame = el.querySelector('iframe');
+  if (!frame) return;
+  var roomW = parseFloat(el.style.getPropertyValue('--room-w')) || 0;
+  var roomH = parseFloat(el.style.getPropertyValue('--room-h')) || 0;
+  if (!(roomW > 0) || !(roomH > 0)) { frame.style.removeProperty('clip-path'); frame.style.removeProperty('-webkit-clip-path'); return; }
+  var d = sidecarClipPath(info.width, roomW, roomH, info.top, info.bottom, !!sidecarReveal[id]);
+  frame.style.setProperty('clip-path', "path('" + d + "')");
+  frame.style.setProperty('-webkit-clip-path', "path('" + d + "')");
+}
+function clearSidecarHideTimer(id) {
+  if (sidecarHideTimers[id]) { clearTimeout(sidecarHideTimers[id]); delete sidecarHideTimers[id]; }
+}
+function paintSidecarStyle(id, info) {
+  var el = winEl(id);
+  if (!el) return;
+  var frame = el.querySelector('iframe');
+  if (info.dock !== 'side') {
+    clearSidecarHideTimer(id);
+    delete sidecarReveal[id];
+    el.removeAttribute('data-sidecar');
+    el.style.removeProperty('--sidecar-w');
+    if (frame) {
+      frame.style.removeProperty('clip-path');
+      frame.style.removeProperty('-webkit-clip-path');
+    }
+    return;
+  }
+  el.setAttribute('data-sidecar', '');
+  el.style.setProperty('--sidecar-w', info.width + 'px');
+  if (info.shown) {
+    clearSidecarHideTimer(id);
+    sidecarReveal[id] = true;
+  } else if (sidecarReveal[id] && !sidecarHideTimers[id]) {
+    sidecarHideTimers[id] = setTimeout(function () {
+      delete sidecarHideTimers[id];
+      if (!openWins[id] || !sidecarReveal[id]) return;
+      sidecarReveal[id] = false;
+      var cur = sidecarInfo(id);
+      if (cur.dock === 'side') setSidecarClip(id, cur);
+    }, SIDECAR_SLIDE_MS);
+  }
+  if (frame) setSidecarClip(id, info);
+}
+function syncSidecars() {
+  Object.keys(openWins).forEach(function (id) {
+    if (!sidecarState[id]) return;
+    var el = openWins[id];
+    var info = sidecarInfo(id);
+    paintSidecarStyle(id, info);
+    var key = info.dock + '|' + info.width + '|' + info.top + '|' + info.bottom + '|' + (info.shown ? '1' : '0');
+    if (sidecarSent[id] === key) return;
+    sidecarSent[id] = key;
+    var frame = el.querySelector('iframe');
+    if (!frame || !frame.contentWindow) return;
+    postToWindow(frame.contentWindow, { airis: 1, event: 'sidecar', dock: info.dock, width: info.width, top: info.top, bottom: info.bottom, shown: info.shown });
+  });
+}
+function forgetSidecar(id) {
+  delete sidecarState[id];
+  delete sidecarSent[id];
+  delete sidecarReveal[id];
+  clearSidecarHideTimer(id);
+  var el = winEl(id);
+  if (el && id !== 'programs') {
+    el.removeAttribute('data-sidecar');
+    el.style.removeProperty('--sidecar-w');
+    var frame = el.querySelector('iframe');
+    if (frame) {
+      frame.style.removeProperty('clip-path');
+      frame.style.removeProperty('-webkit-clip-path');
+    }
+  }
+}
 function paintSlope(state, held) {
   if (!slopeOn()) return;
   held = held || null;
@@ -908,6 +1048,7 @@ function paintSlope(state, held) {
   });
   renderStripRails(state, dims, held);
   renderRocker();
+  syncSidecars();
 }
 /* ── Edge strips (phone): one slice per parked window ─────────────────────
    At rest the 20px strip shows only the edge of the window nearest the flat,
@@ -977,6 +1118,7 @@ function commitSlope(next, activeId) {
   });
   if (programsWin) programsWin.classList.toggle('focused', active === 'programs');
   if (slopeOn()) paintSlope(slope, null);
+  syncSidecars();
   saveWins();
   if (active && openWins[active] && location.hash !== '#app/' + active) history.replaceState(null, '', '#app/' + active);
   return active;
@@ -1101,6 +1243,9 @@ new ResizeObserver(function () {
   if (!wins.clientWidth || !wins.clientHeight) return;
   syncSlopeMode();
 }).observe(wins);
+window.addEventListener('resize', function () {
+  if (slopeMode) paintSlope(slope, null);
+});
 
 function syncSlopeAttrs() {
   var has = isPhone() && slopeOn();
@@ -1611,6 +1756,7 @@ function openApp(id) {
   function newDocument() {
     if (openWins[id] !== el) return;
     frameGen[id] = (frameGen[id] || 0) + 1;
+    forgetSidecar(id);
     abortStreamsFor(id);
     clearPublished(id);
   }
@@ -1670,6 +1816,7 @@ function openApp(id) {
   openWins[id] = el;
   ensureSlopeWinOnOpen(id, app);
   focusWin(id);
+  syncSidecars();
   renderPrograms();
   setHalo('calm');
   try { localStorage.setItem('airis-os.last', id); } catch (e) {}
@@ -1678,6 +1825,7 @@ function openApp(id) {
 function closeApp(id) {
   var el = openWins[id];
   harnessClose(id);
+  forgetSidecar(id);
   if (!el) return;
   cancelSlopeGesture();
   var wasFocused = el.classList.contains('focused');
@@ -1732,6 +1880,7 @@ function closeApp(id) {
     whisperSay('“New best in Lexfall — replay?”', 'demo · lexfall closed');
   }
   setHalo('calm');
+  syncSidecars();
 }
 
 function visibleApps() { return APPS.filter(function (a) { return !a.hidden; }); }
@@ -2726,6 +2875,7 @@ function harnessClose(ownerId) {
   var owner = openWins[ownerId];
   if (owner) owner.classList.remove('has-harness');
   harnesses.delete(ownerId);
+  syncSidecars();
   return true;
 }
 function harnessForSource(src) {
@@ -2775,6 +2925,7 @@ function harnessRun(ownerId, ws, path, reload) {
         owner.appendChild(section); // owner's iframe remains the first iframe
         owner.classList.add('has-harness');
         harnesses.set(ownerId, h);
+        syncSidecars();
       }
       var frame = sandboxFrame('Test harness: ' + path, file.content);
       if (h.frame) { clearRunFrame(h.frame); h.frame.replaceWith(frame); } else h.el.appendChild(frame);
@@ -2946,6 +3097,12 @@ var OPS = {
     var p = pendingActs[a.re];
     if (!p || p.target !== id || typeof a.ok !== 'boolean') throw new Error('no pending action for this frame');
     p.finish(a.ok, a.ok ? a.value : a.error); return true;
+  },
+  'window.sidecar': function (id, a) {
+    if (!openWins[id]) throw new Error('window not open');
+    sidecarState[id] = { want: !!a.want, open: !!a.open };
+    syncSidecars();
+    return sidecarInfo(id);
   },
   'hello': function (id) {
     var a = byId[id];

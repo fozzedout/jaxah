@@ -313,9 +313,37 @@ button { font: inherit; color: inherit; }
     height: calc((var(--room-h) - 36px) / 2);
     overflow: hidden;
   }
+  /* A sidecar frame overhangs the window's left edge; it is clipped to the document
+     plus (only while the drawer is out) the drawer shape in JS. */
+  .window[data-slope][data-sidecar] { overflow: visible; }
+  .window[data-slope][data-sidecar] > iframe {
+    left: calc(-1 * var(--sidecar-w));
+    width: calc(var(--room-w) - 2px + var(--sidecar-w));
+  }
+  .window[data-slope][data-sidecar]::after {
+    content: "";
+    position: absolute;
+    left: -1px;
+    top: 34px;
+    bottom: 12px;
+    width: 1px;
+    pointer-events: none;
+    z-index: var(--z-room-top);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: -12px 0 26px 2px rgba(0, 0, 0, .5);
+  }
+  html[data-theme="light"] .window[data-slope][data-sidecar]::after {
+    box-shadow: -10px 0 22px 2px rgba(82, 61, 56, .18);
+  }
+  .window[data-slope][data-sidecar].focused::after,
+  .window[data-slope][data-sidecar]:has(> .slope-head.active)::after {
+    border-left-color: var(--accent-primary);
+  }
 
   .slope-mark { display: inline-flex; flex: none; color: var(--accent-gold); }
   .slope-head {
+    position: relative;
+    z-index: var(--z-room-top);
     display: flex;
     align-items: center;
     gap: 8px;

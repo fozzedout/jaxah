@@ -189,6 +189,8 @@
     display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px;
     border-bottom: 1px solid var(--border); flex: none; min-height: 48px;
   }
+  .scrap-folder-icon { display: none; }
+  .scrap-folder-icon svg { display: block; width: 16px; height: 16px; fill: currentColor; }
   .scrap-title { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; color: var(--muted); white-space: nowrap; }
   .scrap-count {
     display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px;
@@ -315,21 +317,21 @@
   #scrap.dragover { box-shadow: inset 0 0 0 2px var(--gold); background: var(--elev); }
   #scrapClose { display: none; }
   @media (max-width: 600px) {
-    #scrap {
+    html:not(.sidecar) #scrap {
       position: fixed; top: 0; bottom: 0; right: 0; left: auto; width: min(320px, 88vw);
       z-index: 15; display: none; border-left: 1px solid var(--strong);
       box-shadow: -16px 0 44px rgba(0,0,0,.45);
     }
-    #scrap.open { display: flex; }
-    #scrap.collapsed { width: min(320px, 88vw); }
-    #scrap.collapsed .scrap-head { flex-direction: row; align-items: center; height: auto; padding: 4px 6px 4px 10px; }
-    #scrap.collapsed .scrap-title, #scrap.collapsed .scrap-spacer { display: inline; }
-    #scrap.collapsed .scrap-body { display: flex; }
-    #scrap.collapsed .scrap-count { writing-mode: horizontal-tb; width: auto; height: 20px; padding: 0 6px; }
-    #scrapCollapse { display: none; }
-    #scrapClose { display: inline-flex; align-items: center; justify-content: center; }
-    .scrap-body { overflow-y: auto; }
-    .scrap-list { overflow: visible; flex: 1 0 120px; }
+    html:not(.sidecar) #scrap.open { display: flex; }
+    html:not(.sidecar) #scrap.collapsed { width: min(320px, 88vw); }
+    html:not(.sidecar) #scrap.collapsed .scrap-head { flex-direction: row; align-items: center; height: auto; padding: 4px 6px 4px 10px; }
+    html:not(.sidecar) #scrap.collapsed .scrap-title, html:not(.sidecar) #scrap.collapsed .scrap-spacer { display: inline; }
+    html:not(.sidecar) #scrap.collapsed .scrap-body { display: flex; }
+    html:not(.sidecar) #scrap.collapsed .scrap-count { writing-mode: horizontal-tb; width: auto; height: 20px; padding: 0 6px; }
+    html:not(.sidecar) #scrapCollapse { display: none; }
+    html:not(.sidecar) #scrapClose { display: inline-flex; align-items: center; justify-content: center; }
+    html:not(.sidecar) .scrap-body { overflow-y: auto; }
+    html:not(.sidecar) .scrap-list { overflow: visible; flex: 1 0 120px; }
   }
   @media (max-width: 600px) {
     .toolbar { padding: 6px 8px; gap: 4px; }
@@ -337,6 +339,44 @@
     .sheet { padding: 10px; }
     #editor { padding: 18px 14px; }
     .table-strip { padding: 6px 8px; }
+  }
+  /* Desktop sidecar: the drawer is rendered in this frame's overhanging left strip,
+     behind the document surface, and slides left into view. */
+  html.sidecar, html.sidecar body { background: transparent; }
+  html.sidecar body { margin-left: var(--sc-w); width: auto; }
+  html.sidecar body::before {
+    content: ''; position: fixed; left: var(--sc-w); top: 0; right: 0; bottom: 0;
+    background: var(--bg); z-index: 1;
+  }
+  html.sidecar .toolbar,
+  html.sidecar .table-strip,
+  html.sidecar .sheet,
+  html.sidecar .statusbar { position: relative; z-index: 2; }
+  html.sidecar #scrap {
+    position: fixed; left: 0; top: var(--sc-top); bottom: var(--sc-bottom);
+    width: calc(var(--sc-w) + 12px); z-index: 0;
+    border-radius: 12px 0 0 12px;
+    background: var(--surface);
+    border: 1px solid var(--border); border-right: 0;
+    box-shadow: none;
+    transform: translateX(calc(var(--sc-w) + 12px));
+    transition: transform 260ms cubic-bezier(.2,.8,.2,1);
+  }
+  html.sidecar #scrap.side-shown { transform: translateX(0); }
+  html.sidecar .scrap-head {
+    padding-right: 18px;
+    background: var(--bg);
+    border-bottom-color: transparent;
+    box-shadow: inset 0 -1px 0 var(--border), inset 0 6px 10px -8px rgba(0,0,0,.45);
+  }
+  html.sidecar .scrap-body { padding-right: 20px; }
+  html.sidecar .scrap-folder-icon {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    color: #5b9bf0;
+  }
+  html.sidecar[data-theme="light"] .scrap-folder-icon { color: #2f6fc4; }
+  @media (prefers-reduced-motion: reduce) {
+    html.sidecar #scrap { transition: none; }
   }
 </style>
 </head>
@@ -390,6 +430,7 @@
     </div>
     <aside id="scrap" aria-label="Scrapbook">
       <header class="scrap-head">
+        <span class="scrap-folder-icon" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h4l1.6 1.8h7.4A1.5 1.5 0 0 1 18 7.3v7.2A1.5 1.5 0 0 1 16.5 16h-13A1.5 1.5 0 0 1 2 14.5v-9z"></path></svg></span>
         <span class="scrap-title">SCRAPBOOK</span>
         <span id="scrapCount" class="scrap-count" aria-label="0 clips">0</span>
         <span class="scrap-spacer"></span>
@@ -2021,6 +2062,7 @@
     if (d.event === 'theme') { setTheme(d.theme); return; }
     if (d.event === 'act') { handleAct(d); return; }
     if (d.event === 'files') { onStoreBroadcast(); return; }
+    if (d.event === 'sidecar') { applySidecar(d); return; }
     var p = pending[d.re]; if (!p) return;
     if (typeof d.chunk === 'string') { p.text += d.chunk; return; }
     delete pending[d.re]; clearTimeout(p.timer);
@@ -2103,7 +2145,10 @@
   }
   var STORE_CHAIN = Promise.resolve();
   function boot() {
-    return call('hello', {}, 4000).then(function (v) { if (v && v.theme) setTheme(v.theme); }).catch(function () {})
+    return call('hello', {}, 4000).then(function (v) {
+      if (v && v.theme) setTheme(v.theme);
+      requestSidecar();
+    }).catch(function () {})
       .then(readStore).then(checkLaunch).then(function () { renderSheetEmbeds(); }).then(refreshStatus);
   }
   var lastLaunchAt = 0;
@@ -4282,7 +4327,22 @@
 
   var narrowQuery = window.matchMedia('(max-width: 600px)');
   var scrapOpen = !narrowQuery.matches;
+  var sidecar = { dock: 'inline', width: 0, top: 14, bottom: 20, shown: false };
+  var sidecarHideTimer = null;
+  var sidecarRequestSeq = 0;
   function applyScrapState() {
+    if (sidecar.dock === 'side') {
+      var shown = !!sidecar.shown;
+      scrapEl.classList.remove('open');
+      scrapEl.classList.remove('collapsed');
+      scrapEl.classList.toggle('side-shown', shown);
+      scrapToggle.setAttribute('aria-pressed', shown ? 'true' : 'false');
+      scrapCollapse.setAttribute('aria-expanded', shown ? 'true' : 'false');
+      scrapCollapse.setAttribute('aria-label', shown ? 'Close scrapbook' : 'Open scrapbook');
+      scrapCollapse.textContent = shown ? '›' : '‹';
+      return;
+    }
+    scrapEl.classList.remove('side-shown');
     var narrow = narrowQuery.matches;
     if (narrow) {
       scrapEl.classList.toggle('open', scrapOpen);
@@ -4296,12 +4356,78 @@
     scrapCollapse.setAttribute('aria-label', scrapOpen ? 'Collapse scrapbook' : 'Expand scrapbook');
     scrapCollapse.textContent = scrapOpen ? '›' : '‹';
   }
+  function applySidecar(info) {
+    info = info && typeof info === 'object' ? info : {};
+    if (info.dock === 'side') {
+      var width = Number(info.width);
+      if (!(width > 0)) width = 0;
+      var top = Number(info.top), bottom = Number(info.bottom);
+      if (!isFinite(top)) top = 14;
+      if (!isFinite(bottom)) bottom = 20;
+      sidecar = { dock: 'side', width: width, top: top, bottom: bottom, shown: !!info.shown };
+      var root = document.documentElement;
+      root.classList.add('sidecar');
+      root.style.setProperty('--sc-w', width + 'px');
+      root.style.setProperty('--sc-top', top + 'px');
+      root.style.setProperty('--sc-bottom', bottom + 'px');
+      if (sidecarHideTimer) { clearTimeout(sidecarHideTimer); sidecarHideTimer = null; }
+      if (sidecar.shown) {
+        scrapEl.removeAttribute('inert');
+        scrapEl.inert = false;
+        scrapEl.removeAttribute('aria-hidden');
+        scrapEl.style.visibility = '';
+      } else {
+        scrapEl.setAttribute('inert', '');
+        scrapEl.inert = true;
+        scrapEl.setAttribute('aria-hidden', 'true');
+        var delay = (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 0 : 260;
+        sidecarHideTimer = setTimeout(function () {
+          sidecarHideTimer = null;
+          if (sidecar.dock === 'side' && !sidecar.shown) scrapEl.style.visibility = 'hidden';
+        }, delay);
+      }
+      applyScrapState();
+      publish();
+      return;
+    }
+    if (sidecarHideTimer) { clearTimeout(sidecarHideTimer); sidecarHideTimer = null; }
+    sidecar = { dock: 'inline', width: 0, top: 14, bottom: 20, shown: false };
+    var rootEl = document.documentElement;
+    rootEl.classList.remove('sidecar');
+    rootEl.style.removeProperty('--sc-w');
+    rootEl.style.removeProperty('--sc-top');
+    rootEl.style.removeProperty('--sc-bottom');
+    scrapEl.classList.remove('side-shown');
+    scrapEl.removeAttribute('inert');
+    scrapEl.inert = false;
+    scrapEl.removeAttribute('aria-hidden');
+    scrapEl.style.visibility = '';
+    applyScrapState();
+    publish();
+  }
+  function requestSidecar() {
+    var seq = ++sidecarRequestSeq;
+    if (!framed) { applySidecar({ dock: 'inline' }); return Promise.resolve(sidecar); }
+    return call('window.sidecar', { want: true, open: scrapOpen }).then(function (info) {
+      if (seq === sidecarRequestSeq) applySidecar(info);
+      return sidecar;
+    }, function () {
+      if (seq === sidecarRequestSeq) applySidecar({ dock: 'inline' });
+      return sidecar;
+    });
+  }
   function setScrapOpen(open) {
     scrapOpen = !!open;
     applyScrapState();
+    publish();
+    return requestSidecar();
   }
-  scrapToggle.addEventListener('click', function () { setScrapOpen(!scrapOpen); });
-  scrapCollapse.addEventListener('click', function () { setScrapOpen(!scrapOpen); });
+  scrapToggle.addEventListener('click', function () {
+    setScrapOpen(sidecar.dock === 'side' ? !sidecar.shown : !scrapOpen);
+  });
+  scrapCollapse.addEventListener('click', function () {
+    setScrapOpen(sidecar.dock === 'side' ? false : !scrapOpen);
+  });
   scrapClose.addEventListener('click', function () { setScrapOpen(false); });
   scrapFilter.addEventListener('input', renderScrap);
   scrapFolderFilter.addEventListener('change', renderScrap);
@@ -4593,7 +4719,8 @@
     { name: 'list', args: {}, effect: 'read', agent: true },
     { name: 'clip', args: { text: 'string', title: 'string', url: 'string' }, effect: 'write', agent: true },
     { name: 'quote', args: { text: 'string', title: 'string', url: 'string' }, effect: 'write', agent: true },
-    { name: 'embedSheet', args: { path: 'string', range: 'string' }, effect: 'write', agent: true }
+    { name: 'embedSheet', args: { path: 'string', range: 'string' }, effect: 'write', agent: true },
+    { name: 'scrapbook', args: { open: 'boolean' }, effect: 'read', agent: true }
   ];
   var lastPublish = '';
   function publish() {
@@ -4602,6 +4729,7 @@
       state: {
         path: currentPath, title: docTitle(), dirty: dirty(), words: wordCount(),
         scrapCount: scrap.length,
+        scrapOpen: scrapOpen, scrapDock: sidecar.dock,
         preview: cleanEditorText().slice(0, 300)
       },
       actions: ACTIONS
@@ -4666,7 +4794,14 @@
     var re = msg.re, action = msg.action, args = msg.args || {};
     function ok(v) { call('app.reply', { re: re, ok: true, value: v }).catch(function () {}); }
     function err(e) { call('app.reply', { re: re, ok: false, error: String(e && e.message || e) }).catch(function () {}); }
-    Promise.resolve().then(function () { return doAction(action, args); }).then(ok, err);
+    Promise.resolve().then(function () {
+      if (action === 'scrapbook') {
+        return setScrapOpen(!!args.open).then(function () {
+          return { open: scrapOpen, dock: sidecar.dock, shown: sidecar.shown };
+        });
+      }
+      return doAction(action, args);
+    }).then(ok, err);
   }
 
   baseline = emptyDocHtml();
