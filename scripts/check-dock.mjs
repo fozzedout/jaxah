@@ -1,0 +1,879 @@
+#!/usr/bin/env node
+// Rendered check: the shell-owned Show/Hide Scrapbook toggle in document host
+// windows, the docked Scrapbook window on desktop, and the inline fallback on
+// phone and standalone pages.
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+let playwright;
+if (process.env.PLAYWRIGHT_CORE) {
+  try { playwright = await import(pathToFileURL(path.join(process.env.PLAYWRIGHT_CORE, 'index.js')).href); } catch {}
+}
+if (!playwright) {
+  try { playwright = await import('playwright-core'); } catch {}
+}
+if (!playwright) {
+  console.log('SKIPPED: playwright-core not found (set PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core)');
+  process.exit(2);
+}
+
+let fails = 0, passes = 0;
+const ok = (cond, what) => { if (cond) passes++; else { fails++; console.log('FAIL ' + what); } return cond; };
+const base = (process.argv[2] || 'http://localhost:8788').replace(/\/$/, '');
+const shotDir = process.argv[3] ? path.resolve(process.argv[3]) : null;
+if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
+
+const TIMEOUT = 8000;
+const near = (a, b, tol) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= (tol == null ? 2 : tol);
+
+function savedStore(now) {
+  return {
+    rev: 1, seeded: true,
+    folders: { '/Documents': { path: '/Documents', name: 'Documents', created: now, modified: now } },
+    files: {
+      '/Documents/a.wri': {
+        path: '/Documents/a.wri', name: 'a.wri', type: 'write', size: 9,
+        created: now, modified: now, content: '<p>hi</p>', scrapbook: [], smartFolders: []
+      }
+    },
+    launch: { app: 'write', path: '/Documents/a.wri', at: now }
+  };
+}
+function blankStore(now) {
+  return {
+    rev: 1, seeded: true,
+    folders: { '/Documents': { path: '/Documents', name: 'Documents', created: now, modified: now } },
+    files: {},
+    launch: null
+  };
+}
+
+async function bootPage(page) {
+  page.setDefaultTimeout(TIMEOUT);
+  page.setDefaultNavigationTimeout(TIMEOUT);
+  await page.goto(base + '/', { waitUntil: 'load', timeout: TIMEOUT });
+  await page.waitForFunction(() => {
+    const os = document.getElementById('os');
+    const pw = document.getElementById('programs-win');
+    return !!os && !os.hidden && !!window.airis && !!pw && pw.getAttribute('data-slope') != null;
+  }, null, { timeout: TIMEOUT, polling: 'raf' });
+  return page;
+}
+
+async function putStore(page, store) {
+  await page.evaluate((s) => { localStorage.setItem('airis.files.v1', JSON.stringify(s)); }, store);
+}
+
+async function appFrame(page, id) {
+  await page.waitForFunction((appId) => {
+    const w = document.querySelector('.window[data-app-id="' + appId + '"]');
+    const f = w && w.querySelector('iframe');
+    return !!(f && f.contentWindow);
+  }, id, { timeout: TIMEOUT, polling: 'raf' });
+  const win = page.locator('.window[data-app-id="' + id + '"]');
+  const handle = await win.locator('iframe').elementHandle({ timeout: TIMEOUT });
+  const frame = handle && await handle.contentFrame();
+  if (!frame) throw new Error('no content frame for ' + id);
+  await frame.waitForLoadState('load').catch(() => {});
+  return { win, frame };
+}
+
+async function openApp(page, id) {
+  await page.evaluate((appId) => { location.hash = '#app/' + appId; }, id);
+  return await appFrame(page, id);
+}
+
+async function waitForPage(page, fn, arg, label) {
+  try { await page.waitForFunction(fn, arg, { timeout: TIMEOUT, polling: 'raf' }); }
+  catch (e) { throw new Error(label + ': timed out'); }
+}
+async function waitForFrame(frame, fn, arg, label) {
+  try { await frame.waitForFunction(fn, arg, { timeout: TIMEOUT, polling: 'raf' }); }
+  catch (e) { throw new Error(label + ': timed out'); }
+}
+
+async function settle(page, selector) {
+  await page.waitForFunction((sel) => {
+    const cache = window.__checkDockSettle || (window.__checkDockSettle = {});
+    const els = Array.from(document.querySelectorAll(sel));
+    const sig = els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10).join(',');
+    }).join('|');
+    const now = performance.now();
+    const prev = cache[sel];
+    if (!prev || prev.sig !== sig) { cache[sel] = { sig, since: now }; return false; }
+    return now - prev.since >= 120;
+  }, selector, { timeout: TIMEOUT, polling: 'raf' });
+}
+
+async function toggleInfo(page, id) {
+  return await page.evaluate((appId) => {
+    const w = document.querySelector('.window[data-app-id="' + appId + '"]');
+    if (!w) return { win: false, exists: false };
+    const b = w.querySelector(':scope > .slope-head [data-act="scrapbook"]');
+    if (!b) return { win: true, exists: false };
+    const r = b.getBoundingClientRect();
+    const cs = getComputedStyle(b);
+    const clone = b.cloneNode(true);
+    clone.querySelectorAll('.slope-scrap-mark').forEach((n) => n.remove());
+    return {
+      win: true, exists: true,
+      text: clone.textContent.replace(/\s+/g, ' ').trim(),
+      shown: b.getAttribute('data-shown'),
+      visible: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0,
+      title: b.getAttribute('title'),
+      ariaLabel: b.getAttribute('aria-label'),
+      rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+    };
+  }, id);
+}
+
+async function assertHeadFits(page, id, label) {
+  const info = await page.evaluate((appId) => {
+    const w = document.querySelector('.window[data-app-id="' + appId + '"]');
+    if (!w) return null;
+    const close = w.querySelector(':scope > .slope-head .slope-btn[data-act="close"]');
+    const toggle = w.querySelector(':scope > .slope-head [data-act="scrapbook"]');
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+        width: r.width, height: r.height,
+        visible: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0
+      };
+    };
+    return { win: box(w), close: box(close), toggle: box(toggle) };
+  }, id);
+  ok(info && info.win && info.close && info.toggle, label + ': head close and scrapbook toggle exist');
+  if (!info || !info.win || !info.close || !info.toggle) return;
+  const inside = (r, w) => r.left >= w.left - 0.5 && r.right <= w.right + 0.5 && r.top >= w.top - 0.5 && r.bottom <= w.bottom + 0.5;
+  ok(info.close.visible && inside(info.close, info.win),
+    label + ': close button is fully inside the window (' + JSON.stringify(info.close) + ' vs ' + JSON.stringify(info.win) + ')');
+  ok(info.toggle.visible && inside(info.toggle, info.win),
+    label + ': scrapbook toggle is fully inside the window (' + JSON.stringify(info.toggle) + ' vs ' + JSON.stringify(info.win) + ')');
+  const overlap = info.close.left < info.toggle.right - 0.5 && info.toggle.left < info.close.right - 0.5 &&
+    info.close.top < info.toggle.bottom - 0.5 && info.toggle.top < info.close.bottom - 0.5;
+  ok(!overlap, label + ': close button and scrapbook toggle do not overlap (' +
+    JSON.stringify(info.close) + ' vs ' + JSON.stringify(info.toggle) + ')');
+}
+
+async function waitToggle(page, id, shown, label, expectedName) {
+  await waitForPage(page, ({ appId, wantShown, name }) => {
+    const w = document.querySelector('.window[data-app-id="' + appId + '"]');
+    const b = w && w.querySelector(':scope > .slope-head [data-act="scrapbook"]');
+    if (!b) return false;
+    const r = b.getBoundingClientRect();
+    const cs = getComputedStyle(b);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || !(r.width > 0 && r.height > 0)) return false;
+    if (b.getAttribute('data-shown') !== (wantShown ? '1' : '0')) return false;
+    const clone = b.cloneNode(true);
+    clone.querySelectorAll('.slope-scrap-mark').forEach((n) => n.remove());
+    const text = clone.textContent.replace(/\s+/g, ' ').trim();
+    if (text !== (wantShown ? 'Hide' : 'Show') + ' Scrapbook') return false;
+    if (name) {
+      const want = (wantShown ? 'Hide' : 'Show') + ' Scrapbook for ' + name;
+      if (b.getAttribute('title') !== want || b.getAttribute('aria-label') !== want) return false;
+    }
+    return true;
+  }, { appId: id, wantShown: shown, name: expectedName || '' }, label);
+}
+
+async function noToggle(page, id) {
+  return await page.evaluate((appId) => {
+    const w = document.querySelector('.window[data-app-id="' + appId + '"]');
+    return !w || !w.querySelector(':scope > .slope-head [data-act="scrapbook"]');
+  }, id);
+}
+
+async function dockState(page, hostId) {
+  return await page.evaluate((host) => {
+    const h = document.querySelector('.window[data-app-id="' + host + '"]');
+    const d = document.querySelector('.window[data-app-id="scrapbook"]');
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height,
+        z: parseFloat(cs.zIndex) || 0,
+        visible: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0
+      };
+    };
+    const hb = box(h);
+    const db = box(d);
+    return {
+      host: hb, dock: db,
+      dockHost: d ? d.getAttribute('data-dock-host') : null,
+      dataDock: !!(d && d.hasAttribute('data-dock')),
+      dockHiddenClass: !!(d && (d.classList.contains('dock-hidden') || d.classList.contains('dock-tucked'))),
+      separateIframe: !!(d && h && d.querySelector('iframe') && d.querySelector('iframe') !== h.querySelector('iframe')),
+      dockContentVisible: !!(db && db.visible)
+    };
+  }, hostId);
+}
+
+async function waitDockShown(page, hostId, label) {
+  await waitForPage(page, (host) => {
+    const h = document.querySelector('.window[data-app-id="' + host + '"]');
+    const d = document.querySelector('.window[data-app-id="scrapbook"]');
+    if (!h || !d) return false;
+    if (!d.hasAttribute('data-dock') || d.getAttribute('data-dock-host') !== host) return false;
+    if (d.classList.contains('dock-hidden') || d.classList.contains('dock-tucked')) return false;
+    const cs = getComputedStyle(d);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    const hr = h.getBoundingClientRect();
+    const dr = d.getBoundingClientRect();
+    if (!(dr.width > 0 && dr.height > 0 && dr.left < hr.left && dr.right > hr.left)) return false;
+    if (Math.abs((dr.right - hr.left) - 12) > 3) return false;
+    if (Math.abs((dr.top - hr.top) - 48) > 3) return false;
+    if (Math.abs((hr.bottom - dr.bottom) - 20) > 3) return false;
+    return true;
+  }, hostId, label || 'dock shown');
+  await settle(page, '.window[data-app-id="' + hostId + '"], .window[data-app-id="scrapbook"]');
+}
+
+async function waitDockHidden(page, label) {
+  await waitForPage(page, () => {
+    const d = document.querySelector('.window[data-app-id="scrapbook"]');
+    if (!d) return true;
+    const cs = getComputedStyle(d);
+    const r = d.getBoundingClientRect();
+    return cs.display === 'none' || cs.visibility === 'hidden' || r.width <= 0 || r.height <= 0 ||
+      d.classList.contains('dock-hidden') || d.classList.contains('dock-tucked');
+  }, null, label || 'dock hidden');
+}
+
+async function clickToggle(page, id, label) {
+  const btn = page.locator('.window[data-app-id="' + id + '"] > .slope-head [data-act="scrapbook"]');
+  await btn.waitFor({ state: 'visible', timeout: TIMEOUT });
+  await btn.click();
+}
+
+async function scrapFrame(page) {
+  await waitForPage(page, () => {
+    const d = document.querySelector('.window[data-app-id="scrapbook"]');
+    const f = d && d.querySelector('iframe');
+    return !!(f && f.contentWindow);
+  }, null, 'scrapbook frame');
+  const win = page.locator('.window[data-app-id="scrapbook"]');
+  const handle = await win.locator('iframe').elementHandle({ timeout: TIMEOUT });
+  const frame = handle && await handle.contentFrame();
+  if (!frame) throw new Error('no scrapbook content frame');
+  await frame.waitForLoadState('load').catch(() => {});
+  return frame;
+}
+
+async function inlineSizes(frame) {
+  return await frame.evaluate(() => {
+    const size = (id) => {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { width: r.width, height: r.height, display: cs.display, visibility: cs.visibility };
+    };
+    return { scrap: size('scrap'), toggle: size('scrapToggle') };
+  });
+}
+
+function assertDockGeometry(g, label, fullCheck) {
+  ok(g && g.host && g.dock, label + ': host and dock windows exist');
+  if (!g || !g.host || !g.dock) return;
+  ok(g.dataDock && g.dockHost, label + ': dock is marked data-dock with data-dock-host (got ' + g.dockHost + ')');
+  ok(g.separateIframe, label + ': dock has its own iframe');
+  ok(g.dockContentVisible && g.dock.visible, label + ': dock window is visible');
+  ok(g.dock.z < g.host.z, label + ': dock z-index is below the host (' + g.dock.z + ' < ' + g.host.z + ')');
+  ok(g.dock.left < g.host.left, label + ': dock visible part sits left of the host (' + g.dock.left + ' < ' + g.host.left + ')');
+  ok(near(g.dock.right, g.host.left + 12), label + ': dock right edge = host left + 12 (' + g.dock.right + ' vs ' + (g.host.left + 12) + ')');
+  if (fullCheck) {
+    ok(near(g.dock.top, g.host.top + 48), label + ': dock top = host top + 48 (' + g.dock.top + ' vs ' + (g.host.top + 48) + ')');
+    ok(near(g.dock.bottom, g.host.bottom - 20), label + ': dock bottom = host bottom - 20 (' + g.dock.bottom + ' vs ' + (g.host.bottom - 20) + ')');
+  }
+}
+
+async function waitWriteLoaded(frame, pathText, label) {
+  await waitForFrame(frame, (p) => {
+    const editor = document.getElementById('editor');
+    const labelEl = document.getElementById('pathLabel');
+    if (!editor || !labelEl) return false;
+    return labelEl.textContent === p;
+  }, pathText, label || 'write ready');
+}
+
+async function scenario(label, viewport, options, run) {
+  let context;
+  try {
+    context = await browser.newContext({ viewport, ...(options || {}) });
+    const page = await context.newPage();
+    await run(page, context);
+  } catch (error) {
+    ok(false, label + ': ' + (error && error.message ? error.message : error));
+  } finally {
+    if (context) { try { await context.close(); } catch (e) {} }
+  }
+}
+
+async function s1(viewport, kind) {
+  const label = `S1 ${viewport.width}x${viewport.height} ${kind}`;
+  await scenario(label, viewport, {}, async (page) => {
+    await bootPage(page);
+    const now = Date.now();
+    await putStore(page, kind === 'saved' ? savedStore(now) : blankStore(now));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, kind === 'saved' ? '/Documents/a.wri' : 'Untitled', label + ' write ready');
+    const expectedName = kind === 'saved' ? 'a.wri' : 'this new document';
+    await waitToggle(page, 'write', false, label + ' toggle show initially', expectedName);
+    await assertHeadFits(page, 'write', label + ' toggle show initially');
+
+    const before = await inlineSizes(frame);
+    ok(before.scrap && before.scrap.width === 0 && before.scrap.height === 0,
+      label + ': inline #scrap has zero size before (got ' + JSON.stringify(before.scrap) + ')');
+    ok(before.toggle && before.toggle.width === 0 && before.toggle.height === 0,
+      label + ': inline #scrapToggle has zero size before (got ' + JSON.stringify(before.toggle) + ')');
+
+    if (shotDir && viewport.width === 1440 && viewport.height === 900 && kind === 'saved') {
+      await settle(page, '.window[data-app-id="write"]');
+      await page.screenshot({ path: path.join(shotDir, 's1-1440x900-saved-hidden.png') });
+    }
+
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' toggle hide after show', expectedName);
+    await assertHeadFits(page, 'write', label + ' toggle hide after show');
+    await waitDockShown(page, 'write', label);
+    const shown = await dockState(page, 'write');
+    assertDockGeometry(shown, label);
+    if (shotDir && viewport.width === 1440 && viewport.height === 900 && kind === 'saved') {
+      await page.screenshot({ path: path.join(shotDir, 's1-1440x900-saved-shown.png') });
+    }
+    const after = await inlineSizes(frame);
+    ok(after.scrap && after.scrap.width === 0 && after.scrap.height === 0,
+      label + ': inline #scrap has zero size after (got ' + JSON.stringify(after.scrap) + ')');
+    ok(after.toggle && after.toggle.width === 0 && after.toggle.height === 0,
+      label + ': inline #scrapToggle has zero size after (got ' + JSON.stringify(after.toggle) + ')');
+
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', false, label + ' toggle show after hide', expectedName);
+    await assertHeadFits(page, 'write', label + ' toggle show after hide');
+    await waitDockHidden(page, label + ' dock hidden');
+    const hiddenDock = await dockState(page, 'write');
+    ok(!hiddenDock.dock || !hiddenDock.dock.visible || hiddenDock.dockHiddenClass,
+      label + ': scrapbook window is gone or hidden after Hide');
+
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' toggle hide after re-show', expectedName);
+    await assertHeadFits(page, 'write', label + ' toggle hide after re-show');
+    await waitDockShown(page, 'write', label);
+    assertDockGeometry(await dockState(page, 'write'), label);
+  });
+}
+
+async function s2() {
+  const label = 'S2 1280x720 left tile';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    await openApp(page, 'calculator');
+    const calcIcon = page.locator('.window[data-app-id="calculator"] > .slope-head [data-act="icon"]');
+    await calcIcon.waitFor({ state: 'visible', timeout: TIMEOUT });
+    await calcIcon.click();
+    await waitForPage(page, () => {
+      const c = document.querySelector('.window[data-app-id="calculator"]');
+      if (!c) return false;
+      const r = c.getBoundingClientRect();
+      return c.getAttribute('data-slope') === 'dock' && !!c.querySelector('.slope-icon') &&
+        r.right < innerWidth * 0.4 && r.width > 0 && r.height > 0;
+    }, null, label + ' calculator tile left');
+    const calcRect = await page.evaluate(() => {
+      const r = document.querySelector('.window[data-app-id="calculator"]').getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    });
+    ok(calcRect.right < 640, label + ': calculator is a left tile (' + JSON.stringify(calcRect) + ')');
+
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' toggle show', 'a.wri');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' toggle hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+    const g = await dockState(page, 'write');
+    assertDockGeometry(g, label);
+    const sizes = await inlineSizes(frame);
+    ok(sizes.scrap && sizes.scrap.width === 0 && sizes.scrap.height === 0,
+      label + ': Write never falls back to inline (it still docks)');
+  });
+}
+
+async function s3() {
+  const label = 'S3 1440x900 resize and drag with dock shown';
+  await scenario(label, { width: 1440, height: 900 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' toggle show', 'a.wri');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' toggle hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const initial = await dockState(page, 'write');
+    assertDockGeometry(initial, label + ' initial', true);
+
+    const hostRect = async () => await page.evaluate(() => {
+      const el = document.querySelector('.window[data-app-id="write"]');
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+    });
+    const dragEdge = async (edge, dx, dy) => {
+      const handle = page.locator('.window[data-app-id="write"] > .slope-edge[data-edge="' + edge + '"]');
+      await handle.waitFor({ state: 'visible', timeout: TIMEOUT });
+      const box = await handle.boundingBox();
+      if (!box) throw new Error('no box for edge ' + edge);
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 10 });
+      await page.mouse.up();
+    };
+
+    const r0 = await hostRect();
+    await dragEdge('e', -200, 0);
+    await waitForPage(page, (w) => {
+      const el = document.querySelector('.window[data-app-id="write"]');
+      return !!el && el.getBoundingClientRect().width < w - 120;
+    }, r0.width, label + ' east resize');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const r1 = await hostRect();
+    ok(r1.width < r0.width - 120, label + ': Write really got narrower (' + r0.width + ' -> ' + r1.width + ')');
+    assertDockGeometry(await dockState(page, 'write'), label + ' after east resize', true);
+
+    await dragEdge('s', 0, -200);
+    await waitForPage(page, (h) => {
+      const el = document.querySelector('.window[data-app-id="write"]');
+      return !!el && el.getBoundingClientRect().height < h - 120;
+    }, r1.height, label + ' south resize');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const r2 = await hostRect();
+    ok(r2.height < r1.height - 120, label + ': Write really got shorter (' + r1.height + ' -> ' + r2.height + ')');
+    assertDockGeometry(await dockState(page, 'write'), label + ' after south resize', true);
+
+    const head = page.locator('.window[data-app-id="write"] > .slope-head');
+    const hb = await head.boundingBox();
+    if (!hb) throw new Error('no write head box');
+    const hx = hb.x + 70, hy = hb.y + hb.height / 2;
+    await page.mouse.move(hx, hy);
+    await page.mouse.down();
+    await page.mouse.move(hx + 120, hy + 40, { steps: 12 });
+    await waitForPage(page, ({ left, top }) => {
+      const h = document.querySelector('.window[data-app-id="write"]');
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      if (!h || !d) return false;
+      const hr = h.getBoundingClientRect();
+      const dr = d.getBoundingClientRect();
+      return d.hasAttribute('data-dock') && hr.left > left + 80 && hr.top > top + 20 &&
+        Math.abs((dr.right - hr.left) - 12) <= 2;
+    }, { left: r2.left, top: r2.top }, label + ' dock follows host during head drag');
+    const mid = await dockState(page, 'write');
+    ok(mid.host && mid.dock && near(mid.dock.right, mid.host.left + 12),
+      label + ': dock right edge = host left + 12 while mouse is still down (' +
+      (mid.dock && mid.host ? mid.dock.right + ' vs ' + (mid.host.left + 12) : 'missing rects') + ')');
+    await page.mouse.up();
+    await waitForPage(page, ({ left, top }) => {
+      const el = document.querySelector('.window[data-app-id="write"]');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.left > left + 80 && r.top > top + 20;
+    }, { left: r2.left, top: r2.top }, label + ' head drag');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const r3 = await hostRect();
+    ok(r3.left > r2.left + 80 && r3.top > r2.top + 20,
+      label + ': Write really moved right/down (' + r2.left + ',' + r2.top + ' -> ' + r3.left + ',' + r3.top + ')');
+    assertDockGeometry(await dockState(page, 'write'), label + ' after head drag', true);
+    await waitToggle(page, 'write', true, label + ' still shows Hide', 'a.wri');
+  });
+}
+
+async function s4() {
+  const label = 'S4 Write and Notepad retarget';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const w = await openApp(page, 'write');
+    await waitWriteLoaded(w.frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' write show', 'a.wri');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' write hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+
+    const n = await openApp(page, 'notepad');
+    await waitForFrame(n.frame, () => !!document.getElementById('editor') && !!document.getElementById('pathLabel'), null, label + ' notepad ready');
+    await waitToggle(page, 'notepad', true, label + ' notepad auto-hosted hide', 'this new document');
+    await waitDockShown(page, 'notepad', label);
+    let g = await dockState(page, 'notepad');
+    assertDockGeometry(g, label + ' notepad docked');
+    await waitToggle(page, 'write', false, label + ' write shows Show after retarget', 'a.wri');
+
+    // Arrange the two full-flat windows so each head is reachable: narrow
+    // Notepad and move it right, then narrow Write at the left.
+    await page.evaluate(async () => {
+      await window.airis.do('resize', { id: 'notepad', edge: 'e', dx: -280, dy: 0 });
+      await window.airis.do('place', { id: 'notepad', x: 0.61, y: 0.5 });
+    });
+    await settle(page, '.window[data-app-id="notepad"]');
+
+    // Focus Write by clicking the exposed part of its head: the dock retargets back to Write.
+    const whead = page.locator('.window[data-app-id="write"] > .slope-head');
+    const wb = await whead.boundingBox();
+    const nrect = await page.evaluate(() => {
+      const r = document.querySelector('.window[data-app-id="notepad"]').getBoundingClientRect();
+      return { left: r.left };
+    });
+    if (!wb) throw new Error('no write head box');
+    await page.mouse.click(Math.min(wb.x + 70, nrect.left - 30), wb.y + wb.height / 2);
+    await waitDockShown(page, 'write', label + ' retarget to write');
+    await waitToggle(page, 'write', true, label + ' write hide after focus', 'a.wri');
+    await waitToggle(page, 'notepad', false, label + ' notepad unfocused shows Show', 'this new document');
+    await assertHeadFits(page, 'notepad', label + ' notepad narrow toggle show');
+    g = await dockState(page, 'write');
+    ok(g.dockHost === 'write', label + ': focusing Write retargets data-dock-host to write');
+    await page.evaluate(async () => {
+      await window.airis.do('resize', { id: 'write', edge: 'e', dx: -280, dy: 0 });
+    });
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="notepad"]');
+
+    // Press Show on the unfocused Notepad: focus-on-pointerdown must not turn
+    // the click into Hide (it must end shown on Notepad).
+    await clickToggle(page, 'notepad', label + ' unfocused notepad show');
+    await waitToggle(page, 'notepad', true, label + ' notepad hide after unfocused Show', 'this new document');
+    await assertHeadFits(page, 'notepad', label + ' notepad narrow toggle hide');
+    await waitDockShown(page, 'notepad', label + ' notepad shown after unfocused Show');
+    g = await dockState(page, 'notepad');
+    assertDockGeometry(g, label + ' notepad after unfocused Show');
+    ok(g.dockHost === 'notepad' && g.dockContentVisible,
+      label + ': unfocused Show leaves the dock shown on Notepad (got ' + JSON.stringify({ host: g.dockHost, visible: g.dockContentVisible }) + ')');
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 's4-write-notepad-dock.png') });
+  });
+}
+
+async function s5() {
+  const label = 'S5 shared document record';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' show', 'a.wri');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+    const scrap = await scrapFrame(page);
+    await waitForFrame(scrap, () => !!document.getElementById('scrapAdd'), null, label + ' scrapbook ready');
+
+    const clipText = 'Shared record clip for a.wri';
+    await scrap.locator('#scrapAdd').click();
+    await scrap.locator('#overlay:not([hidden]) textarea').fill(clipText);
+    await scrap.locator('#overlay:not([hidden]) .actions button.primary').click();
+    await waitForFrame(scrap, () => {
+      const o = document.getElementById('overlay');
+      return !!o && o.hidden;
+    }, null, label + ' add clip dialog closed');
+    await waitForPage(page, (text) => {
+      try {
+        const store = JSON.parse(localStorage.getItem('airis.files.v1'));
+        const f = store && store.files && store.files['/Documents/a.wri'];
+        return !!f && Array.isArray(f.scrapbook) && f.scrapbook.some((c) => c && c.text === text);
+      } catch (e) { return false; }
+    }, clipText, label + ' clip stored');
+    ok(true, label + ': scrapbook clip is persisted in /Documents/a.wri');
+
+    await frame.locator('#editor').click();
+    await page.keyboard.type(' shared text');
+    await frame.locator('#saveBtn').click();
+    await waitForPage(page, (text) => {
+      try {
+        const store = JSON.parse(localStorage.getItem('airis.files.v1'));
+        const f = store && store.files && store.files['/Documents/a.wri'];
+        return !!f && typeof f.content === 'string' && f.content.indexOf(text) !== -1 && f.content !== '<p>hi</p>' &&
+          Array.isArray(f.scrapbook) && f.scrapbook.some((c) => c && c.text === 'Shared record clip for a.wri');
+      } catch (e) { return false; }
+    }, 'shared text', label + ' write save keeps clip');
+    const after = await page.evaluate(() => {
+      const store = JSON.parse(localStorage.getItem('airis.files.v1'));
+      const f = store.files['/Documents/a.wri'];
+      return { content: f.content, clips: f.scrapbook.map((c) => c.text) };
+    });
+    ok(after.content.indexOf('shared text') !== -1 && after.content !== '<p>hi</p>',
+      label + ': Write content changed after Save (' + after.content + ')');
+    ok(after.clips.indexOf('Shared record clip for a.wri') !== -1,
+      label + ': clip is still in the record after Write Save (' + JSON.stringify(after.clips) + ')');
+  });
+}
+
+async function s6() {
+  const label = 'S6 blank document unsaved note and Save As';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, blankStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, 'Untitled', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' show', 'this new document');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'this new document');
+    await waitDockShown(page, 'write', label);
+    const scrap = await scrapFrame(page);
+    await scrap.waitForFunction(() => {
+      const n = document.getElementById('unsavedNote');
+      if (!n) return false;
+      const r = n.getBoundingClientRect();
+      return document.documentElement.classList.contains('unsaved') &&
+        getComputedStyle(n).display !== 'none' && r.width > 0 && r.height > 0;
+    }, null, { timeout: TIMEOUT, polling: 'raf' });
+    const note = await scrap.evaluate(() => {
+      const n = document.getElementById('unsavedNote');
+      const b = document.querySelector('.scrap-body');
+      return {
+        text: n ? n.textContent : '',
+        unsaved: document.documentElement.classList.contains('unsaved'),
+        bodyDisplay: b ? getComputedStyle(b).display : null
+      };
+    });
+    ok(note.unsaved && note.text.indexOf('Save this document') !== -1, label + ': docked blank document shows #unsavedNote');
+    ok(note.bodyDisplay === 'none', label + ': .scrap-body is hidden while unsaved (got ' + note.bodyDisplay + ')');
+
+    await frame.locator('#saveAsBtn').click();
+    await waitForFrame(frame, () => {
+      const o = document.getElementById('overlay');
+      return !!o && !o.hidden && !!document.querySelector('#dlgBody input');
+    }, null, label + ' save as dialog');
+    await frame.locator('#dlgBody input').fill('/Documents/new.wri');
+    await frame.locator('#dlgActions button.primary').click();
+    await waitWriteLoaded(frame, '/Documents/new.wri', label + ' saved new.wri');
+    await waitForPage(page, () => {
+      try {
+        const store = JSON.parse(localStorage.getItem('airis.files.v1'));
+        return !!(store && store.files && store.files['/Documents/new.wri']);
+      } catch (e) { return false; }
+    }, null, label + ' new.wri stored');
+    await waitForFrame(scrap, () => {
+      const n = document.getElementById('unsavedNote');
+      const r = n ? n.getBoundingClientRect() : { width: 0, height: 0 };
+      const cs = n ? getComputedStyle(n) : null;
+      const doc = document.getElementById('scrapDoc');
+      const header = document.querySelector('.scrap-head');
+      const headerText = header ? header.textContent : '';
+      const gone = !n || cs.display === 'none' || r.width === 0 || r.height === 0;
+      const pathShown = (doc && doc.textContent.indexOf('/Documents/new.wri') !== -1) || headerText.indexOf('/Documents/new.wri') !== -1;
+      return gone && pathShown && !document.documentElement.classList.contains('unsaved');
+    }, null, label + ' scrapbook header path after Save As');
+    const afterNote = await scrap.evaluate(() => {
+      const n = document.getElementById('unsavedNote');
+      const r = n ? n.getBoundingClientRect() : { width: 0, height: 0 };
+      const cs = n ? getComputedStyle(n) : null;
+      return {
+        visible: !!n && cs.display !== 'none' && r.width > 0 && r.height > 0,
+        header: (document.getElementById('scrapDoc') || {}).textContent || '',
+        headText: document.querySelector('.scrap-head') ? document.querySelector('.scrap-head').textContent : '',
+        bodyDisplay: document.querySelector('.scrap-body') ? getComputedStyle(document.querySelector('.scrap-body')).display : null
+      };
+    });
+    ok(!afterNote.visible, label + ': #unsavedNote goes away after Save As');
+    ok((afterNote.header + ' ' + afterNote.headText).indexOf('/Documents/new.wri') !== -1,
+      label + ': scrapbook header shows /Documents/new.wri (got ' + JSON.stringify(afterNote.header) + ')');
+    await waitToggle(page, 'write', true, label + ' hide after Save As', 'new.wri');
+    await waitDockShown(page, 'write', label);
+    assertDockGeometry(await dockState(page, 'write'), label + ' dock stays after Save As');
+  });
+}
+
+async function s7() {
+  const label = 'S7 full screen';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' show', 'a.wri');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+
+    await page.locator('.window[data-app-id="write"] > .slope-head [data-act="full"]').click();
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      return !!w && w.hasAttribute('data-full');
+    }, null, label + ' enters full screen');
+    await waitToggle(page, 'write', false, label + ' show in full', 'a.wri');
+    await waitDockHidden(page, label + ' dock hidden in full');
+    const sizes = await inlineSizes(frame);
+    ok(sizes.scrap && sizes.scrap.width === 0 && sizes.scrap.height === 0,
+      label + ': no inline aside in full screen (got ' + JSON.stringify(sizes.scrap) + ')');
+    const gFull = await dockState(page, 'write');
+    ok(!gFull.dock || !gFull.dock.visible || gFull.dockHiddenClass,
+      label + ': separate scrapbook window hidden in full screen');
+
+    await clickToggle(page, 'write', label + ' show from full');
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      return !!w && !w.hasAttribute('data-full');
+    }, null, label + ' leaves full screen');
+    await waitToggle(page, 'write', true, label + ' hide after leaving full', 'a.wri');
+    await waitDockShown(page, 'write', label);
+    assertDockGeometry(await dockState(page, 'write'), label + ' dock shown after leaving full');
+  });
+}
+
+async function s8() {
+  const label = 'S8 minimise and restore';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await waitToggle(page, 'write', false, label + ' show', 'a.wri');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+
+    await page.locator('.window[data-app-id="write"] > .slope-head [data-act="icon"]').click();
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      return !!w && w.getAttribute('data-slope') === 'dock' && !!w.querySelector('.slope-icon');
+    }, null, label + ' write minimised to icon');
+    await waitDockHidden(page, label + ' dock hidden when minimised');
+    const sizes = await inlineSizes(frame);
+    ok(sizes.scrap && sizes.scrap.width === 0 && sizes.scrap.height === 0,
+      label + ': no inline aside while minimised (got ' + JSON.stringify(sizes.scrap) + ')');
+
+    const icon = page.locator('.window[data-app-id="write"] .slope-icon');
+    await icon.waitFor({ state: 'visible', timeout: TIMEOUT });
+    await icon.click();
+    await waitToggle(page, 'write', true, label + ' hide after restore', 'a.wri');
+    await waitDockShown(page, 'write', label + ' dock shown after restore');
+    assertDockGeometry(await dockState(page, 'write'), label + ' restored');
+  });
+}
+
+async function s9() {
+  const label = 'S9 phone 390x844';
+  await scenario(label, { width: 390, height: 844 }, { isMobile: true, hasTouch: true }, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await waitForFrame(frame, () => {
+      const b = document.getElementById('scrapToggle');
+      if (!b) return false;
+      const r = b.getBoundingClientRect();
+      const cs = getComputedStyle(b);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0 &&
+        !document.documentElement.classList.contains('dock-mode');
+    }, null, label + ' inline #scrapToggle visible');
+    ok(await noToggle(page, 'write'), label + ': no shell-owned toggle on phone');
+    ok((await page.locator('.window[data-app-id="scrapbook"]').count()) === 0,
+      label + ': no separate Scrapbook window before click');
+    const before = await frame.evaluate(() => {
+      const s = document.getElementById('scrap');
+      const r = s ? s.getBoundingClientRect() : { width: 0, height: 0 };
+      return { width: r.width, height: r.height };
+    });
+    await frame.locator('#scrapToggle').click();
+    await waitForFrame(frame, () => {
+      const s = document.getElementById('scrap');
+      if (!s) return false;
+      const r = s.getBoundingClientRect();
+      const cs = getComputedStyle(s);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+    }, null, label + ' inline aside opens');
+    const after = await frame.evaluate(() => {
+      const s = document.getElementById('scrap');
+      const r = s.getBoundingClientRect();
+      const cs = getComputedStyle(s);
+      return { width: r.width, height: r.height, display: cs.display, open: s.classList.contains('open') };
+    });
+    ok(after.width > 0 && after.height > 0 && after.width !== before.width,
+      label + ': inline #scrap opens on #scrapToggle click (before ' + JSON.stringify(before) + ', after ' + JSON.stringify(after) + ')');
+    ok((await page.locator('.window[data-app-id="scrapbook"]').count()) === 0,
+      label + ': no separate Scrapbook window after inline toggle');
+  });
+}
+
+async function s10() {
+  const label = 'S10 standalone write.html';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    page.setDefaultTimeout(TIMEOUT);
+    page.setDefaultNavigationTimeout(TIMEOUT);
+    await page.goto(base + '/apps/write.html', { waitUntil: 'load', timeout: TIMEOUT });
+    await page.waitForFunction(() => {
+      const b = document.getElementById('scrapToggle');
+      const s = document.getElementById('scrap');
+      if (!b || !s) return false;
+      const r = b.getBoundingClientRect();
+      const cs = getComputedStyle(b);
+      return !document.documentElement.classList.contains('dock-mode') &&
+        cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+    }, null, { timeout: TIMEOUT, polling: 'raf' });
+    ok(true, label + ': #scrapToggle is visible on standalone write.html');
+    const initial = await page.evaluate(() => {
+      const s = document.getElementById('scrap');
+      const b = document.getElementById('scrapToggle');
+      const r = s.getBoundingClientRect();
+      return { width: r.width, height: r.height, collapsed: s.classList.contains('collapsed'), pressed: b.getAttribute('aria-pressed') };
+    });
+    ok(initial.width > 200 && initial.height > 0,
+      label + ': standalone inline aside is open initially (' + JSON.stringify(initial) + ')');
+    await page.locator('#scrapToggle').click();
+    await page.waitForFunction(() => {
+      const s = document.getElementById('scrap');
+      return s.classList.contains('collapsed') && s.getBoundingClientRect().width < 100;
+    }, null, { timeout: TIMEOUT, polling: 'raf' });
+    const collapsed = await page.evaluate(() => {
+      const s = document.getElementById('scrap');
+      const b = document.getElementById('scrapToggle');
+      const r = s.getBoundingClientRect();
+      return { width: r.width, pressed: b.getAttribute('aria-pressed') };
+    });
+    ok(collapsed.width < 100 && collapsed.pressed === 'false',
+      label + ': inline aside collapses on #scrapToggle click (' + JSON.stringify(collapsed) + ')');
+    await page.locator('#scrapToggle').click();
+    await page.waitForFunction(() => {
+      const s = document.getElementById('scrap');
+      return !s.classList.contains('collapsed') && s.getBoundingClientRect().width > 200;
+    }, null, { timeout: TIMEOUT, polling: 'raf' });
+    ok(true, label + ': inline aside expands again');
+  });
+}
+
+let browser;
+try {
+  browser = await playwright.default.chromium.launch();
+  const tasks = [];
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 720 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 }
+  ]) {
+    for (const kind of ['saved', 'blank']) tasks.push(() => s1(viewport, kind));
+  }
+  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10);
+  let next = 0;
+  async function worker() {
+    for (;;) {
+      const i = next++;
+      if (i >= tasks.length) return;
+      await tasks[i]();
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, tasks.length) }, () => worker()));
+} catch (error) {
+  ok(false, 'browser check error: ' + (error && error.stack || error));
+} finally {
+  if (browser) {
+    try { await browser.close(); } catch (error) { ok(false, 'browser close error: ' + error); }
+  }
+}
+console.log(`${passes} passed, ${fails} failed`);
+if (fails) process.exitCode = 1;

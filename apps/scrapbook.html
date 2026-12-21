@@ -197,6 +197,9 @@
   #scrap button { min-height: 44px; }
   .scrap-head button { min-width: 44px; padding: 0 8px; }
   .scrap-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; flex: 1; overflow: hidden; }
+  #unsavedNote { display: none; margin: 0; padding: 10px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  html.unsaved #unsavedNote { display: block; }
+  html.unsaved #scrap .scrap-body { display: none; }
   #scrapFilter, #scrapFolderFilter, #scrapAiQuery {
     width: 100%; min-height: 44px; padding: 0 10px; border-radius: 8px;
     border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
@@ -423,6 +426,7 @@
       <p id="scrapAiStatus" class="scrap-ai-status" aria-live="polite"></p>
       <div id="scrapList" class="scrap-list"></div>
     </div>
+    <p id="unsavedNote">Save this document to start its Scrapbook. Clips are stored with the document file.</p>
   </aside>
 
   <div class="overlay" id="overlay" hidden>
@@ -1312,7 +1316,13 @@
     }).catch(function (e) { flash(e.message || String(e)); });
     return SCRAP_SAVE_CHAIN;
   }
+  function clipAddRefusal() {
+    if (currentPath !== null) return '';
+    return hostId ? 'save the document first' : 'Pick a document first';
+  }
   function addClip(text, kind, cite) {
+    var why = clipAddRefusal();
+    if (why) throw new Error(why);
     var t = String(text == null ? '' : text).replace(/^\s+|\s+$/g, '');
     if (!t) return null;
     var entry = makeClip(t, kind, cite, clipContext());
@@ -1413,6 +1423,8 @@
     renderScrap(); persistScrap(); publish();
   }
   function loadBusyDemo() {
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
     if (scrap.length > 40 && !window.confirm('Scrapbook has ' + scrap.length + ' clips. Add 56 demo clips?')) return;
     BUSY_TEXTS.forEach(function (t) { scrap.push(makeClip(t, 'text')); });
     BUSY_LINKS.forEach(function (u) { scrap.push(makeClip(u, 'link')); });
@@ -2296,12 +2308,17 @@
   // ── document binding and persistence ───────────────────────────────────
   var STORE_CHAIN = Promise.resolve();
   function updateHeader() {
+    var unsaved = !!hostId && currentPath === null;
+    document.documentElement.classList.toggle('unsaved', unsaved);
     if (scrapDoc) {
       if (currentPath) {
         scrapDoc.textContent = currentPath;
         scrapDoc.title = currentPath;
+      } else if (hostId) {
+        scrapDoc.textContent = 'Unsaved document';
+        scrapDoc.title = '';
       } else {
-        scrapDoc.textContent = hostId ? 'No document' : 'Pick a document';
+        scrapDoc.textContent = 'Pick a document';
         scrapDoc.title = '';
       }
     }
@@ -2423,6 +2440,8 @@
     if (docPick.value) loadDocument(docPick.value);
   });
   document.getElementById('scrapAdd').addEventListener('click', function () {
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
     var ta = document.createElement('textarea');
     ta.rows = 5;
     ta.placeholder = 'Paste or type a clip…';
@@ -2436,14 +2455,18 @@
       { label: 'Add', primary: true, onClick: function () {
         var v = ta.value;
         if (!v.trim()) { ta.focus(); return; }
+        var why = clipAddRefusal();
+        if (why) { closeDialog(); aiStatus(why, 'err'); return; }
         closeDialog();
-        addClip(v);
+        try { addClip(v); } catch (err) { aiStatus(err.message || String(err), 'err'); }
       } }
     ]);
   });
   var clipSelBtn = document.getElementById('scrapClipSel');
   clipSelBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
   clipSelBtn.addEventListener('click', function () {
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
     var target = insertionHost();
     if (!target) { aiStatus('Attach to a document window to clip its selection.', 'err'); return; }
     call('app.state', { id: target }).then(function (st) {
@@ -2484,7 +2507,10 @@
     e.preventDefault();
     scrapEl.classList.remove('dragover');
     var text = scrapDropText(e.dataTransfer);
-    if (text) addClip(text);
+    if (!text) return;
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
+    try { addClip(text); } catch (err) { aiStatus(err.message || String(err), 'err'); }
   });
 
   // ── published actions and state ─────────────────────────────────────────
@@ -2533,6 +2559,7 @@
     if (action === 'list') return publishedState();
     if (action === 'add' || action === 'clip') {
       if (typeof args.text !== 'string') throw new Error('text must be a string');
+      if (currentPath === null) throw new Error('save the document first');
       var cite = null;
       if (typeof args.title === 'string' && typeof args.url === 'string' && args.title.trim() && args.url.trim()) {
         cite = { title: args.title.trim(), url: args.url.trim() };

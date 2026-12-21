@@ -315,6 +315,7 @@
   #scrap.dragover { box-shadow: inset 0 0 0 2px var(--gold); background: var(--elev); }
   #scrapClose { display: none; }
   html.dock-mode #scrap { display: none !important; }
+  html.dock-mode #scrapToggle, html.dock-mode .toolbar .sep:has(+ #scrapToggle) { display: none; }
   @media (max-width: 600px) {
     #scrap {
       position: fixed; top: 0; bottom: 0; right: 0; left: auto; width: min(320px, 88vw);
@@ -4369,6 +4370,7 @@
     scrapCollapse.setAttribute('aria-label', scrapOpen ? 'Collapse scrapbook' : 'Expand scrapbook');
     scrapCollapse.textContent = scrapOpen ? '›' : '‹';
   }
+  applyScrapState();
   function applyDockEvent(d) {
     if (!d || !d.mode) return;
     var prevMode = dockState.mode;
@@ -4396,22 +4398,14 @@
       return res || null;
     });
   }
-  function fallbackInline(open, err) {
-    dockState = { mode: 'inline', host: null, path: null, open: false, shown: false };
-    scrapOpen = open;
-    applyScrapState();
-    publish();
-    if (err) flash(err && err.message ? err.message : String(err));
-    return { open: scrapOpen, dock: 'inline', shown: scrapOpen };
-  }
   function setScrapOpen(open) {
     open = !!open;
     if (framed && isDocked()) {
-      if (!currentPath) return Promise.resolve(fallbackInline(open, null));
       return requestDockOpen(open).then(function (res) {
         return res || { open: scrapIsOpen(), dock: isDocked() ? 'dock' : 'inline', shown: dockState.shown };
       }, function (err) {
-        return fallbackInline(open, err);
+        flash(err && err.message ? err.message : String(err));
+        return { open: scrapIsOpen(), dock: isDocked() ? 'dock' : 'inline', shown: dockState.shown };
       });
     }
     scrapOpen = open;
@@ -4511,7 +4505,6 @@
   if (narrowQuery.addEventListener) narrowQuery.addEventListener('change', applyScrapState);
   else if (narrowQuery.addListener) narrowQuery.addListener(applyScrapState);
   renderScrap();
-  applyScrapState();
 
   document.getElementById('newBtn').addEventListener('click', function () {
     if (dirty() && !window.confirm('Discard unsaved changes?')) return;

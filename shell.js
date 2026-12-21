@@ -878,12 +878,14 @@ function normalisePhone() {
   return changed;
 }
 /* ── Dock (the Scrapbook window attached to a document host window) ──────
-   Host apps publish their open document with the window.document bridge op.
-   One Scrapbook window (openWins.scrapbook) docks to the focused host that has
-   a document: a real window directly below its host in the stacking order,
-   following the host's flat rect, and tucked behind the host whenever the host
-   is unfocused or minimised. Where docking is impossible the host keeps its
-   own inline Scrapbook panel; lib/dock.js holds the pure geometry/rules. */
+   Any window that calls window.document is a document host, even when its
+   path is null (a new document not saved yet): the own key in hostDocs decides.
+   On desktop one Scrapbook window docks to the focused host: a real window
+   directly below its host in the stacking order, following the host's flat
+   rect, and tucked behind the host whenever it cannot be drawn (unfocused,
+   minimised, full screen, not flat, or no room). Mode is 'inline' only on
+   phone; the shell draws a Show/Hide Scrapbook toggle in every desktop
+   document host's head. lib/dock.js holds the pure geometry/rules. */
 var DOCK_APP = 'scrapbook';
 var hostDocs = {};          // app id -> current document path (string) or null
 var scrapWanted = false;    // the user asked for the Scrapbook
@@ -902,15 +904,16 @@ function dockStatus(host) {
   host = host || scrapHost;
   var dims = slopeDims();
   var places = S.layoutSlope(slope, dims);
-  var g = host ? hostDockGeometry(host, places, dims) : { mode: 'inline', path: null };
+  var g = host ? hostDockGeometry(host, places, dims) : { mode: 'inline', path: null, dockable: false };
   var open = !!(scrapWanted && scrapHost === host);
-  var shown = !!(open && g.mode === 'dock' && focusedWinId() === host);
+  var shown = !!(open && g.mode === 'dock' && g.dockable && focusedWinId() === host);
   return { host: host || null, path: hostDocs[host] || null, mode: g.mode === 'dock' ? 'dock' : 'inline', open: open, shown: shown };
 }
 function hostDockGeometry(host, places, dims) {
   var res = { host: host, path: hostDocs[host] || null, mode: 'inline', rect: null, hostRect: null, reason: '', dockable: false };
-  if (!host || host === DOCK_APP || !openWins[host] || !hostDocs[host]) { res.reason = 'no-host'; return res; }
+  if (!host || host === DOCK_APP || !openWins[host] || !Object.prototype.hasOwnProperty.call(hostDocs, host)) { res.reason = 'no-host'; return res; }
   if (isPhone()) { res.reason = 'phone'; return res; }
+  res.mode = 'dock';
   var win = slope.wins[host];
   if (!win) { res.reason = 'no-win'; return res; }
   if (win.where !== 'flat') {
@@ -918,8 +921,6 @@ function hostDockGeometry(host, places, dims) {
     return res;
   }
   if (slope.full === host) { res.reason = 'full'; return res; }
-  var el = openWins[host];
-  if (el && el.classList.contains('has-harness')) { res.reason = 'harness'; return res; }
   var p = places && places[host];
   if (!p || p.mode !== 'flat') { res.reason = 'not-flat'; return res; }
   var hostRect = {
@@ -937,9 +938,8 @@ function hostDockGeometry(host, places, dims) {
     tiles.push({ x: q.x - S.DOCK_WIDTH / 2, y: q.y - S.DOCK_HEIGHT / 2, w: S.DOCK_WIDTH, h: S.DOCK_HEIGHT });
   });
   var room = D.roomLeft(hostRect, tiles, S.GAP);
-  var rect = D.dockRect(hostRect, room);
+  var rect = D.dockRect(hostRect, room, { edge: hostRect.x });
   if (!rect) { res.reason = 'room'; return res; }
-  res.mode = 'dock';
   res.dockable = true;
   res.rect = rect;
   res.room = room;
@@ -957,8 +957,8 @@ function scrapDockPayload() {
   var host = scrapDockedHost || scrapHost;
   var dims = slopeDims();
   var places = S.layoutSlope(slope, dims);
-  var g = host ? hostDockGeometry(host, places, dims) : { mode: 'inline', path: null };
-  var shown = !!(host && scrapWanted && g.mode === 'dock' && focusedWinId() === host);
+  var g = host ? hostDockGeometry(host, places, dims) : { mode: 'inline', path: null, dockable: false };
+  var shown = !!(host && scrapWanted && g.mode === 'dock' && g.dockable && focusedWinId() === host);
   return { host: host || null, path: hostDocs[host] || null, shown: shown };
 }
 function paintDockHead(el, host, path) {
@@ -1098,7 +1098,7 @@ function syncDock(places, dims) {
     } else {
       var host = scrapHost;
       var g = hostDockGeometry(host, pPlaces, pDims);
-      if (g.mode === 'dock') {
+      if (g.mode === 'dock' && g.rect) {
         if (!openWins[DOCK_APP]) openDockWindow(host);
         else if (slope.wins[DOCK_APP]) convertScrapbookToDock(host);
         scrapDockedHost = host;
@@ -1110,7 +1110,7 @@ function syncDock(places, dims) {
         });
         paintDockWindow(host, g.rect, shown, pPlaces);
         sendDockToScrap(host, g.path, shown);
-      } else if (g.reason === 'minimised') {
+      } else if (g.mode === 'dock') {
         if (openWins[DOCK_APP] && scrapDockedHost) {
           var del = openWins[DOCK_APP];
           del.style.visibility = 'hidden';
@@ -1130,8 +1130,8 @@ function syncDock(places, dims) {
       if (!openWins[host]) return;
       var g = hostDockGeometry(host, pPlaces, pDims);
       var open = !!(scrapWanted && scrapHost === host);
-      var mode = g.mode === 'dock' || g.reason === 'minimised' ? 'dock' : 'inline';
-      var shown = !!(open && g.mode === 'dock' && focused === host);
+      var mode = g.mode;
+      var shown = !!(open && g.mode === 'dock' && g.dockable && focused === host);
       var ev = { event: 'dock', host: host, path: hostDocs[host] || null, mode: mode, open: open, shown: shown };
       var key = [ev.host, ev.path, ev.mode, ev.open ? 1 : 0, ev.shown ? 1 : 0].join('|');
       if (dockHostSent[host] === key) return;
@@ -1140,9 +1140,86 @@ function syncDock(places, dims) {
       if (fr && fr.contentWindow) postToWindow(fr.contentWindow, { airis: 1, event: ev.event, host: ev.host, path: ev.path, mode: ev.mode, open: ev.open, shown: ev.shown });
     });
     Object.keys(dockHostSent).forEach(function (id) { if (!openWins[id]) delete dockHostSent[id]; });
+    paintScrapToggles();
   } finally {
     dockSyncing = false;
   }
+}
+function paintScrapToggles() {
+  var ids = Object.keys(openWins);
+  if (!byId[DOCK_APP]) {
+    ids.forEach(function (id) {
+      var el = openWins[id];
+      if (!el) return;
+      var olds = el.querySelectorAll('[data-act="scrapbook"]');
+      for (var i = 0; i < olds.length; i++) olds[i].parentNode.removeChild(olds[i]);
+    });
+    return;
+  }
+  var app = byId[DOCK_APP];
+  var icon = app.icon || '';
+  ids.forEach(function (id) {
+    if (id === DOCK_APP) return;
+    var el = openWins[id];
+    if (!el) return;
+    var head = el.querySelector(':scope > .slope-head');
+    var want = !isPhone() && Object.prototype.hasOwnProperty.call(hostDocs, id) && !!head;
+    if (!want) {
+      var olds = el.querySelectorAll('[data-act="scrapbook"]');
+      for (var j = 0; j < olds.length; j++) olds[j].parentNode.removeChild(olds[j]);
+      return;
+    }
+    var btn = head.querySelector('[data-act="scrapbook"]');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'slope-scrap';
+      btn.setAttribute('data-act', 'scrapbook');
+      btn.innerHTML = '<span class="slope-scrap-mark" aria-hidden="true"></span><span class="slope-scrap-verb">Show</span> <span>Scrapbook</span>';
+      var mark = btn.querySelector('.slope-scrap-mark');
+      if (mark) mark.textContent = icon;
+      var btns = head.querySelector(':scope > .slope-btns');
+      if (btns) head.insertBefore(btn, btns); else head.appendChild(btn);
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var wantOpen = typeof btn._want === 'boolean' ? btn._want : btn.dataset.shown !== '1';
+        btn._want = null;
+        var chain = Promise.resolve();
+        if (wantOpen) {
+          if (slope.full === id) {
+            chain = chain.then(function () { return act('full', { id: id }, 'human'); });
+          } else {
+            var w = slope.wins[id];
+            if (!w || w.where !== 'flat' || focusedWinId() !== id) {
+              chain = chain.then(function () { return act('focus', { id: id }, 'human'); });
+            }
+          }
+        }
+        chain.then(function () {
+          return act('scrapbook', { id: id, open: wantOpen }, 'human');
+        }).catch(function (err) {
+          whisperSay((err && err.message) || String(err), 'Scrapbook');
+        });
+      });
+    } else {
+      var btns2 = head.querySelector(':scope > .slope-btns');
+      if (btns2 && btn.nextSibling !== btns2) head.insertBefore(btn, btns2);
+    }
+    var mark2 = btn.querySelector('.slope-scrap-mark');
+    if (mark2 && mark2.textContent !== icon) mark2.textContent = icon;
+    var st = dockStatus(id);
+    var shown = !!st.shown;
+    var verb = shown ? 'Hide' : 'Show';
+    var verbEl = btn.querySelector('.slope-scrap-verb');
+    if (verbEl && verbEl.textContent !== verb) verbEl.textContent = verb;
+    var shownAttr = shown ? '1' : '0';
+    if (btn.getAttribute('data-shown') !== shownAttr) btn.setAttribute('data-shown', shownAttr);
+    var path = hostDocs[id];
+    var name = dockPathName(path) || 'this new document';
+    var label = verb + ' Scrapbook for ' + name;
+    if (btn.getAttribute('title') !== label) btn.setAttribute('title', label);
+    if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+  });
 }
 function paintSlope(state, held) {
   if (!slopeOn()) return;
@@ -1956,8 +2033,12 @@ function openApp(id, opts) {
     if (grip && !target.closest('.slope-btn')) startSlopeCarry(ev, id, grip);
   });
   el.addEventListener('pointerdown', function (ev) {
-    if (id === DOCK_APP && scrapDockedHost) { focusWin(scrapDockedHost); return; }
     var target = ev.target;
+    if (target && target.closest) {
+      var scrapBtn = target.closest('.slope-scrap');
+      if (scrapBtn) scrapBtn._want = scrapBtn.dataset.shown !== '1';
+    }
+    if (id === DOCK_APP && scrapDockedHost) { focusWin(scrapDockedHost); return; }
     if (target && target.closest && target.closest('.slope-icon-face') && !target.closest('.slope-icon')) return;
     slopePointerFocus(id);
   }, true);
@@ -2942,7 +3023,7 @@ var ACTIONS = {
     if (!host) host = focusedWinId();
     if (!host || host === DOCK_APP) host = scrapHost;
     if (!host || !openWins[host]) throw new Error('no document host window');
-    if (!hostDocs[host]) throw new Error('window has no document open');
+    if (!Object.prototype.hasOwnProperty.call(hostDocs, host)) throw new Error('window has no document open');
     scrapHost = host;
     scrapWanted = true;
     syncDock();

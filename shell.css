@@ -320,6 +320,7 @@ button { font: inherit; color: inherit; }
     border-radius: var(--radius-md) 0 0 var(--radius-md);
     transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
+  #windows[data-carrying] > .window[data-dock] { transition: none; }
   .window[data-dock],
   .window[data-dock].focused,
   .window[data-dock]:has(> .slope-head.active) {
@@ -352,9 +353,10 @@ button { font: inherit; color: inherit; }
     cursor: grab;
     user-select: none;
     touch-action: none;
+    container-type: inline-size;
   }
   .slope-head.active { color: var(--fg-primary); }
-  .slope-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slope-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .slope-place {
     flex: 1;
     min-width: 0;
@@ -383,6 +385,36 @@ button { font: inherit; color: inherit; }
     cursor: pointer;
   }
   .slope-btns { display: flex; flex: none; margin-right: -2px; }
+  .slope-scrap {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--border-control);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-primary);
+    font: 600 12px var(--font-ui);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .slope-scrap:hover { background: var(--bg-subtle); }
+  .slope-scrap:focus-visible { outline: var(--focus-ring); }
+  .slope-scrap-mark { display: inline-flex; align-items: center; }
+  .slope-scrap[data-shown="1"] {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--bg-canvas);
+  }
+  html[data-theme="light"] .slope-scrap[data-shown="1"] { color: #fff; }
+  @container (max-width: 420px) {
+    .slope-scrap-verb { display: none; }
+    .slope-scrap-mark { display: none; }
+    .slope-head > .slope-place { display: none; }
+    .slope-scrap { padding: 0 6px; margin: 0 -4px; }
+  }
   .slope-btn .hud-icon { width: 14px; height: 14px; }
   .slope-btn:hover { background: var(--bg-subtle); color: var(--fg-primary); }
   .slope-btn[aria-pressed="true"] { color: var(--accent-primary); }
