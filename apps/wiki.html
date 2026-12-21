@@ -8,13 +8,18 @@
   Wiki Reader — reads Wikipedia article text through the Airis OS Worker.
   Code apps run in an opaque-origin sandbox, so all traffic and app-to-app
   calls go through the bridge (capabilities "net" and "actions"):
-    net.stream GET /api/wiki/page/<Title>   → {title, url, description, text, fetched}
+    net.stream GET /api/wiki/page/<Title>   → {title, url, description, text, fetched,
+                                               blocks?, blocksTruncated?}
+      blocks: headings, paragraphs, list items and inlined images. Internal
+      {title} links open in the reader, external {href} links in a new tab,
+      image `data` is a data: URI (CSP allows img-src data:). Responses without
+      `blocks` fall back to rendering `text`.
     app.state  {id:'write'}                 → open Write document's state
     app.act    {id:'write', action:'quote'|'clip', args:{text,title,url}}
     os.do      {action:'open', args:{id:'write'}}  when Write is not open
     app.publish {state:{title,url}, actions:[open,state]}
-  Article text is untrusted input: every fetched string is inserted with
-  textContent, never innerHTML. Articles are cached in memory for the session.
+  Article text and blocks are untrusted input: every fetched string is inserted
+  with textContent, never innerHTML. Articles are cached in memory for the session.
 -->
 <style>
   :root {
@@ -164,6 +169,35 @@
   }
   .wiki h3 { font-size: 17px; margin: 1.05em 0 .45em; }
   .wiki-truncated { color: var(--muted); font-size: 12px; font-style: italic; }
+  .article-head {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+    margin: 0 0 6px;
+  }
+  .article-head .article-title { margin: 0; width: 100%; }
+  .wiki-back {
+    min-height: 28px; padding: 0 9px; font-size: 11.5px; color: var(--fg2);
+    background: var(--elev); border: 1px solid var(--border);
+  }
+  .wiki-back:hover { border-color: var(--control); color: var(--fg); }
+  .wiki-link, .wiki-ext { color: var(--accent); text-decoration: none; }
+  .wiki-link:hover, .wiki-ext:hover { text-decoration: underline; }
+  .wiki-ext::after { content: ' ↗'; font-size: .85em; color: var(--muted); }
+  .wiki-list { margin: 0 0 .85em; padding-left: 1.6em; font-size: 15px; line-height: 1.68; }
+  .wiki-list li { margin: 0 0 .25em; }
+  .wiki-figure {
+    float: right; clear: right; width: 300px; max-width: 300px; margin: 0 0 14px 18px;
+    padding: 8px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--elev);
+  }
+  .wiki-figure img { display: block; width: 100%; height: auto; border-radius: 4px; }
+  .wiki-caption { margin-top: 7px; font-size: 12px; line-height: 1.45; color: var(--fg2); }
+  .wiki-credit { margin-top: 4px; font-size: 11px; line-height: 1.4; color: var(--muted); }
+  .wiki-credit a { color: var(--accent); }
+  .wiki-img-missing {
+    padding: 16px 10px; border: 1px dashed var(--border); border-radius: 6px;
+    background: var(--subtle); color: var(--muted); font-size: 12px; text-align: center;
+    overflow-wrap: anywhere;
+  }
   .source-line {
     margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--border);
     color: var(--muted); font-size: 12px; line-height: 1.5;
@@ -265,6 +299,8 @@
     .wiki { padding: 18px 16px 22px; border-radius: 8px; }
     .wiki .article-title { font-size: 25px; }
     .wiki p.wiki-para { font-size: 14.5px; }
+    .wiki-list { font-size: 14.5px; }
+    .wiki-figure { float: none; clear: both; width: 100%; max-width: 100%; margin: 0 0 1em; }
     .wiki h2 { font-size: 19px; }
     .wiki h3 { font-size: 16px; }
     .wiki .toc { min-width: 0; width: 100%; }
@@ -424,6 +460,8 @@
   var panelSending = false;
   var lastPublish = '';
   var lastSelection = null;
+  var navHistory = [];
+  var MAX_HISTORY = 20;
   var touchHideTimer = null;
 
   function el(tag, cls, text) {
@@ -593,22 +631,268 @@
       buildSections(s.children, parent);
     });
   }
+  function selectionInsideArticle() {
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+    var range = sel.getRangeAt(0);
+    return articleEl.contains(range.commonAncestorContainer);
+  }
+  function pushHistory(title) {
+    title = String(title == null ? '' : title).trim();
+    if (!title) return;
+    navHistory.push(title);
+    if (navHistory.length > MAX_HISTORY) navHistory.shift();
+  }
+  function goBack() {
+    if (!navHistory.length) return;
+    var title = navHistory.pop();
+    if (title) openTitle(title);
+  }
+  function onWikiLinkClick(e) {
+    e.preventDefault();
+    if (selectionInsideArticle()) return;
+    var title = '';
+    if (this && this.dataset && typeof this.dataset.title === 'string') title = this.dataset.title;
+    if (!title && this && this.getAttribute) title = this.getAttribute('data-title') || '';
+    title = String(title).trim();
+    if (!title) return;
+    if (currentArticle && normalizeKey(currentArticle.title) !== normalizeKey(title)) {
+      pushHistory(currentArticle.title);
+    }
+    openTitle(title);
+  }
+  function safeExternalUrl(href) {
+    if (typeof href !== 'string' || !/^https?:\/\//i.test(href)) return '';
+    try {
+      var u = new URL(href);
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+    } catch (err) {}
+    return '';
+  }
+  function runsPlainText(runs) {
+    if (!Array.isArray(runs)) return '';
+    var out = '';
+    runs.forEach(function (r) {
+      if (typeof r === 'string') out += r;
+      else if (r && typeof r.text === 'string') out += r.text;
+    });
+    return out.replace(/\s+/g, ' ').trim();
+  }
+  function appendRuns(parent, runs) {
+    if (!Array.isArray(runs)) return;
+    runs.forEach(function (run) {
+      if (typeof run === 'string') {
+        if (run) parent.appendChild(document.createTextNode(run));
+        return;
+      }
+      if (!run || typeof run !== 'object') return;
+      var text = typeof run.text === 'string' ? run.text : '';
+      if (!text) return;
+      if (typeof run.title === 'string' && run.title) {
+        var link = el('a', 'wiki-link', text);
+        link.href = '#';
+        link.dataset.title = run.title;
+        link.setAttribute('title', run.title);
+        link.addEventListener('click', onWikiLinkClick);
+        parent.appendChild(link);
+        return;
+      }
+      if (typeof run.href === 'string' && run.href) {
+        var href = safeExternalUrl(run.href);
+        if (href) {
+          var ext = el('a', 'wiki-ext', text);
+          ext.href = href;
+          ext.target = '_blank';
+          ext.rel = 'noopener noreferrer';
+          ext.addEventListener('click', function (e) {
+            if (selectionInsideArticle()) e.preventDefault();
+          });
+          parent.appendChild(ext);
+          return;
+        }
+      }
+      parent.appendChild(document.createTextNode(text));
+    });
+  }
+  function hasBlockContent(b) {
+    if (!b || typeof b !== 'object') return false;
+    if (b.type === 'img') return true;
+    if (b.type === 'p' || b.type === 'li') {
+      if (!Array.isArray(b.runs) || !b.runs.length) return false;
+      for (var i = 0; i < b.runs.length; i++) {
+        var r = b.runs[i];
+        var t = typeof r === 'string' ? r : (r && typeof r.text === 'string' ? r.text : '');
+        if (t) return true;
+      }
+    }
+    return false;
+  }
+  function structureBlocks(blocks) {
+    var lead = [], tree = [], stack = [];
+    blocks.forEach(function (b) {
+      if (!b || typeof b !== 'object') return;
+      if (b.type === 'h') {
+        var title = String(b.text == null ? '' : b.text).replace(/\s+/g, ' ').trim();
+        if (!title) return;
+        var lvl = typeof b.level === 'number' && isFinite(b.level) ? Math.round(b.level) : 2;
+        if (lvl < 2) lvl = 2;
+        if (lvl > 6) lvl = 6;
+        var s = { level: lvl, title: title, content: [], children: [] };
+        while (stack.length && stack[stack.length - 1].level >= lvl) stack.pop();
+        if (stack.length) stack[stack.length - 1].children.push(s);
+        else tree.push(s);
+        stack.push(s);
+        return;
+      }
+      if (b.type !== 'p' && b.type !== 'li' && b.type !== 'img') return;
+      if (!hasBlockContent(b)) return;
+      if (stack.length) stack[stack.length - 1].content.push(b);
+      else lead.push(b);
+    });
+    function prune(list) {
+      return list.filter(function (s) {
+        s.children = prune(s.children);
+        return s.content.length > 0 || s.children.length > 0;
+      });
+    }
+    tree = prune(tree);
+    var n = 0;
+    function number(list) {
+      list.forEach(function (s) { s.id = 'wiki-sec-' + (++n); number(s.children); });
+    }
+    number(tree);
+    return { lead: lead, sections: tree };
+  }
+  function renderBlocks(blocks, parent) {
+    var i = 0;
+    while (i < blocks.length) {
+      var b = blocks[i];
+      if (!b || typeof b !== 'object') { i++; continue; }
+      if (b.type === 'p') {
+        var p = el('p', 'wiki-para');
+        appendRuns(p, b.runs);
+        parent.appendChild(p);
+        i++;
+        continue;
+      }
+      if (b.type === 'li') {
+        var ordered = !!b.ordered;
+        var list = el(ordered ? 'ol' : 'ul', 'wiki-list');
+        while (i < blocks.length && blocks[i] && blocks[i].type === 'li' && (!!blocks[i].ordered) === ordered) {
+          var li = el('li');
+          appendRuns(li, blocks[i].runs);
+          list.appendChild(li);
+          i++;
+        }
+        parent.appendChild(list);
+        continue;
+      }
+      if (b.type === 'img') {
+        renderImageBlock(b, parent);
+        i++;
+        continue;
+      }
+      i++;
+    }
+  }
+  function renderImageBlock(b, parent) {
+    var fig = el('figure', 'wiki-figure');
+    var caption = Array.isArray(b.caption) ? b.caption : [];
+    var dataOk = typeof b.data === 'string' && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.data);
+    if (dataOk) {
+      var img = document.createElement('img');
+      img.src = b.data;
+      var alt = runsPlainText(caption);
+      if (!alt) alt = typeof b.file === 'string' && b.file ? b.file : 'Article image';
+      img.alt = alt;
+      img.loading = 'lazy';
+      if (typeof b.width === 'number' && isFinite(b.width)) img.setAttribute('width', String(b.width));
+      if (typeof b.height === 'number' && isFinite(b.height)) img.setAttribute('height', String(b.height));
+      fig.appendChild(img);
+    } else {
+      var name = typeof b.file === 'string' && b.file ? b.file : 'unknown file';
+      fig.appendChild(el('div', 'wiki-img-missing', 'Image: ' + name));
+    }
+    var cap = el('figcaption', 'wiki-caption');
+    if (caption.length) {
+      var capText = el('div', 'wiki-caption-text');
+      appendRuns(capText, caption);
+      cap.appendChild(capText);
+    }
+    var credit = el('div', 'wiki-credit');
+    var file = typeof b.file === 'string' ? b.file : '';
+    var filePage = typeof b.filePage === 'string' ? b.filePage : '';
+    if (file && filePage.indexOf('https://en.wikipedia.org/wiki/File:') === 0) {
+      var fileLink = el('a', 'wiki-ext', file);
+      fileLink.href = filePage;
+      fileLink.target = '_blank';
+      fileLink.rel = 'noopener noreferrer';
+      fileLink.addEventListener('click', function (e) {
+        if (selectionInsideArticle()) e.preventDefault();
+      });
+      credit.appendChild(fileLink);
+      credit.appendChild(document.createTextNode(' — '));
+    } else if (file) {
+      credit.appendChild(document.createTextNode(file + ' — '));
+    }
+    credit.appendChild(document.createTextNode(typeof b.credit === 'string' && b.credit ? b.credit : 'Wikimedia Commons / Wikipedia — see file page for author and licence'));
+    cap.appendChild(credit);
+    fig.appendChild(cap);
+    parent.appendChild(fig);
+  }
+  function buildBlockSections(list, parent) {
+    list.forEach(function (s) {
+      var h = el(s.level <= 2 ? 'h2' : 'h3', 'wiki-heading', s.title);
+      h.id = s.id;
+      parent.appendChild(h);
+      renderBlocks(s.content, parent);
+      buildBlockSections(s.children, parent);
+    });
+  }
+  function buildArticleHeader(title) {
+    var head = el('div', 'article-head');
+    var back = el('button', 'wiki-back', '← Back');
+    back.type = 'button';
+    back.hidden = !navHistory.length;
+    back.addEventListener('click', function () { goBack(); });
+    head.appendChild(back);
+    head.appendChild(el('h1', 'article-title', title));
+    return head;
+  }
   function renderArticle(article) {
     articleEl.replaceChildren();
-    articleEl.appendChild(el('h1', 'article-title', article.title));
+    articleEl.appendChild(buildArticleHeader(article.title));
     articleEl.appendChild(el('div', 'from-wiki', 'From Wikipedia, the free encyclopedia'));
     if (article.description) articleEl.appendChild(el('p', 'wiki-desc', article.description));
-    var parsed = parseExtract(article.text);
-    if (parsed.lead.length) {
-      var lead = el('div', 'wiki-lead');
-      parsed.lead.forEach(function (p) { lead.appendChild(el('p', 'wiki-para', p)); });
-      articleEl.appendChild(lead);
+    if (Array.isArray(article.blocks) && article.blocks.length) {
+      var structured = structureBlocks(article.blocks);
+      if (structured.lead.length) {
+        var lead = el('div', 'wiki-lead');
+        renderBlocks(structured.lead, lead);
+        articleEl.appendChild(lead);
+      }
+      if (structured.sections.length) articleEl.appendChild(buildToc(structured.sections));
+      var secWrap = el('div', 'wiki-sections');
+      buildBlockSections(structured.sections, secWrap);
+      articleEl.appendChild(secWrap);
+    } else {
+      var parsed = parseExtract(article.text);
+      if (parsed.lead.length) {
+        var lead2 = el('div', 'wiki-lead');
+        parsed.lead.forEach(function (p) { lead2.appendChild(el('p', 'wiki-para', p)); });
+        articleEl.appendChild(lead2);
+      }
+      if (parsed.sections.length) articleEl.appendChild(buildToc(parsed.sections));
+      var secWrap2 = el('div', 'wiki-sections');
+      buildSections(parsed.sections, secWrap2);
+      articleEl.appendChild(secWrap2);
     }
-    if (parsed.sections.length) articleEl.appendChild(buildToc(parsed.sections));
-    var secWrap = el('div', 'wiki-sections');
-    buildSections(parsed.sections, secWrap);
-    articleEl.appendChild(secWrap);
-    if (article.truncated) articleEl.appendChild(el('p', 'wiki-truncated', 'Article text was truncated by the Worker.'));
+    if (article.truncated || article.blocksTruncated) {
+      var note = [];
+      if (article.truncated) note.push('Article text was truncated by the Worker.');
+      if (article.blocksTruncated) note.push('Article layout was truncated by the Worker.');
+      articleEl.appendChild(el('p', 'wiki-truncated', note.join(' ')));
+    }
     var footer = el('footer', 'source-line');
     footer.appendChild(document.createTextNode('Source: '));
     var link = el('a', 'source-link', article.title);
@@ -662,6 +946,8 @@
         text: data.text,
         truncated: !!data.truncated
       };
+      if (Array.isArray(data.blocks)) article.blocks = data.blocks;
+      if (data.blocksTruncated) article.blocksTruncated = true;
       articleCache[key] = article;
       articleCache[normalizeKey(article.title)] = article;
       if (mySeq === loadSeq) {
