@@ -578,6 +578,20 @@
       "capabilities": ["files", "actions"]
     },
     {
+      "id": "ideas",
+      "name": "Folder Ideas",
+      "icon": "🗂️",
+      "url": "apps/ideas.html",
+      "version": "1.0.0",
+      "install": "code",
+      "preinstalled": true,
+      "launch": "auto",
+      "category": "Desktop",
+      "description": "Folder management — ideas from the models: Codex, agy and Airis on AI folders, filters and organisation for the Write Scrapbook, side by side. A static menu of options; nothing on it is built.",
+      "size": "large",
+      "desktop": { "width":  960, "height":  720 }
+    },
+    {
       "id": "paint",
       "name": "Paint",
       "icon": "🎨",

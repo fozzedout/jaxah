@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folder management ideas — Airis OS</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120c14; --surface: #1c1218; --elev: #261922; --field: #fffaf6;
+    --fg: #fff4ee; --fg2: #d6c2bc; --muted: #b8a09a;
+    --accent: #ff6b5a; --warm: #ff9b7a; --gold: #f0c27a;
+    --border: rgba(255,200,180,.14); --strong: rgba(255,200,180,.28);
+    --control: rgba(255,200,180,.46); --subtle: rgba(255,236,228,.08);
+    --font: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f3ebe4; --surface: #faf3ec; --elev: #fffaf6; --field: #fffaf6;
+    --fg: #1a1216; --fg2: #4e3b36; --muted: #6e5650;
+    --accent: #b3382a; --warm: #a14a1b; --gold: #7d5316;
+    --border: rgba(80,40,30,.16); --strong: rgba(80,40,30,.30);
+    --control: rgba(80,40,30,.57); --subtle: rgba(40,24,28,.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    padding: 16px; background: var(--bg); color: var(--fg);
+    font: 15px/1.55 var(--font);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+
+  header.page { padding: 8px 0 4px; }
+  h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); line-height: 1.2; letter-spacing: -.01em; }
+  .sub { margin: 8px 0 0; color: var(--fg2); font-size: 15px; max-width: 78ch; }
+
+  .summary { display: grid; grid-template-columns: 1fr; gap: 12px; margin: 18px 0 14px; }
+  @media (min-width: 760px) { .summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .tile {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; min-width: 0;
+  }
+  .tile .who { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .tile .name { font-weight: 700; font-size: 15px; }
+  .tile .count { color: var(--muted); font-size: 12.5px; }
+  .tile p { margin: 6px 0 0; color: var(--fg2); font-size: 13.5px; }
+  a { color: var(--warm); }
+  a:hover { color: var(--accent); }
+
+  .agree {
+    margin: 14px 0 16px; padding: 12px 14px;
+    background: var(--subtle); border: 1px solid var(--border);
+    border-left: 4px solid var(--gold); border-radius: 0 12px 12px 0;
+  }
+  .agree h2 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--gold); }
+  .agree p { margin: 0; color: var(--fg); }
+
+  .jump {
+    position: sticky; top: 8px; z-index: 10;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    margin: 14px 0 22px; padding: 9px 14px;
+    background: var(--surface); border: 1px solid var(--strong); border-radius: 999px;
+    box-shadow: 0 8px 20px rgba(0,0,0,.18);
+  }
+  .jump a { color: var(--fg2); text-decoration: none; font-weight: 600; font-size: 13.5px; }
+  .jump a:hover, .jump a:focus-visible { color: var(--accent); }
+  .jump .dot { color: var(--muted); }
+
+  section { margin: 0 0 34px; }
+  section > h2 { margin: 0 0 4px; font-size: 22px; line-height: 1.25; padding-top: 8px; border-top: 1px solid var(--border); }
+  .intro { color: var(--fg2); max-width: 82ch; }
+  .intro p { margin: 10px 0; }
+
+  #codex, #agy, #airis, #tables { scroll-margin-top: 68px; }
+  .card { scroll-margin-top: 68px; }
+
+  .cards { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 14px 0; }
+  @media (min-width: 820px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; min-width: 0;
+  }
+  .card.pick { border: 2px solid var(--gold); }
+  .badge {
+    display: inline-block; margin: 0 0 8px; padding: 2px 9px;
+    background: var(--gold); color: var(--bg); font-size: 11.5px; font-weight: 700;
+    letter-spacing: .02em; border-radius: 999px;
+  }
+  .card h3 { margin: 0 0 4px; font-size: 17px; line-height: 1.3; }
+  .subtitle { color: var(--muted); font-weight: 500; }
+
+  .block { margin: 10px 0 0; }
+  .block h4 {
+    margin: 0 0 4px; font-size: 11.5px; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--muted); font-weight: 700;
+  }
+  .block p { margin: 0 0 8px; }
+  .block p:last-child, .block ul:last-child, .block blockquote:last-child { margin-bottom: 0; }
+  .block ul { margin: 4px 0 8px; padding-left: 20px; }
+  .block li { margin: 2px 0; }
+
+  .block.breaks {
+    padding: 9px 11px;
+    background: rgba(255,107,90,.10);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+  }
+  .block.breaks h4 { color: var(--accent); }
+  .block.note {
+    padding: 7px 11px; background: var(--subtle);
+    border-left: 3px solid var(--warm); border-radius: 0 8px 8px 0;
+  }
+
+  blockquote {
+    margin: 8px 0; padding: 8px 12px; color: var(--fg2);
+    background: var(--subtle); border-left: 3px solid var(--warm);
+    border-radius: 0 8px 8px 0;
+  }
+  blockquote p { margin: 0 0 6px; }
+  blockquote p:last-child, blockquote ul:last-child { margin-bottom: 0; }
+  blockquote ul { margin: 4px 0 6px; padding-left: 20px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .9em; color: var(--warm); background: var(--subtle);
+    padding: 1px 4px; border-radius: 4px;
+  }
+
+  .panel {
+    margin: 18px 0 8px; padding: 16px;
+    background: var(--elev); border: 1px solid var(--strong);
+    border-left: 4px solid var(--gold); border-radius: 0 14px 14px 0;
+  }
+  .panel h3 { margin: 0 0 8px; font-size: 19px; line-height: 1.3; }
+  .panel h4 { margin: 16px 0 6px; font-size: 16px; line-height: 1.3; color: var(--warm); }
+  .panel p { margin: 0 0 10px; }
+  .panel p:last-child { margin-bottom: 0; }
+  .panel ul, .panel ol { margin: 6px 0 10px; padding-left: 22px; }
+  .panel li { margin: 4px 0; }
+
+  .table-wrap {
+    overflow-x: auto; margin: 10px 0 24px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  }
+  table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; }
+  caption {
+    caption-side: top; text-align: left; padding: 12px 14px 8px;
+    color: var(--fg); font-weight: 700; font-size: 15px;
+  }
+  th, td { text-align: left; padding: 8px 14px; border-top: 1px solid var(--border); vertical-align: top; }
+  thead th {
+    border-top: none; background: var(--subtle); color: var(--fg2);
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em;
+  }
+  .tables-intro { color: var(--fg2); max-width: 82ch; margin: 10px 0 4px; }
+  .tables-intro p { margin: 6px 0; }
+
+  @media (max-width: 420px) {
+    body { padding: 10px; }
+    .card { padding: 13px; }
+    .panel { padding: 13px; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+
+  <header class="page">
+    <h1>Folder management — ideas from the models</h1>
+    <p class="sub">Ideas for AI folder management, filtering and organisation of the Writer Scrapbook, from Codex, agy and Airis. Nothing here is built yet: this is a menu of options.</p>
+  </header>
+
+  <div class="summary" aria-label="Summary of ideas">
+    <div class="tile">
+      <div class="who"><span class="name">Codex</span><span class="count">12 ideas</span></div>
+      <p>Build first: <a href="#codex-2">English smart folders #2</a> + <a href="#codex-4">Episodic folders #4</a></p>
+    </div>
+    <div class="tile">
+      <div class="who"><span class="name">agy</span><span class="count">8 ideas</span></div>
+      <p>Build first: <a href="#agy-2">Saved AI Filter = Smart Folder #2</a> + <a href="#agy-1">the Human-Pinned/AI-Fluid rule from #1</a></p>
+    </div>
+    <div class="tile">
+      <div class="who"><span class="name">Airis</span><span class="count">1 pick</span></div>
+      <p>Build first: <a href="#airis-1">Don't fight about folder names at all</a></p>
+    </div>
+  </div>
+
+  <div class="agree">
+    <h2>Where they agree</h2>
+    <p>All three independently landed on the same core: a folder defined by a plain-English yes/no question, stored on the document, run one clip per call against the measured 29/30 yes/no primitive. Manual folders stay human; AI folders are views or queries over the original collection.</p>
+  </div>
+
+  <nav class="jump" aria-label="Jump to">
+    <a href="#codex">Codex</a><span class="dot">·</span>
+    <a href="#agy">agy</a><span class="dot">·</span>
+    <a href="#airis">Airis</a><span class="dot">·</span>
+    <a href="#tables">Tables</a>
+  </nav>
+
+  <!-- ============================== CODEX ============================== -->
+  <section id="codex" aria-labelledby="codex-title">
+    <h2 id="codex-title">Codex</h2>
+    <div class="intro">
+      <p>The interesting distinction is between a scrapbook that organises what you collected and one that remembers what you were doing when you collected it. Scott's working-memory argument makes the second particularly interesting.</p>
+      <p>I'd explore both, keeping the AI operations small enough to run reliably on the existing queue.</p>
+    </div>
+
+    <div class="cards">
+
+      <article class="card" id="codex-1">
+        <h3>1. Suggested folders</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>The sparkle button proposes a filing system based on the material already collected. Nine suggested folders appear with clip counts and example contents. Accept all, rename, merge or dismiss.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Use the existing keyword algorithm to generate candidate clusters. Give the model representative excerpts from each cluster to produce a short, meaningful folder name. Then classify individual clips against the proposed names, allowing an unfiled result.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Early clustering mistakes become permanent-looking categories. A scrapbook containing three overlapping subjects may generate nine plausible but arbitrary distinctions. Folder names can sound considerably more coherent than their contents.</p>
+        </div>
+      </article>
+
+      <article class="card pick" id="codex-2">
+        <span class="badge">Build first</span>
+        <h3>2. Smart folders written in English</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Create a folder by describing what belongs in it.</p>
+          <ul>
+            <li>"Evidence that people lose context when switching applications."</li>
+            <li>"Things I disagree with."</li>
+            <li>"Examples involving physical objects."</li>
+            <li>"Quotes suitable for the opening paragraph."</li>
+          </ul>
+          <p>The folder stays live. New clips are checked automatically.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>One clip, one folder description, one yes/no decision. Cache the result against the clip and folder definition. A clip can belong to several smart folders without duplication.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Subjective instructions depend on information the model doesn't have. It cannot know what Paul disagrees with unless given his position. Broad folders become dumping grounds, and twenty live folders mean twenty potential calls per new clip.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-3">
+        <h3>3. Organise around the document outline</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Scrapbook folders mirror the headings in the document being written. Selecting a heading reveals the material that might help write that section.</p>
+          <p>A document about desktop working memory might produce:</p>
+          <ul>
+            <li>The problem with application switching</li>
+            <li>Lessons from physical desks</li>
+            <li>The clipboard as working memory</li>
+            <li>A proposed interface</li>
+            <li>Objections and limitations</li>
+          </ul>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Extract headings deterministically. Use each heading and a short surrounding passage as a relevance criterion. Test clips individually against likely sections, using keyword matching to reduce the candidate set.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Headings such as "Introduction" and "Discussion" contain little useful information. Outlines change during writing. Material that inspired the document may have no obvious home in its eventual structure.</p>
+        </div>
+      </article>
+
+      <article class="card pick" id="codex-4">
+        <span class="badge">Build first</span>
+        <h3>4. Episodic folders — remember the research session</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Automatically preserve the circumstances in which clips were collected.</p>
+          <blockquote>
+            <p>Tuesday afternoon — researching Scott Jensen's talk<br>
+            14 clips - 4 sources - 38 minutes<br>
+            Collected while writing "The missing desktop metaphor".</p>
+          </blockquote>
+          <p>Open the episode to see clips in collection order, including the document passage being worked on at the time.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Record timestamps, source information, active document heading and a small snapshot of nearby text when a clip is captured. Group sessions deterministically using time gaps and context changes. Have the model suggest a title and short description from representative clips.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>People interleave research threads, leave tabs open overnight and return to an idea days later. Time alone is a poor proxy for intention. Capturing document context also creates privacy and storage considerations.</p>
+        </div>
+        <div class="block note">
+          <h4>Note</h4>
+          <p>This is probably the closest to Scott's episodic-memory argument.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-5">
+        <h3>5. "Why did I save this?"</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Every clip can carry a small, editable explanation of its likely purpose.</p>
+          <blockquote>
+            <p>"Useful analogy for explaining why a conventional clipboard loses context."</p>
+          </blockquote>
+          <p>The explanation sits alongside the original quotation, source and capture date. It can also become a searchable field.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>At capture time, provide the clip, active heading and nearby paragraph. Ask for one short sentence explaining a possible connection. Label it as an AI suggestion. Let the author replace it with their actual reason.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>The model can manufacture a perfectly convincing intention that the author never had. Sometimes the most interesting clips are saved precisely because the author doesn't yet know why they matter.</p>
+        </div>
+        <div class="block note">
+          <h4>Note</h4>
+          <p>The distinction between recorded context and inferred intention must remain visible.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-6">
+        <h3>6. The working pile</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>A temporary folder that follows the cursor. As you move between sections of the document, the scrapbook brings forward potentially useful clips.</p>
+          <p>Writing about provenance brings up source-tracking material. Moving to a paragraph about interface design brings up examples of physical desks and spatial organisation.</p>
+          <p>Nothing gets permanently moved.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>After a pause in writing, extract the active paragraph and heading. Retrieve perhaps ten candidates using local keyword matching. Ask the model whether each candidate would help develop the current passage. Cache results until the passage changes materially.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Constantly changing contents can make a side panel disorienting. Short paragraphs provide weak signals. Queue latency may mean the suggestions arrive after the author has moved on.</p>
+        </div>
+        <div class="block note">
+          <h4>Note</h4>
+          <p>A "Freeze this pile" button would be essential.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-7">
+        <h3>7. Organise by argumentative role</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Instead of grouping clips by subject, group them by what they do for the argument.</p>
+          <ul>
+            <li>Supporting evidence</li>
+            <li>Counterarguments</li>
+            <li>Examples</li>
+            <li>Definitions</li>
+            <li>Quotable passages</li>
+            <li>Questions to investigate</li>
+          </ul>
+          <p>A single subject can appear in every folder.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Give the model a short statement of the document's central argument. Run independent yes/no tests for each relevant role. Allow multiple roles and leave uncertain clips unclassified.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>A quotation can support one claim while undermining another. The author's argument may still be developing. Small models can mistake an emphatic assertion for evidence.</p>
+        </div>
+        <div class="block note">
+          <h4>Note</h4>
+          <p>This would work particularly well for essays, research notes and proposals.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-8">
+        <h3>8. Find more like this</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Select two or three clips and choose Find more like these. The scrapbook assembles a temporary collection that can be saved as a folder.</p>
+          <p>The author teaches the system by example, without having to articulate a category.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Ask the model to describe the shared idea in the selected examples. Show the proposed description for correction. Use it as a yes/no filter against every other clip.</p>
+          <p>Optionally allow a negative example to narrow the definition.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Two clips can share a subject, tone, source, metaphor or rhetorical purpose. The model may choose the wrong similarity. Showing the inferred criterion before running the search makes this recoverable.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-9">
+        <h3>9. Folder summaries with receipts</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Every folder has a regenerable briefing at the top.</p>
+          <blockquote>
+            <p>What these 12 clips suggest</p>
+            <ul>
+              <li>Conventional clipboards retain content but lose the circumstances of collection. [2] [7]</li>
+              <li>Physical desks provide persistent spatial cues. [3] [8] [11]</li>
+              <li>Several proposed alternatives rely on document-specific storage. [4] [6]</li>
+            </ul>
+            <p>An unresolved question</p>
+            <ul>
+              <li>Should working memory belong to a document or to a project? [9] [12]</li>
+            </ul>
+          </blockquote>
+          <p>Clicking a reference reveals the original clip.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Extract one principal claim from each clip independently. Group similar claims locally. Summarise small groups of those claims, carrying their clip identifiers through deterministic code. Use the thinking model for the final synthesis if necessary.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Repeated paraphrasing loses qualifications. Five clips quoting the same article can look like five independent sources. A citation establishes where a summary came from, but doesn't guarantee the summary is faithful.</p>
+        </div>
+        <div class="block note">
+          <h4>Note</h4>
+          <p>Keep source counts visible and make every claim inspectable.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-10">
+        <h3>10. What changed since last time?</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>When reopening a document, the scrapbook offers a short account of where the author left off.</p>
+          <blockquote>
+            <p>You collected eight clips about episodic memory. Three concerned physical workspaces. You were working on "Why the clipboard fails". Two clips remain unfiled.</p>
+          </blockquote>
+          <p>A folder can also show what newly added material contributes to its previous summary.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Store a checkpoint when a writing session ends. Calculate additions, edits and folder changes deterministically. Classify each new clip as repeating, extending or potentially challenging an existing summary point. Generate a short session recap.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>A previous summary can become an anchor that biases interpretation of everything collected subsequently. Detecting genuine contradiction is considerably harder than detecting topical relevance.</p>
+        </div>
+        <div class="block note">
+          <h4>Note</h4>
+          <p>Even a purely factual recap of the previous session would be useful.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-11">
+        <h3>11. The forgotten pile</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>A deliberate home for material that repeatedly falls outside the filing system.</p>
+          <blockquote>
+            <p>Seven clips don't fit your current folders.<br>
+            Four appear to concern the relationship between memory and physical space. Create a folder?</p>
+          </blockquote>
+          <p>It occasionally surfaces ideas that the current document structure has obscured.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Track clips rejected by existing folder filters. Run local clustering over that remainder. Ask the model to name promising clusters and independently check each proposed member.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Some leftovers are genuinely unrelated. A model will readily invent a common theme when asked to find one. Require a minimum number of independently matching clips before suggesting anything.</p>
+        </div>
+      </article>
+
+      <article class="card" id="codex-12">
+        <h3>12. Ask the scrapbook</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>A search box that accepts questions and returns the relevant collection of clips, with an optional short answer.</p>
+          <ul>
+            <li>"Where did I see the comparison with a kitchen table?"</li>
+            <li>"What have I collected that contradicts Scott?"</li>
+            <li>"Which examples could I demonstrate in Writer?"</li>
+            <li>"Have I already researched this?"</li>
+          </ul>
+          <p>Any result can become a permanent smart folder.</p>
+        </div>
+        <div class="block">
+          <h4>How a 1.2B model does it</h4>
+          <p>Turn the question into a selection criterion. Run the proven single-clip yes/no filter, then generate an answer from the selected claims using the same machinery as folder summaries. For questions about dates or sources, use the stored metadata directly.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>A missed clip can be more damaging than an irrelevant result, particularly when answering "Have I already researched this?" The interface should distinguish between finding no matches and establishing that something is absent.</p>
+        </div>
+      </article>
+
+    </div>
+
+    <div class="panel">
+      <h3>The two I'd build first</h3>
+      <h4>1. English smart folders — #2</h4>
+      <p>This takes immediate advantage of your strongest measured result, the 29/30 binary filter. It also supplies the underlying mechanism for outline folders, argumentative roles, find-more-like-this and natural-language search.</p>
+      <p>The particularly appealing interaction is that a search becomes a folder simply by keeping it.</p>
+      <h4>2. Episodic folders — #4</h4>
+      <p>This is the one I'd most want to show Scott.</p>
+      <p>The AI component is relatively modest. The important innovation is that Writer remembers the circumstances surrounding the collection of material. That information has to be captured at the time, because no future model can reliably reconstruct it once lost.</p>
+      <p>Together they give the scrapbook two complementary ways of remembering:</p>
+      <ul>
+        <li>Associative memory — show me everything connected to this idea.</li>
+        <li>Episodic memory — take me back to when I was thinking about it.</li>
+      </ul>
+      <p>And both memories travel with the document.</p>
+      <p>That feels like a much more substantial contribution to the desktop working-memory discussion than an AI button that tidies up a pile of quotations.</p>
+    </div>
+  </section>
+
+  <!-- ============================== AGY ============================== -->
+  <section id="agy" aria-labelledby="agy-title">
+    <h2 id="agy-title">agy</h2>
+    <div class="intro">
+      <p>Here are 8 concrete ideas for AI folder management in the Writer Scrapbook, grounded in the current implementation in apps/write.html (per-document <code>scrapbook</code> array, 1.2B fast model scoring 29/30 on yes/no and 25/30 on single-clip folder choice, failing on batch JSON) and Airis OS's "shared room, visible trail" principle in docs/airis-os-design.md.</p>
+    </div>
+
+    <div class="cards">
+
+      <article class="card pick" id="agy-1">
+        <span class="badge">Build first: its rule</span>
+        <h3>1. Human-Pinned vs. AI-Fluid <span class="subtitle">(The "Unfiled Only" Contract)</span></h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>Right now <code>applySuggestedFolders</code> wipes and overwrites <code>e.folder</code> on every clip whenever you re-run it. Add a <code>folderBy: 'user' | 'ai'</code> flag (or <code>folderLocked: true</code>) on each clip: any folder the user creates, renames, or drags a clip into becomes a hard boundary the AI can never move a clip out of. On subsequent runs, the AI first tries to file new unfiled clips into the user's existing folders (using the 1.2B single-choice prompt with those folder names), and only invents new folders for whatever is left over.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Early catch-all folders ("Misc", "Notes") act as gravity wells for a 1.2B model, causing every new clip to get dumped there and calcifying a bad taxonomy.</p>
+        </div>
+      </article>
+
+      <article class="card pick" id="agy-2">
+        <span class="badge">Build first</span>
+        <h3>2. Saved AI Filter = Smart Folder</h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p><code>runAiFilter</code> already scores 29/30 on per-clip yes/no ("Is this clip about X?"), which is the small model's strongest mode. Let the user promote any AI filter query into a persistent "smart folder" stored on the document as <code>{ name, query, ids }</code> alongside static folders; clips can belong to multiple smart folders at once (solving cross-cutting clips like "hotel room tax earmarked for transit plaza" in the Busy demo), and newly added clips are quietly checked against existing smart-folder queries with one yes/no call each. The user refines a folder by editing its plain-English query rather than dragging 15 clips around.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Call count scales as <code>new_clips x smart_folders</code>, and overlapping folders make it hard to tell which clips you have already "dealt with" unless you also show an Unmatched view.</p>
+        </div>
+      </article>
+
+      <article class="card" id="agy-3">
+        <h3>3. Document-Outline-as-Folders <span class="subtitle">(Write-Driven Filing)</span></h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>The Scrapbook lives on a Write document, yet <code>suggestFolders</code> ignores <code>#editor</code> completely and invents topics in a vacuum. Read the document's <code>h1</code>/<code>h2</code>/<code>h3</code> headings as the live folder list and classify each clip against those headings (plus "Background / Unassigned") using the 1.2B single-choice call. Because the user already manages their outline while writing, folder management disappears into outlining, and clips stay docked to the exact section they support.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Blank-page research before headings exist, or literary/metaphorical headings ("The Turning Point", "Act II") that a 1.2B model cannot match to literal clip text.</p>
+        </div>
+      </article>
+
+      <article class="card" id="agy-4">
+        <h3>4. Inbox Triage Chips <span class="subtitle">(Propose-on-Drop, Never Silent Bulk Move)</span></h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>Instead of a bulk "Suggest folders" button that reshuffles the whole drawer at once, run one 0.1s fast-model call the moment a clip is dropped into the Scrapbook. The clip lands in an Inbox / Unfiled section with an inline suggestion chip (e.g., "-&gt; Transit [yes] [x]") or auto-files with a visible one-click Undo/Move pill. Because the user sees and corrects one decision at a time while the clip is still fresh in working memory, the AI never surprises them with a rearranged workspace.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Bulk-dumping 20 clips at once (or loading the 56-clip Busy demo) creates a wall of nagging chips unless paired with a "Confirm all" action.</p>
+        </div>
+      </article>
+
+      <article class="card" id="agy-5">
+        <h3>5. Two-Layer Separation: Static Folders + Ephemeral AI Lenses</h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>Separate storage from view so the AI never mutates <code>e.folder</code> at all. The user owns the static folders 100%, while AI organisation ("Group by topic", "Group by source type", "Group by pro / con") renders as a temporary lens overlay — just like <code>aiFilter</code> is already in-memory state — with an explicit "Commit to folders" button if the user actually wants to keep it. This eliminates the fear of clicking the AI button and losing your work.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Users forget whether they are looking at a lens or real folders, and closing/reopening the document loses a useful AI layout unless the active lens is cached on the file record.</p>
+        </div>
+      </article>
+
+      <article class="card" id="agy-6">
+        <h3>6. Example-Seeded Folders <span class="subtitle">(Show, Don't Name)</span></h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>Folder titles are lossy for a 1.2B model ("Pushback" or "Corridor" gives it almost nothing to work with). Let the user drag 2-3 clips into a new folder, then have the AI derive a short one-sentence membership rule from those exemplars and test unfiled clips against that rule with yes/no calls. The user teaches the folder's meaning by example rather than trying to guess the magic keyword that makes the classifier behave.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Two or three seed clips often share an accidental surface trait (all URLs, or all mentioning "board"), causing a small model to infer the wrong rule and sweep in unrelated clips.</p>
+        </div>
+      </article>
+
+      <article class="card" id="agy-7">
+        <h3>7. Diff-and-Approve Staging Drawer</h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>Lean directly into Airis OS's shared-room model: when the user clicks "Suggest folders", don't touch <code>scrap</code> yet. Show a compact proposal ("Create 5 folders, file 41 clips, leave 15 unfiled") where each proposed folder can be unchecked, renamed inline, or expanded to reject a stray clip before clicking Apply — recorded as a single Undo step. The user stays the editor-in-chief and the AI is a proposer.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Reviewing 56 individual clip moves is more work than filing them manually; if the UI doesn't stay collapsed to folder-level approve/reject with only low-confidence outliers flagged, users will rubber-stamp it or stop clicking it.</p>
+        </div>
+      </article>
+
+      <article class="card" id="agy-8">
+        <h3>8. Working-Memory Lifecycle Folders <span class="subtitle">(Unused / Cited / Relevant-Now)</span></h3>
+        <div class="block">
+          <h4>What it is and how</h4>
+          <p>In a Writer scrapbook, topical folders are often the wrong axis — writers mostly need to know what they haven't used yet and what fits the paragraph they are currently typing. Automatically detect clips already inserted into <code>#editor</code> (Write already inserts <code>blockquote.clip</code> with <code>cite</code>, or can stamp a <code>data-clip-id</code>) to split the Scrapbook into "Unused" and "In draft", and focus the AI only on the shrinking "Unused" pile — either clustering it or bubbling up the 3-5 unused clips relevant to the current paragraph at the caret.</p>
+        </div>
+        <div class="block breaks">
+          <h4>What breaks it</h4>
+          <p>Writers who paraphrase a clip instead of inserting it verbatim leave it stuck in "Unused", so the lifecycle state drifts unless you add a manual "Mark used" toggle or a periodic paraphrase check.</p>
+        </div>
+      </article>
+
+    </div>
+
+    <div class="panel">
+      <h3>What I would build first — and why</h3>
+      <p>Build #2 (Saved AI Filter = Smart Folder), paired with one strict rule from #1: manual folders are static (<code>e.folder</code>) and the AI is never allowed to touch them; AI folders are saved queries (<code>smartFolders: [{ id, name, query, ids }]</code>).</p>
+      <p>Three reasons this is the right first bet for both jaxah.com and Scott's clipboard-file problem:</p>
+      <ol>
+        <li>It plays to the small model's actual strength. Your own measurements in apps/write.html (lines 2040-2044) show the 1.2B model hits 29/30 on yes/no filtering versus 25/30 on forced-choice topic picking and 2/56 on batch JSON. Smart folders are literally built on that 29/30 primitive.</li>
+        <li>Human and AI never fight because they never write to the same field. Static folders are 100% human territory; smart folders are 100% AI-maintained views. Re-running AI or adding clips can never overwrite a human filing decision.</li>
+        <li>It fits how working memory actually behaves across close/reopen. Research clips are messy and multi-faceted — a clip about hotel room taxes funding a transit plaza belongs under both "Hotels" and "Transit" and "Funding". A single rigid folder tree forces a false choice and makes users dread organising; saved yes/no queries survive close/reopen on the file record, handle overlap natively, and let the user steer the AI in plain English ("only clips with numbers or survey stats") whenever a folder gets noisy.</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ============================== AIRIS ============================== -->
+  <section id="airis" aria-labelledby="airis-title">
+    <h2 id="airis-title">Airis</h2>
+    <div class="cards">
+      <article class="card pick" id="airis-1">
+        <span class="badge">Build first</span>
+        <h3>1. Airis's pick</h3>
+        <div class="block">
+          <h4>What it is</h4>
+          <p>Don't fight about folder names at all. The scrapbook's real problem is not naming folders, it is that a research pile is never read from again. Keep the AI out of folder naming (a 1.2B model is poor at inventing taxonomies, 29/30 at yes/no), and instead use it as a relevance scorer against the paragraph being written — the clips you are actually working on surface first, the rest sit in an Unused pile the AI quietly re-ranks as the draft moves. Folders stay where Paul and Scott put them; the AI's only job is 'does this clip bear on what is being written now — yes/no'. Provenance rides with each clip so anything lifted back carries the page it came from.</p>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============================== TABLES ============================== -->
+  <section id="tables" aria-labelledby="tables-title">
+    <h2 id="tables-title">Tables</h2>
+
+    <div class="table-wrap">
+      <table>
+        <caption>Codex — How they compare</caption>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Idea</th>
+            <th>Primary value</th>
+            <th>Small-model fit</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td>Suggested folders</td><td>Organise a collection</td><td>Good</td></tr>
+          <tr><td>2</td><td>English smart folders</td><td>Maintain a collection</td><td>Excellent</td></tr>
+          <tr><td>3</td><td>Document outline</td><td>Turn research into writing</td><td>Good</td></tr>
+          <tr><td>4</td><td>Episodic folders</td><td>Recover working context</td><td>Excellent</td></tr>
+          <tr><td>5</td><td>Why did I save this?</td><td>Recover intention</td><td>Mixed</td></tr>
+          <tr><td>6</td><td>Working pile</td><td>Recall relevant material</td><td>Good</td></tr>
+          <tr><td>7</td><td>Argumentative role</td><td>Develop an argument</td><td>Good</td></tr>
+          <tr><td>8</td><td>Find more like this</td><td>Discover associations</td><td>Good</td></tr>
+          <tr><td>9</td><td>Summaries with receipts</td><td>Understand a collection</td><td>Good, with verification</td></tr>
+          <tr><td>10</td><td>What changed?</td><td>Resume interrupted work</td><td>Good</td></tr>
+          <tr><td>11</td><td>Forgotten pile</td><td>Rediscover neglected ideas</td><td>Good</td></tr>
+          <tr><td>12</td><td>Ask the scrapbook</td><td>Retrieve remembered material</td><td>Good</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="tables-intro">
+      <p>Let the model make small, reversible judgements. Let the application manage memory.</p>
+      <p>Your test results give a fairly strong indication of where the boundary should sit.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <caption>Codex — A principle I'd apply throughout</caption>
+        <thead>
+          <tr>
+            <th>Operation</th>
+            <th>Responsibility</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Preserve original clips and provenance</td><td>Application</td></tr>
+          <tr><td>Remember collection order and document context</td><td>Application</td></tr>
+          <tr><td>Decide whether one clip matches one criterion</td><td>1.2B model</td></tr>
+          <tr><td>Suggest a descriptive folder name</td><td>1.2B model</td></tr>
+          <tr><td>Extract a claim from one clip</td><td>1.2B model</td></tr>
+          <tr><td>Maintain folder membership and references</td><td>Application</td></tr>
+          <tr><td>Synthesise several competing claims</td><td>Thinking model</td></tr>
+          <tr><td>Decide what the author actually intended</td><td>Author</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>I'd also make AI folders views over the original collection. A clip can appear in several places, deleting a suggested folder loses nothing, and the original chronological scrapbook always remains available.</p>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  if (window.parent === window) return;
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent || !event.data || event.data.airis !== 1) return;
+    if (event.data.event === 'theme') {
+      var t = event.data.theme;
+      if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+    }
+  });
+})();
+</script>
+</body>
+</html>

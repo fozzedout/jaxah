@@ -80,6 +80,24 @@ for (const e of M.apps) {
   ok(/<table\b[^>]*class=["'][^"']*\bdoc-table\b[^"']*["']/.test(example), 'apps/example.html embeds a doc-table');
   ok(!!exampleEntry && Array.isArray(exampleEntry.capabilities) && exampleEntry.capabilities.includes('files') && exampleEntry.capabilities.includes('actions'), 'manifest example entry has capabilities files and actions');
 }
+// ── ideas app: static folder-management canvass (offline). 12 Codex + 8 agy + 1 Airis cards, both Codex tables,
+// build-first picks marked, every card shows its "What breaks it", no script beyond theme, no network.
+{
+  const ideas = exists('apps/ideas.html') ? read('apps/ideas.html') : '';
+  const ideasEntry = M.apps.find((a) => a.id === 'ideas');
+  ok(!!ideasEntry && ideasEntry.url === 'apps/ideas.html' && ideasEntry.preinstalled === true, 'manifest ideas entry is preinstalled at apps/ideas.html (reachable at #app/ideas)');
+  ok(!!ideasEntry && !(ideasEntry.capabilities || []).length, 'manifest ideas entry asks for no capabilities');
+  const cardIds = (m) => new Set((ideas.match(new RegExp('\\bid=["\']' + m + '-(\\d+)["\']', 'g')) || []));
+  ok(cardIds('codex').size === 12, `apps/ideas.html has 12 Codex cards (${cardIds('codex').size})`);
+  ok(cardIds('agy').size === 8, `apps/ideas.html has 8 agy cards (${cardIds('agy').size})`);
+  ok(cardIds('airis').size === 1, `apps/ideas.html has 1 Airis card (${cardIds('airis').size})`);
+  ok((ideas.match(/<table\b/g) || []).length >= 2 && (ideas.match(/<thead\b/g) || []).length >= 2, 'apps/ideas.html renders the two Codex tables as tables');
+  ok((ideas.match(/What breaks it/g) || []).length >= 20, 'apps/ideas.html shows "What breaks it" on every Codex and agy card');
+  ok(/\bBuild first\b/.test(ideas), 'apps/ideas.html marks the build-first picks');
+  ok(ideas.includes('29/30 at yes/no') && ideas.includes('Provenance rides with each clip'), "apps/ideas.html carries Airis's pick verbatim");
+  ok(!/\bfetch\s*\(|XMLHttpRequest|postMessage\s*\(/.test(ideas), 'apps/ideas.html is static (no fetch, no bridge calls)');
+  ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(ideas), 'apps/ideas.html has no emoji');
+}
 const session = M.apps.find((a) => a.id === 'session');
 ok(session && Array.isArray(session.settings?.presets) && session.settings.presets.length >= 2, 'session has data presets');
 for (const p of session?.settings?.presets || []) {
