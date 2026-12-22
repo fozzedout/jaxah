@@ -513,24 +513,38 @@ async function s3() {
 }
 
 async function s4() {
-  const label = 'S4 Write and Notepad retarget';
+  const label = 'S4 Write keeps the dock until another document Show';
   await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
     await bootPage(page);
     await putStore(page, savedStore(Date.now()));
     const w = await openApp(page, 'write');
     await waitWriteLoaded(w.frame, '/Documents/a.wri', label + ' write ready');
     await waitToggle(page, 'write', false, label + ' write show', 'a.wri');
-    await clickToggle(page, 'write', label);
+    await clickToggle(page, 'write', label + ' write show click');
     await waitToggle(page, 'write', true, label + ' write hide', 'a.wri');
-    await waitDockShown(page, 'write', label);
+    await waitDockShown(page, 'write', label + ' write dock');
 
+    // Opening Notepad takes focus but never takes the dock away from Write.
     const n = await openApp(page, 'notepad');
     await waitForFrame(n.frame, () => !!document.getElementById('editor') && !!document.getElementById('pathLabel'), null, label + ' notepad ready');
-    await waitToggle(page, 'notepad', true, label + ' notepad auto-hosted hide', 'this new document');
-    await waitDockShown(page, 'notepad', label);
-    let g = await dockState(page, 'notepad');
-    assertDockGeometry(g, label + ' notepad docked');
-    await waitToggle(page, 'write', false, label + ' write shows Show after retarget', 'a.wri');
+    await waitToggle(page, 'notepad', false, label + ' notepad shows Show', 'this new document');
+    await waitToggle(page, 'write', true, label + ' write still Hide', 'a.wri');
+    await waitDockShown(page, 'write', label + ' dock stays on write after opening notepad');
+    let g = await dockState(page, 'write');
+    assertDockGeometry(g, label + ' after opening notepad');
+    ok(g.dockHost === 'write', label + ': opening Notepad keeps data-dock-host on write (got ' + g.dockHost + ')');
+
+    // Opening Paint does not move or hide the dock behind Write either.
+    await openApp(page, 'paint');
+    await waitForPage(page, () => {
+      const p = document.querySelector('.window[data-app-id="paint"]');
+      return !!(p && p.classList.contains('focused'));
+    }, null, label + ' paint focused');
+    await waitDockShown(page, 'write', label + ' dock stays on write after opening paint');
+    await waitToggle(page, 'write', true, label + ' write still Hide after paint', 'a.wri');
+    await waitToggle(page, 'notepad', false, label + ' notepad still Show after paint', 'this new document');
+    await page.evaluate(() => window.airis.do('close', { id: 'paint' }));
+    await waitForPage(page, () => !document.querySelector('.window[data-app-id="paint"]'), null, label + ' paint closed');
 
     // Arrange the two full-flat windows so each head is reachable: narrow
     // Notepad and move it right, then narrow Write at the left.
@@ -540,7 +554,7 @@ async function s4() {
     });
     await settle(page, '.window[data-app-id="notepad"]');
 
-    // Focus Write by clicking the exposed part of its head: the dock retargets back to Write.
+    // Focus Write by clicking the exposed part of its head: the dock stays on Write.
     const whead = page.locator('.window[data-app-id="write"] > .slope-head');
     const wb = await whead.boundingBox();
     const nrect = await page.evaluate(() => {
@@ -549,27 +563,57 @@ async function s4() {
     });
     if (!wb) throw new Error('no write head box');
     await page.mouse.click(Math.min(wb.x + 70, nrect.left - 30), wb.y + wb.height / 2);
-    await waitDockShown(page, 'write', label + ' retarget to write');
+    await waitDockShown(page, 'write', label + ' dock stays on write after focusing write');
     await waitToggle(page, 'write', true, label + ' write hide after focus', 'a.wri');
     await waitToggle(page, 'notepad', false, label + ' notepad unfocused shows Show', 'this new document');
     await assertHeadFits(page, 'notepad', label + ' notepad narrow toggle show');
     g = await dockState(page, 'write');
-    ok(g.dockHost === 'write', label + ': focusing Write retargets data-dock-host to write');
+    ok(g.dockHost === 'write', label + ': focusing Write keeps data-dock-host on write');
     await page.evaluate(async () => {
       await window.airis.do('resize', { id: 'write', edge: 'e', dx: -280, dy: 0 });
     });
     await settle(page, '.window[data-app-id="write"], .window[data-app-id="notepad"]');
 
-    // Press Show on the unfocused Notepad: focus-on-pointerdown must not turn
-    // the click into Hide (it must end shown on Notepad).
-    await clickToggle(page, 'notepad', label + ' unfocused notepad show');
-    await waitToggle(page, 'notepad', true, label + ' notepad hide after unfocused Show', 'this new document');
-    await assertHeadFits(page, 'notepad', label + ' notepad narrow toggle hide');
-    await waitDockShown(page, 'notepad', label + ' notepad shown after unfocused Show');
+    // Only the explicit Show on another document moves the dock: click Notepad's Show.
+    await clickToggle(page, 'notepad', label + ' notepad show');
+    await waitToggle(page, 'notepad', true, label + ' notepad hide after Show', 'this new document');
+    await waitToggle(page, 'write', false, label + ' write shows Show after explicit move', 'a.wri');
+    await waitDockShown(page, 'notepad', label + ' dock moved to notepad');
     g = await dockState(page, 'notepad');
-    assertDockGeometry(g, label + ' notepad after unfocused Show');
+    assertDockGeometry(g, label + ' notepad after Show');
     ok(g.dockHost === 'notepad' && g.dockContentVisible,
-      label + ': unfocused Show leaves the dock shown on Notepad (got ' + JSON.stringify({ host: g.dockHost, visible: g.dockContentVisible }) + ')');
+      label + ': clicking Notepad Show moves the dock to Notepad (got ' + JSON.stringify({ host: g.dockHost, visible: g.dockContentVisible }) + ')');
+    await assertHeadFits(page, 'notepad', label + ' notepad narrow toggle hide');
+
+    // The explicit action moves it back, and Write's button reads Hide again.
+    await page.evaluate(() => window.airis.do('scrapbook', { id: 'write', open: true }));
+    await waitDockShown(page, 'write', label + ' dock moved back to write');
+    await waitToggle(page, 'write', true, label + ' write hide after move back', 'a.wri');
+    await waitToggle(page, 'notepad', false, label + ' notepad shows Show after move back', 'this new document');
+    g = await dockState(page, 'write');
+    ok(g.dockHost === 'write', label + ': explicit scrapbook action moves the dock back to Write');
+    assertDockGeometry(g, label + ' write after move back');
+
+    // Focusing Notepad again still does not steal the dock from Write.
+    const npt = await page.evaluate(() => {
+      const w = document.querySelector('.window[data-app-id="notepad"]');
+      const head = w && w.querySelector(':scope > .slope-head');
+      if (!head) return null;
+      const r = head.getBoundingClientRect();
+      for (let x = r.left + 6; x < r.right - 6; x += 4) {
+        for (let y = r.top + 4; y < r.bottom - 4; y += 6) {
+          const el = document.elementFromPoint(x, y);
+          if (!el || !head.contains(el) || el.closest('button, a')) continue;
+          return { x, y };
+        }
+      }
+      return null;
+    });
+    if (!npt) throw new Error('no non-button point on the notepad head');
+    await page.mouse.click(npt.x, npt.y);
+    await waitDockShown(page, 'write', label + ' dock stays on write after refocusing notepad');
+    g = await dockState(page, 'write');
+    ok(g.dockHost === 'write', label + ': focusing Notepad does not retarget the dock');
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 's4-write-notepad-dock.png') });
   });
 }
@@ -590,12 +634,12 @@ async function s5() {
 
     const clipText = 'Shared record clip for a.wri';
     await scrap.locator('#scrapAdd').click();
-    await scrap.locator('#overlay:not([hidden]) textarea').fill(clipText);
-    await scrap.locator('#overlay:not([hidden]) .actions button.primary').click();
+    await scrap.locator('#scrapComposer:not([hidden]) #scrapAddText').fill(clipText);
+    await scrap.locator('#scrapComposerAdd').click();
     await waitForFrame(scrap, () => {
-      const o = document.getElementById('overlay');
-      return !!o && o.hidden;
-    }, null, label + ' add clip dialog closed');
+      const c = document.getElementById('scrapComposer');
+      return !!c && c.hidden;
+    }, null, label + ' add clip composer closed');
     await waitForPage(page, (text) => {
       try {
         const store = JSON.parse(localStorage.getItem('airis.files.v1'));
@@ -650,14 +694,33 @@ async function s6() {
     const note = await scrap.evaluate(() => {
       const n = document.getElementById('unsavedNote');
       const b = document.querySelector('.scrap-body');
+      const br = b ? b.getBoundingClientRect() : { width: 0, height: 0 };
+      const add = document.getElementById('scrapAdd');
+      const ar = add ? add.getBoundingClientRect() : { width: 0, height: 0 };
+      const acs = add ? getComputedStyle(add) : null;
+      const bcs = b ? getComputedStyle(b) : null;
       return {
         text: n ? n.textContent : '',
         unsaved: document.documentElement.classList.contains('unsaved'),
-        bodyDisplay: b ? getComputedStyle(b).display : null
+        bodyDisplay: bcs ? bcs.display : null,
+        bodyShown: !!b && bcs.display !== 'none' && bcs.visibility !== 'hidden' && br.width > 0 && br.height > 0,
+        addShown: !!add && acs.display !== 'none' && acs.visibility !== 'hidden' && ar.width > 0 && ar.height > 0
       };
     });
-    ok(note.unsaved && note.text.indexOf('Save this document') !== -1, label + ': docked blank document shows #unsavedNote');
-    ok(note.bodyDisplay === 'none', label + ': .scrap-body is hidden while unsaved (got ' + note.bodyDisplay + ')');
+    ok(note.unsaved && note.text.indexOf('These clips are saved with the document when you save it.') !== -1,
+      label + ': docked blank document shows #unsavedNote (' + JSON.stringify(note.text) + ')');
+    ok(note.bodyShown && note.addShown,
+      label + ': .scrap-body and #scrapAdd are shown while unsaved (body ' + note.bodyDisplay + ', add ' + note.addShown + ')');
+
+    const unsavedClip = 'Clip added before Save As';
+    await scrap.locator('#scrapAdd').click();
+    await scrap.locator('#scrapComposer:not([hidden]) #scrapAddText').fill(unsavedClip);
+    await scrap.locator('#scrapComposerAdd').click();
+    await waitForFrame(scrap, (text) => {
+      const c = document.getElementById('scrapComposer');
+      const list = document.getElementById('scrapList');
+      return !!c && c.hidden && !!list && list.textContent.indexOf(text) !== -1;
+    }, unsavedClip, label + ' unsaved clip added');
 
     await frame.locator('#saveAsBtn').click();
     await waitForFrame(frame, () => {
@@ -673,6 +736,22 @@ async function s6() {
         return !!(store && store.files && store.files['/Documents/new.wri']);
       } catch (e) { return false; }
     }, null, label + ' new.wri stored');
+    await waitForPage(page, (text) => {
+      try {
+        const store = JSON.parse(localStorage.getItem('airis.files.v1'));
+        const f = store && store.files && store.files['/Documents/new.wri'];
+        return !!(f && Array.isArray(f.scrapbook) && f.scrapbook.some((c) => c && c.text === text));
+      } catch (e) { return false; }
+    }, unsavedClip, label + ' unsaved clip stored in new.wri');
+    const savedClips = await page.evaluate(() => {
+      try {
+        const store = JSON.parse(localStorage.getItem('airis.files.v1'));
+        const f = store && store.files && store.files['/Documents/new.wri'];
+        return f && Array.isArray(f.scrapbook) ? f.scrapbook.map((c) => c && c.text) : [];
+      } catch (e) { return []; }
+    });
+    ok(savedClips.indexOf(unsavedClip) !== -1,
+      label + ': unsaved clip is in new.wri.scrapbook after Save As (' + JSON.stringify(savedClips) + ')');
     await waitForFrame(scrap, () => {
       const n = document.getElementById('unsavedNote');
       const r = n ? n.getBoundingClientRect() : { width: 0, height: 0 };
@@ -1030,6 +1109,80 @@ async function s13() {
   });
 }
 
+async function s14() {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
+    const label = `S14 ${viewport.width}x${viewport.height} split stays and dock never hides when another app opens`;
+    await scenario(label, viewport, {}, async (page) => {
+      await bootPage(page);
+      await putStore(page, savedStore(Date.now()));
+      const opened = await openApp(page, 'write');
+      await waitWriteLoaded(opened.frame, '/Documents/a.wri', label + ' write ready');
+      await waitToggle(page, 'write', false, label + ' show', 'a.wri');
+      await clickToggle(page, 'write', label + ' show click');
+      await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+      await waitDockShown(page, 'write', label + ' dock');
+      const scrap = await scrapFrame(page);
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+      // Ask for the split workspace from the docked Scrapbook frame.
+      await scrap.evaluate(() => {
+        window.parent.postMessage({ airis: 1, id: 'check-split', op: 'window.workspace', args: { open: true } }, '*');
+      });
+      await waitForPage(page, () => {
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        return !!d && d.getBoundingClientRect().width > 450;
+      }, null, label + ' split workspace');
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+      await page.evaluate(() => {
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        window.__dockBad = [];
+        const check = () => {
+          if (!d || !d.isConnected) return;
+          if (d.classList.contains('dock-hidden')) window.__dockBad.push('dock-hidden');
+          if (d.classList.contains('dock-tucked')) window.__dockBad.push('dock-tucked');
+          if (d.style.visibility === 'hidden' || getComputedStyle(d).visibility === 'hidden') window.__dockBad.push('visibility-hidden');
+        };
+        new MutationObserver(check).observe(d, { attributes: true, attributeFilter: ['class', 'style'] });
+        check();
+      });
+      await openApp(page, 'calculator');
+      await waitForPage(page, () => {
+        const c = document.querySelector('.window[data-app-id="calculator"]');
+        return !!(c && c.classList.contains('focused'));
+      }, null, label + ' calculator focused');
+      await waitDockShown(page, 'write', label + ' dock still shown with calculator focused');
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"], .window[data-app-id="calculator"]');
+      const state = await page.evaluate(() => {
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        const h = document.querySelector('.window[data-app-id="write"]');
+        const c = document.querySelector('.window[data-app-id="calculator"]');
+        const z = (el) => parseFloat(getComputedStyle(el).zIndex) || 0;
+        const r = d.getBoundingClientRect();
+        return {
+          bad: window.__dockBad || [],
+          dockHost: d.getAttribute('data-dock-host'),
+          dockVisible: getComputedStyle(d).visibility !== 'hidden' && r.width > 0,
+          dockWidth: r.width,
+          hostZ: z(h), calcZ: z(c)
+        };
+      });
+      ok(state.bad.length === 0, label + ': dock never got dock-hidden/dock-tucked/visibility hidden (' + JSON.stringify(state.bad) + ')');
+      ok(state.dockHost === 'write' && state.dockVisible, label + ': dock stayed on Write and visible');
+      ok(state.dockWidth > 450, label + ': split workspace stayed open (width ' + state.dockWidth + ')');
+      ok(state.calcZ > state.hostZ, label + ': newly opened app is above the split host (' + state.calcZ + ' > ' + state.hostZ + ')');
+      await page.evaluate(() => window.airis.do('focus', { id: 'write' }));
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"], .window[data-app-id="calculator"]');
+      const state2 = await page.evaluate(() => {
+        const h = document.querySelector('.window[data-app-id="write"]');
+        const c = document.querySelector('.window[data-app-id="calculator"]');
+        const z = (el) => parseFloat(getComputedStyle(el).zIndex) || 0;
+        return { hostZ: z(h), calcZ: z(c), bad: window.__dockBad || [] };
+      });
+      ok(state2.bad.length === 0, label + ': dock never hid during the focus change (' + JSON.stringify(state2.bad) + ')');
+      ok(state2.hostZ > state2.calcZ, label + ': focusing the split host raises it above the other app (' + state2.hostZ + ' > ' + state2.calcZ + ')');
+    });
+  }
+}
+
 let browser;
 try {
   browser = await playwright.default.chromium.launch();
@@ -1042,7 +1195,7 @@ try {
   ]) {
     for (const kind of ['saved', 'blank']) tasks.push(() => s1(viewport, kind));
   }
-  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13);
+  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14);
   let next = 0;
   async function worker() {
     for (;;) {

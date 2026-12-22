@@ -14,6 +14,7 @@
   has navigated away. The CSP above stays in force for the written document; 'unsafe-inline'
   is safe here only because the origin is opaque.
 -->
+<script src="/lib/drag-carry.js" data-airis-manual></script>
 <script>
 (function () {
   'use strict';
@@ -43,6 +44,13 @@
         parentWin.postMessage({ airisRun: 'pong', token: token, seq: ev.data.seq }, shell);
       }
     }, { capture: true });
+    // Shell-carried drags for every code app: listeners bound after document.open,
+    // before the code is written. A missing script must never stop the app running.
+    try {
+      if (window.AirisCarry && typeof window.AirisCarry.install === 'function') {
+        window.AirisCarry.install(parentWin, shell);
+      }
+    } catch (e) {}
     document.write(code);
     document.close();
   });

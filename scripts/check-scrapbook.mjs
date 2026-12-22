@@ -321,6 +321,14 @@ async function hotelsScenario({ open, ok }) {
   await poll(async () => /Hotels/.test(await scrap.locator('#scrapList').textContent()));
   await page.waitForTimeout(400);
   await shot(page, 'f-hotels');
+  ok(await scrap.locator('#scrapAdd').isVisible() && await scrap.locator('#scrapClipSel').isVisible(),
+    'default view shows Add row');
+  ok(await scrap.locator('#scrapMoreBtn').isVisible(), 'default view shows Search / Organise toggle');
+  ok(!(await scrap.locator('#scrapMore').isVisible()), 'organise panel is closed by default');
+  ok((await scrap.locator('#scrapMoreBtn').getAttribute('aria-expanded')) === 'false', 'toggle aria-expanded false');
+  ok(!(await scrap.locator('#scrapSuggest').isVisible()) && !(await scrap.locator('#scrapMapThese').isVisible()) &&
+    !(await scrap.locator('#scrapAsk').isVisible()) && !(await scrap.locator('#scrapSummarise').isVisible()),
+    'organise controls hidden in default view');
 
   const folderHead = scrap.locator('.folder-head').filter({ hasText: 'Hotels' }).first();
   const visibleItems = async () => scrap.evaluate(() =>
@@ -342,6 +350,8 @@ async function hotelsScenario({ open, ok }) {
     await scrap.locator('#scrapList .clip-folder').filter({ hasText: 'Hotels' })
       .locator('input[type=checkbox]').nth(i).check({ force: true });
   }
+  await scrap.locator('#scrapMoreBtn').click();
+  ok(await scrap.locator('#scrapMore').isVisible(), 'organise panel opens');
   await scrap.getByRole('button', { name: /^Map these/ }).last().click();
   const artifact = await poll(async () =>
     (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.kind === 'artifact'));
@@ -383,6 +393,7 @@ async function aiScenario({ open, ok }) {
   const page = await open({ 'airis.files.v1': makeStore(clips) }, { hash: '#app/write' });
   const scrap = await frame(page, 'scrapbook');
   await poll(async () => /Hotel/.test(await scrap.locator('#scrapList').textContent()));
+  await scrap.locator('#scrapMoreBtn').click();
   await scrap.locator('#scrapSuggest').click();
   const folders = await poll(async () => {
     const x = (await storeState(page)).files['/Documents/a.wri'].smartFolders;
@@ -529,8 +540,15 @@ async function unsavedScenario({ open, ok }) {
   await poll(() => toggle(page, 'write').isVisible());
   await toggle(page, 'write').click();
   const scrap = await frame(page, 'scrapbook');
-  ok(await poll(async () => /Save this document/.test(await scrap.evaluate(() => document.body.innerText))),
-    'unsaved doc says save first');
+  ok(await poll(async () => /These clips are saved with the document when you save it\./.test(await scrap.locator('#unsavedNote').textContent())),
+    'unsaved doc shows the draft note');
+  ok(await scrap.locator('#unsavedNote').isVisible(), 'draft note visible');
+  await scrap.locator('#scrapAdd').click();
+  await scrap.locator('#scrapAddText').fill('Ferry times are on the wall');
+  await scrap.locator('#scrapAddName').fill('Ferry');
+  await scrap.locator('#scrapComposerAdd').click();
+  ok(await poll(async () => /Ferry/.test(await scrap.locator('#scrapList').textContent())),
+    'clip added before Save As');
   await write.locator('#editor').click();
   await page.keyboard.type('Ferry times are on the wall');
   await write.locator('#saveAsBtn').click();
@@ -538,8 +556,15 @@ async function unsavedScenario({ open, ok }) {
   await write.locator('#dlgActions .primary').click();
   ok(await poll(async () => /new\.wri/.test(await scrap.locator('#docRoot').textContent())),
     'after Save As the same Scrapbook binds to the file');
+  ok(await poll(async () => {
+    const f = (await storeState(page)).files['/Documents/new.wri'];
+    return f && Array.isArray(f.scrapbook) && f.scrapbook.some((c) => /Ferry times/.test(c.text) && c.label === 'Ferry');
+  }), 'clip added before Save As is in the file after');
+  ok(await poll(async () => /Ferry/.test(await scrap.locator('#scrapList').textContent())),
+    'merged draft clip shown after Save As');
   const dock = await box(page, 'scrapbook');
   ok(dock && !dock.tucked, 'still docked');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
 }
 
 async function sharedScenario({ open, ok }) {
@@ -557,13 +582,234 @@ async function sharedScenario({ open, ok }) {
     localStorage.setItem('airis.files.v1', JSON.stringify(s));
     location.hash = '#app/write';
   });
-  await frame(page, 'write');
+  const write = await frame(page, 'write');
+  ok(await poll(() => toggle(page, 'write').isVisible()), 'Write opened with the same file');
+  await page.waitForTimeout(700);
+  ok(await poll(async () => page.evaluate(() =>
+    document.querySelector('.window[data-app-id=scrapbook]')?.dataset.dockHost === 'notepad')),
+    'dock STAYS with Notepad when Write opens the same file');
+  await toggle(page, 'write').click();
   ok(await poll(async () => page.evaluate(() =>
     document.querySelector('.window[data-app-id=scrapbook]')?.dataset.dockHost === 'write')),
-    'dock moves to Write for the same file');
+    'dock moves to Write when its Scrapbook toggle is clicked');
   scrap = await frame(page, 'scrapbook');
   ok(await poll(async () => /Shared clip/.test(await scrap.locator('#scrapList').textContent())),
     'Write shows the SAME Scrapbook');
+  ok(await poll(async () => /n\.txt/.test(await scrap.locator('#docRoot').textContent())), 'Write dock shows n.txt');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function addScenario({ open, ok }) {
+  const page = await open({ 'airis.files.v1': makeStore([], 'write', '/Documents/a.wri') }, { hash: '#app/write' });
+  const write = await frame(page, 'write');
+  await poll(() => toggle(page, 'write').isVisible());
+  await toggle(page, 'write').click();
+  const scrap = await frame(page, 'scrapbook');
+  ok(await poll(() => scrap.locator('#scrapAdd').isVisible()), 'Add row visible');
+  ok(await scrap.locator('#scrapClipSel').isVisible(), 'Clip selection visible');
+  ok(await scrap.locator('#scrapMoreBtn').isVisible(), 'Search / Organise toggle visible');
+  ok(!(await scrap.locator('#scrapMore').isVisible()), 'organise panel closed by default');
+  ok((await scrap.locator('#scrapMoreBtn').getAttribute('aria-expanded')) === 'false', 'aria-expanded false');
+  ok(!(await scrap.locator('#scrapSuggest').isVisible()) && !(await scrap.locator('#scrapMapThese').isVisible()) &&
+    !(await scrap.locator('#scrapAsk').isVisible()) && !(await scrap.locator('#scrapSummarise').isVisible()),
+    'default view hides organise controls');
+  ok(!(await scrap.locator('.bottom-status').isVisible()), 'status hidden when empty');
+  ok(/Drag text here, or click Add\./.test(await scrap.locator('#scrapList').textContent()), 'empty drop zone');
+  const geom = await scrap.evaluate(() => {
+    const a = document.querySelector('#addRow').getBoundingClientRect();
+    const l = document.querySelector('#scrapList').getBoundingClientRect();
+    return { ab: a.bottom, lt: l.top };
+  });
+  ok(geom.ab <= geom.lt + 1, 'Add row sits above the list ' + JSON.stringify(geom));
+  await shot(page, 'add-empty');
+
+  await scrap.locator('#scrapAdd').click();
+  ok(await poll(() => scrap.locator('#scrapAddText').evaluate((el) => document.activeElement === el)), 'composer focused');
+  await shot(page, 'add-composer');
+  await scrap.locator('#scrapAddText').fill('Alpha note about ferries');
+  await scrap.locator('#scrapComposerAdd').click();
+  ok(await poll(async () => /Alpha note about ferries/.test(await scrap.locator('#scrapList').textContent())), 'clip added via composer');
+  ok(await scrap.locator('#scrapComposer').isHidden(), 'composer closes after adding');
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    return s.files['/Documents/a.wri'].scrapbook.some((c) => c.label === 'Alpha note about ferries');
+  }), 'composer clip persisted');
+
+  await scrap.locator('#scrapAdd').click();
+  await scrap.locator('#scrapAddText').fill('Scratch text');
+  await scrap.locator('#scrapAddText').press('Escape');
+  ok(await scrap.locator('#scrapComposer').isHidden() && !/Scratch text/.test(await scrap.locator('#scrapList').textContent()),
+    'Cancel (Esc) closes composer without adding');
+
+  await scrap.locator('#scrapAdd').click();
+  await scrap.locator('#scrapAddText').fill('Beta note about trains');
+  await scrap.locator('#scrapAddText').press('Control+Enter');
+  ok(await poll(async () => /Beta note about trains/.test(await scrap.locator('#scrapList').textContent())),
+    'Ctrl+Enter adds a clip');
+  ok(await scrap.locator('#scrapComposer').isHidden(), 'composer closes after Ctrl+Enter');
+
+  await scrap.locator('#scrapAdd').click();
+  await scrap.locator('#scrapComposerFile').click();
+  ok(await poll(async () => (await scrap.locator('#scrapFileList .file-pick-row').count()) >= 2), 'From file lists store files');
+  await scrap.locator('#scrapFileFilter').fill('costs');
+  ok(await poll(async () => (await scrap.locator('#scrapFileList .file-pick-row').count()) === 1), 'file list filters');
+  await scrap.locator('#scrapFileList .file-pick-row').first().click();
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    return s.files['/Documents/a.wri'].scrapbook.some((c) => c.kind === 'file' && c.text === '/Documents/costs.sheet');
+  }), 'From file adds a file clip');
+  ok(await scrap.locator('#scrapComposer').isHidden(), 'composer closes after From file add');
+
+  const alphaItem = scrap.locator('.clip-item').filter({ hasText: 'Alpha' }).first();
+  await alphaItem.locator('.clip-row').hover();
+  ok(await alphaItem.getByRole('button', { name: 'Edit' }).isVisible(), 'Edit shown on row hover');
+  ok(await alphaItem.getByRole('button', { name: 'Move to folder' }).isVisible(), 'Move button shown on row hover');
+  ok(await alphaItem.getByRole('button', { name: 'Remove' }).isVisible(), 'Remove button shown on row hover');
+  await shot(page, 'add-three-clips');
+  await alphaItem.getByRole('button', { name: 'Edit' }).click();
+  ok(await scrap.locator('.clip-edit-form').isVisible(), 'inline edit form open');
+  ok(await scrap.locator('.clip-edit-form textarea').isVisible(), 'text clip has textarea');
+  await shot(page, 'add-inline-edit');
+  await scrap.locator('.clip-edit-form textarea').fill('Alpha note now about ferries and tides');
+  await scrap.locator('.clip-edit-form textarea').press('Control+Enter');
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    const c = s.files['/Documents/a.wri'].scrapbook.find((x) => /ferries and tides/.test(x.text || ''));
+    return c && c.label === 'Alpha note now about ferries and tides';
+  }), 'automatic name follows edited text');
+  ok(!(await scrap.locator('.clip-edit-form').count()), 'edit form closes on save');
+
+  const renamedItem = scrap.locator('.clip-item').filter({ hasText: 'Alpha note now' }).first();
+  await renamedItem.locator('.clip-row').hover();
+  await renamedItem.getByRole('button', { name: 'Edit' }).click();
+  await scrap.locator('.clip-edit-form input').fill('Ferry alpha');
+  await scrap.locator('.clip-edit-form input').press('Enter');
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    return s.files['/Documents/a.wri'].scrapbook.some((c) => c.label === 'Ferry alpha' && /ferries and tides/.test(c.text || ''));
+  }), 'inline rename saved');
+
+  const ferryItem = scrap.locator('.clip-item').filter({ hasText: 'Ferry alpha' }).first();
+  await ferryItem.locator('.clip-row').hover();
+  await ferryItem.getByRole('button', { name: 'Remove' }).click();
+  ok(await poll(async () => (await scrap.locator('#scrapAiStatus').textContent()) === 'Removed \u201cFerry alpha\u201d.'),
+    'remove status line with name');
+  ok(await scrap.locator('#scrapUndo').isVisible(), 'Undo offered after remove');
+  ok(await poll(async () => !(await storeState(page)).files['/Documents/a.wri'].scrapbook.some((c) => c.label === 'Ferry alpha')),
+    'remove persisted');
+  await scrap.locator('#scrapUndo').click();
+  ok(await poll(async () => (await storeState(page)).files['/Documents/a.wri'].scrapbook.some((c) => c.label === 'Ferry alpha')),
+    'Undo puts the clip back');
+  const ferryAgain = scrap.locator('.clip-item').filter({ hasText: 'Ferry alpha' }).first();
+  await ferryAgain.locator('.clip-row').hover();
+  await ferryAgain.getByRole('button', { name: 'Remove' }).click();
+  ok(await poll(async () => !(await storeState(page)).files['/Documents/a.wri'].scrapbook.some((c) => c.label === 'Ferry alpha')),
+    'second remove persisted');
+
+  // Move to folder and human folder menu
+  const betaItem = scrap.locator('.clip-item').filter({ hasText: 'Beta note about trains' }).first();
+  await betaItem.locator('.clip-row').hover();
+  await betaItem.getByRole('button', { name: 'Move to folder' }).click();
+  await scrap.locator('#dlgBody select').selectOption('__new__');
+  await scrap.locator('#dlgBody input').fill('Travel');
+  await scrap.locator('#dlgActions .primary').click();
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    const c = s.files['/Documents/a.wri'].scrapbook.find((x) => /Beta note/.test(x.text || ''));
+    return c && c.folder === 'Travel';
+  }), 'Move to folder files the clip');
+  const folderRow = scrap.locator('.folder-row').filter({ hasText: 'Travel' }).first();
+  await folderRow.getByRole('button', { name: 'Folder actions' }).click();
+  ok(await scrap.locator('.row-menu').getByRole('menuitem', { name: 'Rename…' }).isVisible(), 'human folder menu has Rename…');
+  ok(await scrap.locator('.row-menu').getByRole('menuitem', { name: 'Remove folder (keep clips)' }).isVisible(),
+    'human folder menu has Remove folder (keep clips)');
+  await scrap.locator('.row-menu').getByRole('menuitem', { name: 'Rename…' }).click();
+  await scrap.locator('#dlgBody input').fill('Trips');
+  await scrap.locator('#dlgActions .primary').click();
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    const c = s.files['/Documents/a.wri'].scrapbook.find((x) => /Beta note/.test(x.text || ''));
+    return c && c.folder === 'Trips';
+  }), 'folder rename updates its clips');
+  const tripsRow = scrap.locator('.folder-row').filter({ hasText: 'Trips' }).first();
+  await tripsRow.getByRole('button', { name: 'Folder actions' }).click();
+  await scrap.locator('.row-menu').getByRole('menuitem', { name: 'Remove folder (keep clips)' }).click();
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    const c = s.files['/Documents/a.wri'].scrapbook.find((x) => /Beta note/.test(x.text || ''));
+    return c && !c.folder;
+  }), 'Remove folder keeps its clips');
+
+  await page.reload();
+  await page.waitForTimeout(600);
+  const scrap2 = await poll(() => frame(page, 'scrapbook'));
+  ok(await poll(async () => {
+    const text = await scrap2.locator('#scrapList').textContent();
+    return /Beta note about trains/.test(text) && /costs\.sheet/.test(text) && !/Ferry alpha/.test(text);
+  }), 'reload keeps edits and removal');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function behindScenario({ open, ok }) {
+  const page = await open({ 'airis.files.v1': makeStore([], 'write', '/Documents/a.wri') }, { hash: '#app/write' });
+  await frame(page, 'write');
+  await poll(() => toggle(page, 'write').isVisible());
+  await toggle(page, 'write').click();
+  await frame(page, 'scrapbook');
+  await page.evaluate(() => window.airis.do('open', { id: 'notepad' }));
+  await frame(page, 'notepad');
+  await page.evaluate(() => window.airis.do('open', { id: 'paint' }));
+  await frame(page, 'paint');
+  await page.waitForTimeout(700);
+  const d = await box(page, 'scrapbook');
+  ok(d && !d.tucked && d.vis === 'visible' && d.w > 80 && d.h > 200,
+    'Scrapbook stays visible behind Write when Notepad and Paint open ' + JSON.stringify(d));
+  ok(await poll(async () => page.evaluate(() =>
+    document.querySelector('.window[data-app-id=scrapbook]')?.dataset.dockHost === 'write')),
+    'Scrapbook stays docked to Write');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function notepadDragScenario({ open, ok }) {
+  const page = await open({ 'airis.files.v1': makeStore([], 'write', '/Documents/a.wri') }, { hash: '#app/write' });
+  await frame(page, 'write');
+  await poll(() => toggle(page, 'write').isVisible());
+  await toggle(page, 'write').click();
+  const scrap = await frame(page, 'scrapbook');
+  await page.evaluate(() => window.airis.do('open', { id: 'notepad' }));
+  const note = await frame(page, 'notepad');
+  const text = 'A line from Notepad to carry across';
+  await note.locator('#editor').fill(text);
+  await note.evaluate((t) => {
+    const ed = document.querySelector('#editor');
+    ed.focus();
+    ed.setSelectionRange(0, t.length);
+    ed.dispatchEvent(new Event('select'));
+  }, text);
+  await page.waitForTimeout(500);
+  const edBox = await note.locator('#editor').boundingBox();
+  const sb = await (await page.$('.window[data-app-id=scrapbook] iframe')).boundingBox();
+  await page.mouse.move(edBox.x + 60, edBox.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(edBox.x + 70, edBox.y + 25, { steps: 2 });
+  await page.waitForTimeout(250);
+  await page.mouse.move(edBox.x + 95, edBox.y + 45, { steps: 3 });
+  await page.waitForTimeout(150);
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height * 0.55, { steps: 8 });
+  await page.waitForTimeout(250);
+  await page.mouse.up();
+  const clips = await poll(async () => {
+    const s = await storeState(page);
+    const list = s.files['/Documents/a.wri'] && s.files['/Documents/a.wri'].scrapbook;
+    return list && list.length && list;
+  }, 8000);
+  ok(clips && clips.some((c) => /Notepad/.test(c.text || '')), 'text dragged from Notepad lands in Write Scrapbook');
+  if (clips && clips.length) {
+    const c = clips.find((x) => /Notepad/.test(x.text || '')) || clips[0];
+    ok(c.origin && c.origin.type === 'app' && c.origin.app === 'notepad',
+      'Notepad drop records app origin, not a passage of a.wri ' + JSON.stringify(c.origin || null));
+  }
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
 }
 
 async function phoneScenario({ open, ok }) {
@@ -635,6 +881,9 @@ try {
     ['min', minScenario],
     ['unsaved', unsavedScenario],
     ['shared', sharedScenario],
+    ['add', addScenario],
+    ['behind', behindScenario],
+    ['notepadDrag', notepadDragScenario],
     ['phone', phoneScenario]
   ];
   if (process.env.AI === '1') scenarios.push(['ai', aiScenario]);

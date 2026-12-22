@@ -563,9 +563,11 @@
     });
   }
 
-  function publishDocument() {
+  function publishDocument(saved) {
     if (!framed) return;
-    call('window.document', { path: currentPath }).catch(function () {});
+    var a = { path: currentPath };
+    if (saved) a.saved = true;
+    call('window.document', a).catch(function () {});
   }
 
   // ── shared file store ───────────────────────────────────────────────────
@@ -1164,7 +1166,7 @@
       currentPath = path;
       baseline = content;
       editor.dataset.loadedModified = String(storeCache.files[path].modified);
-      publishDocument();
+      publishDocument(true);
       refreshStatus();
       resetPublishedSelection();
       captureSelection();
@@ -1245,7 +1247,7 @@
     if (s > eEnd) { var t = s; s = eEnd; eEnd = t; }
     var text = editor.value.slice(s, eEnd);
     if (!text) return;
-    if (dockShown && airisDrag) {
+    if ((dockShown || (window.AirisCarry && window.AirisCarry.open())) && airisDrag) {
       dragSel = null;
       airisDrag.fromNative(e, function () {
         var ctx = contextForRange(s, eEnd);

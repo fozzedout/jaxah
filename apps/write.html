@@ -2423,9 +2423,11 @@
     }, true);
   }
 
-  function publishDocument() {
+  function publishDocument(saved) {
     if (!framed) return;
-    call('window.document', { path: currentPath }).catch(function () {});
+    var a = { path: currentPath };
+    if (saved) a.saved = true;
+    call('window.document', a).catch(function () {});
   }
 
   // ── shared file store ───────────────────────────────────────────────────
@@ -2834,7 +2836,7 @@
         if (s.folders[dirname(path)]) s.folders[dirname(path)].modified = now;
       });
     }).then(function () {
-      currentPath = path; baseline = html; publishDocument(); refreshStatus();
+      currentPath = path; baseline = html; publishDocument(true); refreshStatus();
       return { path: path, size: storeCache.files[path].size };
     });
   }
@@ -5557,7 +5559,7 @@
     var sel = selectionInsideEditor();
     var text = sel ? sel.toString() : '';
     if (!text) return;
-    if (dockState.shown && airisDrag) {
+    if ((dockState.shown || (window.AirisCarry && window.AirisCarry.open())) && airisDrag) {
       dragSel = null;
       airisDrag.fromNative(e, function () {
         var sl = selectionInsideEditor();

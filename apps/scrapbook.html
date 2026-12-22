@@ -197,9 +197,8 @@
   #scrap button { min-height: 44px; }
   .scrap-head button { min-width: 44px; padding: 0 8px; }
   .scrap-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; flex: 1; overflow: hidden; }
-  #unsavedNote { display: none; margin: 0; padding: 10px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  #unsavedNote { display: none; margin: 0; padding: 6px 10px; color: var(--muted); font-size: 11.5px; line-height: 1.35; border-bottom: 1px solid var(--border); background: var(--surface); flex: none; }
   html.unsaved #unsavedNote { display: block; }
-  html.unsaved #scrap .scrap-body { display: none; }
   #scrapFilter, #scrapFolderFilter, #scrapAiQuery {
     width: 100%; min-height: 44px; padding: 0 10px; border-radius: 8px;
     border: 1px solid var(--control); background: var(--field); color: #1a1216; font: inherit;
@@ -615,6 +614,134 @@
     #scrap { flex-direction: row; }
     .doc-root { padding: 8px 10px 8px 8px; }
   }
+
+  /* ── Add row, inline composer, drop zones and row actions ───────────── */
+  .add-row {
+    flex: none; display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .add-row #scrapAdd { flex: 1 1 auto; min-width: 0; }
+  .add-row #scrapClipSel { flex: none; }
+  .composer {
+    flex: none; display: flex; flex-direction: column; gap: 6px;
+    padding: 8px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .composer[hidden] { display: none; }
+  .composer textarea,
+  .composer input[type="text"],
+  .composer input[type="search"] {
+    width: 100%; min-height: 30px; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216;
+    font: 12.5px/1.4 var(--font);
+  }
+  .composer textarea,
+  html.docked #scrap .composer textarea { min-height: 64px; resize: vertical; }
+  .composer-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .composer-actions button { flex: 0 1 auto; padding: 0 8px; font-size: 11.5px; }
+  .composer-actions #scrapComposerAdd { flex: 1 1 auto; }
+  .file-picker {
+    display: flex; flex-direction: column; gap: 6px; padding: 6px;
+    border: 1px dashed var(--border); border-radius: 6px; background: var(--bg);
+  }
+  .file-picker[hidden] { display: none; }
+  .file-list {
+    display: flex; flex-direction: column; gap: 3px; max-height: 132px; overflow: auto;
+  }
+  .file-pick-row {
+    width: 100%; text-align: left; min-height: 28px; padding: 3px 6px; border-radius: 5px;
+    border: 1px solid transparent; background: transparent; color: var(--fg);
+    font: 500 11.5px/1.3 var(--font); overflow-wrap: anywhere;
+  }
+  .file-pick-row:hover, .file-pick-row:focus-visible { background: var(--subtle); border-color: var(--border); }
+  .file-pick-empty { color: var(--muted); font-size: 11.5px; padding: 4px 6px; }
+  .bottom-status[hidden] { display: none; }
+  .bottom-status { min-height: 0; }
+  .bottom-status button { flex: none; padding: 0 8px; font-size: 11px; }
+  #scrapUndo { color: var(--gold); border-color: var(--gold); }
+  #scrapUndo[hidden] { display: none; }
+  .scrap-more-toggle[aria-expanded="true"] { border-color: var(--gold); color: var(--gold); }
+  #scrapMoreBtn.scrap-more-toggle {
+    width: 100%; background: transparent; border-color: transparent; color: var(--muted);
+    font-weight: 600; min-height: 28px;
+  }
+  #scrapMoreBtn.scrap-more-toggle:hover { color: var(--fg); background: var(--subtle); border-color: var(--border); }
+  #scrapMoreBtn.scrap-more-toggle[aria-expanded="true"] { color: var(--gold); border-color: var(--border); }
+  .drop-empty {
+    flex: 1 1 auto; min-height: 140px; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 16px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45;
+    border: 1.5px dashed var(--strong); border-radius: 10px; background: var(--subtle);
+  }
+  .drop-tail {
+    flex: none; text-align: center; padding: 6px 8px; color: var(--muted); font-size: 11px;
+    border: 1px dashed var(--border); border-radius: 6px;
+  }
+  #listCol.dragover { box-shadow: none; background: transparent; }
+  #scrapList.dragover {
+    box-shadow: inset 0 0 0 2px var(--gold); background: var(--elev); border-radius: 8px;
+  }
+  .clip-row {
+    display: flex; align-items: center; width: 100%; min-height: 32px;
+    background: transparent; color: var(--fg); text-align: left; position: relative;
+  }
+  .clip-row:focus { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .clip-row.editing { display: block; padding: 0; background: var(--surface); }
+  .clip-row-actions {
+    position: absolute; right: 24px; top: 0; bottom: 0; z-index: 2;
+    display: flex; align-items: center; gap: 0; padding-left: 0;
+    background: linear-gradient(90deg, rgba(0,0,0,0), var(--elev) 0px);
+    opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s;
+  }
+  .clip-row:hover .clip-row-actions,
+  .clip-row:focus-within .clip-row-actions,
+  .clip-item.selected .clip-row-actions,
+  .clip-item.open .clip-row-actions,
+  .clip-row.active .clip-row-actions { opacity: 1; visibility: visible; }
+  .clip-row-actions button,
+  .clip-menu-btn {
+    flex: none; min-width: 24px; min-height: 24px; padding: 0; border: 0;
+    background: transparent; color: var(--muted); font-size: 12px; line-height: 1;
+    pointer-events: none;
+  }
+  .clip-row:hover .clip-row-actions button,
+  .clip-row:focus-within .clip-row-actions button,
+  .clip-item.selected .clip-row-actions button,
+  .clip-item.open .clip-row-actions button,
+  .clip-row.active .clip-row-actions button,
+  .clip-menu-btn { pointer-events: auto; }
+  .clip-row:hover .clip-main,
+  .clip-row:focus-within .clip-main,
+  .clip-item.selected .clip-main,
+  .clip-item.open .clip-main,
+  .clip-row.active .clip-main { margin-right: 72px; }
+  .clip-row-actions button:hover, .clip-menu-btn:hover { color: var(--fg); background: var(--subtle); }
+  .clip-menu-btn { min-height: 24px; }
+  .clip-row.just-added, .clip-item.just-added { animation: clipFlash 1.25s ease; }
+  @keyframes clipFlash {
+    0%, 100% { background: transparent; }
+    15%, 55% { background: color-mix(in srgb, var(--gold) 30%, transparent); }
+  }
+  .clip-edit-form { display: flex; flex-direction: column; gap: 5px; padding: 6px 7px; }
+  .clip-edit-form input[type="text"],
+  .clip-edit-form textarea {
+    width: 100%; min-height: 28px; padding: 4px 7px; border-radius: 5px;
+    border: 1px solid var(--control); background: var(--field); color: #1a1216;
+    font: 12px/1.35 var(--font);
+  }
+  .clip-edit-form textarea,
+  html.docked #scrap .clip-edit-form textarea { min-height: 70px; resize: vertical; }
+  .clip-edit-actions { display: flex; gap: 5px; }
+  .clip-edit-actions button { flex: 1 1 auto; min-height: 26px; padding: 0 6px; font-size: 11.5px; }
+  @media (hover: none) {
+    .clip-row-actions { opacity: 1; visibility: visible; pointer-events: auto; right: 36px; }
+    .clip-row-actions button, .clip-menu-btn { min-width: 36px; min-height: 36px; font-size: 14px; pointer-events: auto; }
+    html.docked #scrap .clip-row-actions button,
+    html.docked #scrap .clip-menu-btn { min-width: 36px; min-height: 36px; }
+    #scrap .clip-row .clip-main { margin-right: 108px; }
+  }
+  html.docked .composer-actions button { min-height: 28px; }
+  html.docked #scrap .composer input,
+  html.docked #scrap .composer select { min-height: 28px; }
+  html.docked #scrap .clip-edit-form button { min-height: 26px; }
 </style>
 </head>
 <body>
@@ -633,21 +760,35 @@
         <span class="doc-root-icon" aria-hidden="true">📄</span>
         <span id="docRootName" class="doc-root-name">No document</span>
       </div>
+      <p id="unsavedNote">These clips are saved with the document when you save it.</p>
+      <div id="addRow" class="add-row">
+        <button id="scrapAdd" class="primary" type="button">+ Add</button>
+        <button id="scrapClipSel" type="button">Clip selection</button>
+      </div>
+      <div id="scrapComposer" class="composer" hidden>
+        <textarea id="scrapAddText" aria-label="Type or paste text or a link" placeholder="Type or paste text or a link"></textarea>
+        <input id="scrapAddName" type="text" placeholder="Name" aria-label="Name">
+        <div class="composer-actions">
+          <button id="scrapComposerAdd" class="primary" type="button">Add clip</button>
+          <button id="scrapComposerFile" type="button">From file…</button>
+          <button id="scrapComposerCancel" type="button">Cancel</button>
+        </div>
+        <div id="scrapFilePicker" class="file-picker" hidden>
+          <input id="scrapFileFilter" type="search" placeholder="Filter files" aria-label="Filter files">
+          <div id="scrapFileList" class="file-list"></div>
+          <button id="scrapFromComputer" type="button">From this computer…</button>
+          <input id="scrapFileInput" type="file" multiple hidden accept=".txt,.md,.csv,.png,.jpg,.jpeg,.gif,.webp">
+        </div>
+      </div>
       <div class="scrap-body">
-        <div id="scrapList" class="scrap-list"></div>
+        <div id="scrapList" class="scrap-list" tabindex="0"></div>
         <div class="bottom-area">
-          <div class="scrap-actions bottom-toolbar">
-            <button id="scrapAdd" type="button">+ Add</button>
-            <button id="scrapClipSel" type="button">Clip selection</button>
-            <button id="scrapSuggest" type="button">Group</button>
-            <button id="scrapMapThese" type="button">Map these</button>
-            <button id="scrapAsk" type="button">Ask…</button>
-            <button id="scrapMoreBtn" class="scrap-more-toggle" type="button" aria-expanded="false" aria-controls="scrapMore">More</button>
-          </div>
-          <div class="bottom-status">
+          <div class="bottom-status" hidden>
             <p id="scrapAiStatus" class="scrap-ai-status" aria-live="polite"></p>
+            <button id="scrapUndo" type="button" hidden>Undo</button>
             <button id="scrapAiStop" type="button" hidden>Stop</button>
           </div>
+          <button id="scrapMoreBtn" class="scrap-more-toggle" type="button" aria-expanded="false" aria-controls="scrapMore">Search / Organise</button>
           <div id="scrapMore" hidden>
             <input id="scrapFilter" type="search" placeholder="Filter clips" aria-label="Filter clips">
             <select id="scrapFolderFilter" aria-label="Filter by folder">
@@ -671,14 +812,15 @@
               <div id="aiDigestText" class="ai-digest-text"></div>
             </div>
             <div class="scrap-actions">
+              <button id="scrapSuggest" type="button">Group</button>
+              <button id="scrapMapThese" type="button">Map these</button>
+              <button id="scrapAsk" type="button">Ask…</button>
               <button id="scrapSummarise" type="button">Summarise</button>
               <button id="scrapSparkles" type="button" title="Group clips by local keyword match (no AI)" aria-label="Group clips by local keyword">✨</button>
-              <button id="scrapBusy" type="button">Busy demo</button>
             </div>
           </div>
         </div>
       </div>
-      <p id="unsavedNote">Save this document to start its Scrapbook. Clips are stored with the document file.</p>
     </div>
     <section id="pane" aria-label="Clip editor" hidden>
       <header class="pane-head">
@@ -2375,6 +2517,22 @@
     return 'Web page: ' + (host || u);
   }
 
+  function appDisplayName(app) {
+    var s = clean(app).replace(/[-_]+/g, ' ');
+    if (!s) return '';
+    var known = {
+      write: 'Write', notepad: 'Notepad', paint: 'Paint', filemanager: 'File Manager',
+      sheet: 'Sheet', session: 'Session', store: 'Store', calendar: 'Calendar',
+      todo: 'To do', desk: 'Desk', house: 'House', example: 'Example',
+      bench: 'Bench', scrapbook: 'Scrapbook'
+    };
+    var key = s.toLowerCase().replace(/\s+/g, '');
+    if (has(known, key)) return known[key];
+    return s.split(' ').map(function (w) {
+      return w ? w.charAt(0).toUpperCase() + w.slice(1) : '';
+    }).join(' ');
+  }
+
   function originLine(clip, currentPath, clipsById) {
     var c = clip || {};
     var origin = c.origin && typeof c.origin === 'object' ? c.origin : null;
@@ -2384,6 +2542,10 @@
         var name = baseName(path) || 'the document';
         var heading = clean(origin.heading);
         return 'Passage in ' + name + (heading ? ' · ' + heading : '');
+      }
+      if (origin.type === 'app') {
+        var appName = appDisplayName(origin.app) || clean(origin.title);
+        return 'From ' + (appName || 'an app');
       }
       if (origin.type === 'file') {
         return 'File ' + String(origin.path || c.text || '').trim();
@@ -3189,6 +3351,20 @@
   var aiDigestText = document.getElementById('aiDigestText');
   var aiDigestClose = document.getElementById('aiDigestClose');
   var scrapAiStatus = document.getElementById('scrapAiStatus');
+  var bottomStatus = document.querySelector('.bottom-status');
+  var scrapUndo = document.getElementById('scrapUndo');
+  var scrapAdd = document.getElementById('scrapAdd');
+  var scrapComposer = document.getElementById('scrapComposer');
+  var scrapAddText = document.getElementById('scrapAddText');
+  var scrapAddName = document.getElementById('scrapAddName');
+  var scrapComposerAdd = document.getElementById('scrapComposerAdd');
+  var scrapComposerFile = document.getElementById('scrapComposerFile');
+  var scrapComposerCancel = document.getElementById('scrapComposerCancel');
+  var scrapFilePicker = document.getElementById('scrapFilePicker');
+  var scrapFileFilter = document.getElementById('scrapFileFilter');
+  var scrapFileList = document.getElementById('scrapFileList');
+  var scrapFromComputer = document.getElementById('scrapFromComputer');
+  var scrapFileInput = document.getElementById('scrapFileInput');
   var scrapDoc = document.getElementById('scrapDoc');
   var docPick = document.getElementById('docPick');
   var docRoot = document.getElementById('docRoot');
@@ -3243,6 +3419,32 @@
   var rowMenuEl = null;
   var moreOpen = false;
   var selectedFolder = null;
+  var composerOpen = false;
+  var filePickerOpen = false;
+  var editingId = null;
+  var editState = null;
+  var focusEditField = null;
+  var undoState = null;
+  var undoTimer = 0;
+  var flashIds = {};
+  var savedBases = {};
+  var draftBase = null;
+  var DRAFT_SAVE_CHAIN = Promise.resolve();
+  function setSavedBase(path, list, folders) {
+    var entry = {
+      scrapbook: clone(Array.isArray(list) ? list : []),
+      smartFolders: clone(Array.isArray(folders) ? folders : [])
+    };
+    if (path === null || path === undefined) draftBase = entry;
+    else savedBases[path] = entry;
+  }
+  function readSavedBase(path) {
+    var entry = (path === null || path === undefined) ? draftBase : savedBases[path];
+    return {
+      scrapbook: entry && Array.isArray(entry.scrapbook) ? clone(entry.scrapbook) : [],
+      smartFolders: entry && Array.isArray(entry.smartFolders) ? clone(entry.smartFolders) : []
+    };
+  }
 
   var SF = window.ScrapFolders;
   var SE = window.SheetEngine;
@@ -3552,18 +3754,38 @@
       return SF.makeContext(headingText, before, after);
     } catch (e) { return null; }
   }
-  function cleanOrigin(o) {
+  function cleanOrigin(o, from, text) {
     if (!o || typeof o !== 'object') return null;
     var t = String(o.type || '');
     if (t === 'document') {
-      return {
-        type: 'document',
-        path: o.path ? normPath(o.path) : (currentPath || ''),
+      var rawPath = o.path ? normPath(o.path) : null;
+      var app = o.app ? String(o.app) : (from ? String(from) : '');
+      var base = {
         quote: String(o.quote == null ? '' : o.quote),
         before: String(o.before == null ? '' : o.before),
         after: String(o.after == null ? '' : o.after),
         heading: String(o.heading == null ? '' : o.heading)
       };
+      if (rawPath) {
+        var doc = { type: 'document', path: rawPath, quote: base.quote, before: base.before, after: base.after, heading: base.heading };
+        if (app) doc.app = app;
+        return doc;
+      }
+      if (app && hostId && app === hostId) {
+        var mine = { type: 'document', path: null, quote: base.quote, before: base.before, after: base.after, heading: base.heading };
+        mine.app = app;
+        return mine;
+      }
+      return {
+        type: 'app',
+        app: app,
+        title: String(o.appTitle || app || '')
+      };
+    }
+    if (t === 'app') {
+      var appOrigin = { type: 'app', app: String(o.app || from || ''), title: String(o.title || '') };
+      if (o.url != null && String(o.url)) appOrigin.url = String(o.url);
+      return appOrigin;
     }
     if (t === 'file') {
       var fp = normPath(o.path || '') || String(o.path || '');
@@ -3604,7 +3826,7 @@
     }
     if (opts.note != null) entry.note = String(opts.note);
     if (opts.origin !== undefined) {
-      var co = cleanOrigin(opts.origin);
+      var co = cleanOrigin(opts.origin, opts.from, t);
       entry.origin = co || (opts.origin && typeof opts.origin === 'object' ? clone(opts.origin) : defaultOrigin(t, k));
     } else {
       entry.origin = defaultOrigin(t, k);
@@ -3616,30 +3838,92 @@
   function makeClip(text, kind, cite, context) {
     return makeClipEntry(text, kind, cite, context, {});
   }
+  function hasProp(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+  function mapById(list) {
+    var map = {};
+    (Array.isArray(list) ? list : []).forEach(function (item) {
+      if (item && item.id != null && !hasProp(map, item.id)) map[item.id] = item;
+    });
+    return map;
+  }
+  function mergeSnapshot(baseArr, localArr, currentArr) {
+    var baseMap = mapById(baseArr);
+    var localMap = mapById(localArr);
+    var curMap = mapById(currentArr);
+    var out = [], seen = {};
+    (Array.isArray(localArr) ? localArr : []).forEach(function (item) {
+      if (!item) return;
+      var id = item.id != null ? item.id : null;
+      if (id == null) { out.push(clone(item)); return; }
+      if (seen[id]) return;
+      seen[id] = true;
+      var hasBase = hasProp(baseMap, id);
+      var hasCur = hasProp(curMap, id);
+      var localJson = JSON.stringify(item);
+      var baseJson = hasBase ? JSON.stringify(baseMap[id]) : null;
+      if (hasBase && !hasCur) return;
+      if (hasBase && hasCur && localJson === baseJson && JSON.stringify(curMap[id]) !== baseJson) {
+        out.push(clone(curMap[id]));
+        return;
+      }
+      out.push(clone(item));
+    });
+    (Array.isArray(currentArr) ? currentArr : []).forEach(function (item) {
+      if (!item || item.id == null) return;
+      var id = item.id;
+      if (seen[id] || hasProp(baseMap, id) || hasProp(localMap, id)) return;
+      seen[id] = true;
+      out.push(clone(item));
+    });
+    return out;
+  }
   var SCRAP_SAVE_CHAIN = Promise.resolve();
   function persistScrap() {
     var path = currentPath;
-    if (path === null) return Promise.resolve();
+    if (path === null) {
+      if (!hostId) return Promise.resolve();
+      var draftSnap = clone(scrap);
+      var draftSmart = clone(smart);
+      DRAFT_SAVE_CHAIN = DRAFT_SAVE_CHAIN.catch(function () {}).then(function () {
+        return call('scrapbook.draft', { scrapbook: draftSnap, smartFolders: draftSmart }, 6000).then(function () {
+          setSavedBase(null, draftSnap, draftSmart);
+          return true;
+        });
+      }).catch(function (e) { flash('Could not save the draft: ' + String((e && e.message) || e)); return false; });
+      return DRAFT_SAVE_CHAIN;
+    }
     var snap = clone(scrap);
     var smartSnap = clone(smart);
     SCRAP_SAVE_CHAIN = SCRAP_SAVE_CHAIN.catch(function () {}).then(function () {
+      var base = readSavedBase(path);
+      var baseScrap = base.scrapbook;
+      var baseSmart = base.smartFolders;
       return transact(function (s) {
-        if (!s.files || !s.files[path]) return;
-        s.files[path].scrapbook = snap;
-        s.files[path].smartFolders = smartSnap;
+        if (!s.files || !s.files[path]) throw new Error('Document not found: ' + path);
+        var curScrap = Array.isArray(s.files[path].scrapbook) ? s.files[path].scrapbook : [];
+        var curSmart = Array.isArray(s.files[path].smartFolders) ? s.files[path].smartFolders : [];
+        var mergedScrap = mergeSnapshot(baseScrap, snap, curScrap);
+        var mergedSmart = mergeSnapshot(baseSmart, smartSnap, curSmart);
+        SF.fillLocal(mergedSmart, mergedScrap);
+        s.files[path].scrapbook = mergedScrap;
+        s.files[path].smartFolders = mergedSmart;
+      }).then(function () {
+        setSavedBase(path, snap, smartSnap);
+        return true;
       });
-    }).catch(function (e) { flash(e.message || String(e)); });
+    }).catch(function (e) { flash(e.message || String(e)); return false; });
     return SCRAP_SAVE_CHAIN;
   }
   function clipAddRefusal() {
-    if (currentPath !== null) return '';
-    return hostId ? 'save the document first' : 'Pick a document first';
+    if (currentPath !== null || hostId) return '';
+    return 'Pick a document first';
   }
   function addClipObjects(entries) {
     if (!entries || !entries.length) return entries && entries[0] || null;
     entries.forEach(function (entry) { scrap.push(entry); });
     SF.fillLocal(smart, scrap);
     renderScrap();
+    flashNewClips(entries.map(function (e) { return e.id; }));
     persistScrap();
     publish();
     return entries[0];
@@ -3653,6 +3937,7 @@
     scrap.push(entry);
     SF.fillLocal(smart, scrap);
     renderScrap();
+    flashNewClips([entry.id]);
     persistScrap();
     publish();
     return entry;
@@ -3661,11 +3946,52 @@
     for (var i = 0; i < scrap.length; i++) if (scrap[i] && scrap[i].id === id) return scrap[i];
     return null;
   }
+  function clipDisplayName(clip) {
+    if (!clip) return '';
+    return String(clip.label || clipLabel(clip.text, clip.kind) || '');
+  }
+  function clearUndo() {
+    if (undoTimer) { clearTimeout(undoTimer); undoTimer = 0; }
+    undoState = null;
+    if (scrapUndo) scrapUndo.hidden = true;
+    updateStatusVisibility();
+  }
+  function showUndoFor(clip, index, smartSnapshot) {
+    clearUndo();
+    undoState = { clip: clone(clip), index: index, smart: clone(smartSnapshot) };
+    if (scrapUndo) scrapUndo.hidden = false;
+    undoTimer = setTimeout(function () {
+      var wasRemovedStatus = /^Removed /.test(scrapAiStatus ? scrapAiStatus.textContent : '');
+      clearUndo();
+      if (wasRemovedStatus) aiStatus('', '');
+    }, 10000);
+    updateStatusVisibility();
+  }
+  function undoRemove() {
+    if (!undoState) return null;
+    var st = undoState;
+    clearUndo();
+    if (findClip(st.clip.id)) { renderScrap(); return null; }
+    var idx = Math.max(0, Math.min(st.index, scrap.length));
+    scrap.splice(idx, 0, clone(st.clip));
+    smart = clone(st.smart);
+    SF.fillLocal(smart, scrap);
+    folderFilterSig = null;
+    renderScrap();
+    persistScrap();
+    publish();
+    aiStatus('Put \u201c' + clipDisplayName(st.clip) + '\u201d back.', '');
+    return st.clip;
+  }
   function removeClip(id) {
+    var clip = findClip(id);
+    if (!clip) return;
+    var index = scrap.indexOf(clip);
+    var savedSmart = clone(smart);
+    var name = clipDisplayName(clip);
+    if (editingId === id) { editingId = null; editState = null; }
     if (openClipId === id) closePane();
-    var next = scrap.filter(function (e) { return e.id !== id; });
-    if (next.length === scrap.length) return;
-    scrap = next;
+    scrap.splice(index, 1);
     SF.pruneClip(smart, id);
     delete expandedIds[id];
     delete selectedClipIds[id];
@@ -3675,6 +4001,8 @@
     renderScrap();
     persistScrap();
     publish();
+    aiStatus('Removed \u201c' + name + '\u201d.', '');
+    showUndoFor(clip, index, savedSmart);
   }
   function assignFolder(clip, name) {
     SF.assignHumanFolder(clip, name || '');
@@ -3682,6 +4010,38 @@
     renderScrap();
     persistScrap();
     publish();
+  }
+  function renameHumanFolder(from, to) {
+    var oldName = SF.cleanFolderName(from);
+    var newName = SF.cleanFolderName(to);
+    if (!oldName || !newName) return 0;
+    var count = 0;
+    scrap.forEach(function (clip) {
+      if (clip && clip.folder === oldName) { SF.assignHumanFolder(clip, newName); count++; }
+    });
+    if (selectedFolder === oldName) selectedFolder = newName;
+    if (folderCollapsed[oldName]) { delete folderCollapsed[oldName]; folderCollapsed[newName] = true; }
+    folderFilterSig = null;
+    renderScrap();
+    persistScrap();
+    publish();
+    return count;
+  }
+  function removeHumanFolder(name) {
+    var target = SF.cleanFolderName(name);
+    if (!target) return 0;
+    var count = 0;
+    scrap.forEach(function (clip) {
+      if (clip && clip.folder === target) { SF.assignHumanFolder(clip, ''); count++; }
+    });
+    if (selectedFolder === target) selectedFolder = null;
+    delete folderCollapsed[target];
+    if (scrapFolderFilter && scrapFolderFilter.value === target) scrapFolderFilter.value = '';
+    folderFilterSig = null;
+    renderScrap();
+    persistScrap();
+    publish();
+    return count;
   }
   function collapsedNames() {
     var out = [];
@@ -3712,68 +4072,6 @@
     publish();
   }
 
-  var BUSY_TEXTS = [
-    'Hotel occupancy near the north Tech Corridor interchange hit 82% last quarter, with weekend rates climbing.',
-    'Three hotel operators asked the board for a shared shuttle stop and clearer curb rules.',
-    'Hotel room tax receipts are earmarked for the transit plaza and signage.',
-    'Budget hotel conversions downtown need facade review before permits are issued.',
-    'Interviews with two hotel managers flagged late-night noise around the station.',
-    'A boutique hotel proposal includes ground-floor retail and covered bike parking.',
-    'Transit ridership grew 11% after the express bus opened along the corridor.',
-    'Transit agency staff want signal priority at the eastern junctions.',
-    'Night transit service ends too early for hospital and hotel shift workers.',
-    'Public transit funding depends on the county budget vote in March.',
-    'Rapid transit alternatives will be compared at the next open house.',
-    'Average rent for one-bedroom units rose faster near the planned station.',
-    'Rent stabilization advocates packed the hearing on Tuesday evening.',
-    'Commercial rent surveys show older warehouse space is still the cheapest option.',
-    'Landlords say rent increases barely cover insurance and repair costs.',
-    'Students reported rent pressure near campus and asked for more shared housing.',
-    'Startup founders said permitting delays are worse than finding office space.',
-    'A seed-stage startup incubator could occupy the old library annex.',
-    'Startup lease terms often ask for flexible space in the corridor.',
-    'Investors toured three startup labs and met the workforce training team.',
-    'Zoning rules currently cap building height at four storeys along Main Street.',
-    'Residents asked for zoning changes that require ground-floor shops and trees.',
-    'The planning office will publish a draft zoning map after the workshops.',
-    'Mixed-use zoning could unlock vacant lots behind the bus depot.',
-    'Interviews with shop owners revealed confusion about the new zoning overlay.',
-    'The capital budget includes money for a pedestrian bridge and drainage work.',
-    'Budget shortfalls could delay the streetscape project by one full year.',
-    'Field interviews confirmed that commuters want safer crossings and lighting.',
-    'Open space advocates want a linear park connecting the neighbourhoods.',
-    'Parking counts at midday suggest shared garages can absorb new growth.'
-  ];
-  var BUSY_LINKS = [
-    'https://example.org/corridor/hotel-capacity-study',
-    'https://example.com/reports/hotel-tax-receipts-2026',
-    'https://example.org/transit/ridership-dashboard',
-    'https://example.com/transit/station-area-plan',
-    'https://example.org/housing/rent-survey-2026',
-    'https://example.com/zoning/draft-map-notes',
-    'https://example.org/startups/incubator-brief',
-    'https://example.com/corridor/budget-summary',
-    'https://example.org/interviews/shop-owner-notes',
-    'https://example.com/transit/bus-route-map',
-    'https://example.org/housing/rent-listings',
-    'https://example.com/zoning/height-limits',
-    'https://example.org/hotels/shuttle-stop',
-    'https://example.com/startups/founder-survey'
-  ];
-  var BUSY_FILES = [
-    '/Documents/Corridor/hotel-occupancy-data.pdf',
-    '/Documents/Corridor/hotel-tax-receipts.xlsx',
-    '/Documents/Corridor/transit-ridership-chart.pdf',
-    '/Documents/Corridor/transit-station-area-plan.pdf',
-    '/Documents/Corridor/rent-survey-2026.pdf',
-    '/Documents/Corridor/startup-incubator-brief.pdf',
-    '/Documents/Corridor/zoning-draft-map.png',
-    '/Documents/Corridor/budget-summary-2026.pdf',
-    '/Documents/Corridor/interview-notes-shops.pdf',
-    '/Documents/Corridor/parking-counts.csv',
-    '/Documents/Corridor/open-space-survey.pdf',
-    '/Documents/Corridor/streetscape-costs.xlsx'
-  ];
   function groupClips() {
     var groups = SF.keywordGroups(scrap);
     smart = SF.mergeSmart(smart, SF.foldersFromKeywordGroups(groups, scrap, Date.now()), scrap);
@@ -3787,16 +4085,6 @@
     smart = smart.filter(function (f) { return f && f.source !== 'keyword'; });
     if (scrapFolderFilter && removed[scrapFolderFilter.value]) scrapFolderFilter.value = '';
     folderFilterSig = null;
-    renderScrap(); persistScrap(); publish();
-  }
-  function loadBusyDemo() {
-    var why = clipAddRefusal();
-    if (why) { aiStatus(why, 'err'); return; }
-    if (scrap.length > 40 && !window.confirm('Scrapbook has ' + scrap.length + ' clips. Add 56 demo clips?')) return;
-    BUSY_TEXTS.forEach(function (t) { scrap.push(makeClipEntry(t, 'text', null, null, {})); });
-    BUSY_LINKS.forEach(function (u) { scrap.push(makeClipEntry(u, 'link', null, null, {})); });
-    BUSY_FILES.forEach(function (p) { scrap.push(makeClipEntry(p, 'file', null, null, {})); });
-    SF.fillLocal(smart, scrap);
     renderScrap(); persistScrap(); publish();
   }
   // ── AI scrapbook actions via the free queue ────────────────────────────
@@ -3968,10 +4256,17 @@
     }
     return hits.length === 1 ? hits[0] : null;
   }
+  function updateStatusVisibility() {
+    if (!bottomStatus) return;
+    var hasText = !!(scrapAiStatus && scrapAiStatus.textContent);
+    var show = hasText || aiBusy || !!(scrapUndo && !scrapUndo.hidden);
+    bottomStatus.hidden = !show;
+  }
   function aiStatus(text, kind) {
     if (!scrapAiStatus) return;
     scrapAiStatus.textContent = text;
     scrapAiStatus.className = 'scrap-ai-status' + (kind ? ' ' + kind : '');
+    updateStatusVisibility();
   }
   function setAiBusy(on) {
     aiBusy = !!on;
@@ -3982,6 +4277,13 @@
       scrapAiStop.hidden = !aiBusy;
       scrapAiStop.disabled = !aiBusy;
     }
+    updateStatusVisibility();
+  }
+  function setOrganise(open) {
+    moreOpen = !!open;
+    if (scrapMore) scrapMore.hidden = !moreOpen;
+    if (scrapMoreBtn) scrapMoreBtn.setAttribute('aria-expanded', moreOpen ? 'true' : 'false');
+    publish();
   }
   function hideDigest() {
     if (!aiDigest) return;
@@ -3993,7 +4295,7 @@
     aiDigestModel.textContent = 'Free model';
     aiDigestText.textContent = String(text || '');
     aiDigest.hidden = false;
-    if (!moreOpen && scrapMoreBtn) scrapMoreBtn.click();
+    if (!moreOpen) setOrganise(true);
   }
   function countAiMatches() {
     if (!aiFilter) return 0;
@@ -4576,6 +4878,303 @@
     publish();
     aiStatus('Deleted folder "' + doomedName + '". No clips were changed.', '');
   }
+  function renameHumanFolderDialog(name) {
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.value = name;
+    input.setAttribute('aria-label', 'Folder name');
+    openDialog('Rename folder', function (body) { body.appendChild(input); }, [
+      { label: 'Cancel', onClick: closeDialog },
+      { label: 'Rename', primary: true, onClick: function () {
+        var to = SF.cleanFolderName(input.value);
+        if (!to) { input.focus(); return; }
+        closeDialog();
+        renameHumanFolder(name, to);
+      } }
+    ]);
+  }
+
+  // ── inline clip editing ─────────────────────────────────────────────────
+  function clipHasTextarea(clip) {
+    if (!clip) return false;
+    if (clip.kind === 'text' || clip.kind === 'link') return true;
+    return clip.kind === 'artifact' && clip.artifact && clip.artifact.type === 'note';
+  }
+  function clipEditableText(clip) {
+    if (!clip) return '';
+    if (clip.kind === 'artifact' && clip.artifact && clip.artifact.type === 'note') {
+      return String(clip.artifact.body == null ? '' : clip.artifact.body);
+    }
+    return String(clip.text == null ? '' : clip.text);
+  }
+  function setClipEditableText(clip, text) {
+    if (!clip) return;
+    if (clip.kind === 'artifact' && clip.artifact && clip.artifact.type === 'note') {
+      clip.artifact.body = text;
+      updateArtifactText(clip);
+    } else {
+      clip.text = text;
+      if (clip.kind === 'link' && clip.origin && clip.origin.type === 'web') clip.origin.url = text;
+    }
+  }
+  function applyClipEdit(clip, labelInput, textInput, hasLabel, hasText) {
+    if (!clip) return;
+    var oldText = clipEditableText(clip);
+    var oldAuto = clipLabel(oldText, clip.kind);
+    var oldLabel = clip.label != null ? String(clip.label) : oldAuto;
+    var labelWasAuto = oldLabel === oldAuto;
+    var textChanged = hasText && String(textInput == null ? '' : textInput) !== oldText;
+    if (hasText) setClipEditableText(clip, String(textInput == null ? '' : textInput));
+    var textNow = clipEditableText(clip);
+    var newLabel = oldLabel;
+    if (hasLabel) {
+      var given = String(labelInput == null ? '' : labelInput).replace(/^\s+|\s+$/g, '');
+      if (!given) newLabel = clipLabel(textNow, clip.kind);
+      else if (labelWasAuto && given === oldAuto && textChanged) newLabel = clipLabel(textNow, clip.kind);
+      else newLabel = given;
+    } else if (labelWasAuto && textChanged) {
+      newLabel = clipLabel(textNow, clip.kind);
+    }
+    clip.label = newLabel;
+    if (clip.kind === 'artifact' && clip.artifact) {
+      clip.artifact.title = newLabel;
+      updateArtifactText(clip);
+      if (clip.artifact.type === 'map') ensureMapPng(clip);
+    }
+    if (clip.kind === 'link' && clip.origin && clip.origin.type === 'web') clip.origin.title = newLabel;
+  }
+  function finishClipEdit(clip) {
+    folderFilterSig = null;
+    renderScrap();
+    persistScrap();
+    publish();
+    if (clip && openClipId === clip.id) {
+      paneDirty = false;
+      renderPane(clip);
+    }
+  }
+  function startEditClip(id) {
+    var clip = findClip(id);
+    if (!clip) return;
+    var hasText = clipHasTextarea(clip);
+    editingId = id;
+    editState = {
+      id: id,
+      name: clip.label != null ? String(clip.label) : clipLabel(clipEditableText(clip), clip.kind),
+      text: hasText ? clipEditableText(clip) : '',
+      hasText: hasText
+    };
+    focusEditField = 'name';
+    closeRowMenu();
+    renderScrap();
+  }
+  function cancelEditClip() {
+    if (!editingId && !editState) return;
+    editingId = null;
+    editState = null;
+    focusEditField = null;
+    renderScrap();
+  }
+  function saveEditClip() {
+    if (!editingId || !editState) { cancelEditClip(); return; }
+    var clip = findClip(editingId);
+    var id = editingId;
+    var st = editState;
+    editingId = null;
+    editState = null;
+    focusEditField = null;
+    if (!clip) { renderScrap(); return; }
+    applyClipEdit(clip, st.name, st.text, true, !!st.hasText);
+    finishClipEdit(clip);
+    var row = findRowEl(id);
+    if (row && row.focus) { try { row.focus(); } catch (e) {} }
+  }
+  function buildEditForm(e) {
+    var form = document.createElement('div');
+    form.className = 'clip-edit-form';
+    var nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.value = editState ? editState.name : (e.label || '');
+    nameInput.placeholder = 'Name';
+    nameInput.setAttribute('aria-label', 'Clip name');
+    nameInput.addEventListener('input', function () { if (editState) editState.name = nameInput.value; });
+    nameInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); saveEditClip(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelEditClip(); }
+    });
+    form.appendChild(nameInput);
+    var textArea = null;
+    if (editState && editState.hasText) {
+      textArea = document.createElement('textarea');
+      textArea.value = editState.text;
+      textArea.placeholder = 'Text';
+      textArea.setAttribute('aria-label', 'Clip text');
+      textArea.addEventListener('input', function () { if (editState) editState.text = textArea.value; });
+      textArea.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); saveEditClip(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelEditClip(); }
+      });
+      form.appendChild(textArea);
+    }
+    var acts = document.createElement('div');
+    acts.className = 'clip-edit-actions';
+    var save = document.createElement('button');
+    save.type = 'button'; save.className = 'primary'; save.textContent = 'Save';
+    save.addEventListener('click', function (ev) { ev.stopPropagation(); saveEditClip(); });
+    var cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', function (ev) { ev.stopPropagation(); cancelEditClip(); });
+    acts.append(save, cancel);
+    form.appendChild(acts);
+    form.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    form.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelEditClip(); }
+    });
+    return form;
+  }
+  function findRowEl(id) {
+    var rows = scrapList ? scrapList.querySelectorAll('[data-clip-id]') : [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-clip-id') === id) return rows[i];
+    }
+    return null;
+  }
+  function flashNewClips(ids) {
+    var list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+    if (!list.length) return;
+    list.forEach(function (id) { flashIds[id] = true; });
+    list.forEach(function (id) {
+      var row = findRowEl(id);
+      if (!row) return;
+      row.classList.add('just-added');
+      var item = row.closest ? row.closest('.clip-item') : null;
+      if (item) item.classList.add('just-added');
+      if (row.scrollIntoView) { try { row.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+    });
+    setTimeout(function () {
+      list.forEach(function (id) {
+        delete flashIds[id];
+        var row = findRowEl(id);
+        if (!row) return;
+        row.classList.remove('just-added');
+        var item = row.closest ? row.closest('.clip-item') : null;
+        if (item) item.classList.remove('just-added');
+      });
+    }, 1300);
+  }
+  function updateRowStateClasses() {
+    var rows = scrapList ? scrapList.querySelectorAll('.clip-item') : [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i].querySelector('.clip-row');
+      var id = row && row.getAttribute('data-clip-id');
+      rows[i].classList.toggle('open', !!id && id === openClipId);
+    }
+  }
+
+  // ── add composer and file picker ───────────────────────────────────────
+  function clearComposerFields() {
+    if (scrapAddText) scrapAddText.value = '';
+    if (scrapAddName) scrapAddName.value = '';
+    if (scrapFileFilter) scrapFileFilter.value = '';
+    filePickerOpen = false;
+    if (scrapFilePicker) scrapFilePicker.hidden = true;
+  }
+  function openComposer() {
+    if (!composerOpen) clearComposerFields();
+    composerOpen = true;
+    if (scrapComposer) scrapComposer.hidden = false;
+    publish();
+    if (scrapAddText) { try { scrapAddText.focus(); } catch (e) {} }
+  }
+  function closeComposer() {
+    if (!composerOpen) return;
+    composerOpen = false;
+    if (scrapComposer) scrapComposer.hidden = true;
+    clearComposerFields();
+    publish();
+  }
+  function renderFilePicker() {
+    if (!scrapFileList) return;
+    var q = String(scrapFileFilter && scrapFileFilter.value || '').trim().toLowerCase();
+    var files = storeCache && storeCache.files ? Object.keys(storeCache.files).map(function (k) { return storeCache.files[k]; }) : [];
+    files = files.filter(function (f) { return f && f.path && (!q || String(f.path).toLowerCase().indexOf(q) !== -1); })
+      .sort(function (a, b) { return String(a.path).localeCompare(String(b.path)); });
+    scrapFileList.replaceChildren();
+    if (!files.length) {
+      var empty = document.createElement('div');
+      empty.className = 'file-pick-empty';
+      empty.textContent = q ? 'No files match' : 'No files yet';
+      scrapFileList.appendChild(empty);
+      return;
+    }
+    files.forEach(function (f) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'file-pick-row';
+      b.textContent = f.path;
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var why = clipAddRefusal();
+        if (why) { aiStatus(why, 'err'); return; }
+        var p = normPath(f.path);
+        var entry = makeClipEntry(p, 'file', null, null, { origin: { type: 'file', path: p } });
+        closeComposer();
+        addClipObjects([entry]);
+        aiStatus('Added ' + basename(p) + '.', '');
+      });
+      b.addEventListener('keydown', function (ev) {
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          var n = b.nextElementSibling;
+          if (n && n.focus) n.focus();
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          var p = b.previousElementSibling;
+          if (p && p.focus) p.focus();
+          else if (scrapFileFilter) scrapFileFilter.focus();
+        }
+      });
+      scrapFileList.appendChild(b);
+    });
+  }
+  function openFilePicker() {
+    filePickerOpen = true;
+    if (scrapFilePicker) scrapFilePicker.hidden = false;
+    renderFilePicker();
+    readStore().then(function () { renderFilePicker(); }, function () {});
+    if (scrapFileFilter) { try { scrapFileFilter.focus(); } catch (e) {} }
+  }
+  function composerAddClip() {
+    var text = scrapAddText ? scrapAddText.value : '';
+    if (!text.trim()) { if (scrapAddText) scrapAddText.focus(); return; }
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
+    var name = scrapAddName ? scrapAddName.value.replace(/^\s+|\s+$/g, '') : '';
+    var opts = {};
+    if (name) opts.label = name;
+    try {
+      var entry = addClip(text, undefined, null, opts);
+      if (entry) { closeComposer(); }
+    } catch (err) { aiStatus(String((err && err.message) || err), 'err'); }
+  }
+  function addPastedText(plain, uri) {
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
+    var uriLine = '';
+    if (uri) {
+      var ul = String(uri).split(/\r?\n/).filter(function (l) { return l.trim() && l.charAt(0) !== '#'; });
+      if (ul.length) uriLine = ul[0].trim();
+    }
+    var trimmed = String(plain == null ? '' : plain).trim();
+    try {
+      if (uriLine && /^https?:\/\//i.test(uriLine)) {
+        addClip(uriLine, 'link', null, { origin: { type: 'web', url: uriLine, title: '' } });
+      } else if (/^https?:\/\/\S+$/i.test(trimmed)) {
+        addClip(trimmed, 'link', null, { origin: { type: 'web', url: trimmed, title: '' } });
+      } else {
+        addClip(String(plain == null ? '' : plain), undefined, null, {});
+      }
+    } catch (err) { aiStatus(String((err && err.message) || err), 'err'); }
+  }
 
   // ── list rendering ─────────────────────────────────────────────────────
   function clipDragPayload(e, html) {
@@ -4608,7 +5207,7 @@
       el.addEventListener('pointerdown', function (ev) {
         if (ev.button !== 0) return;
         var t = ev.target;
-        if (t && t.closest && t.closest('.clip-check, .clip-menu-btn, .origin-file-btn, input, select, textarea, a')) return;
+        if (t && t.closest && t.closest('.clip-check, .clip-menu-btn, .clip-row-actions, .clip-action-btn, .origin-file-btn, input, select, textarea, a')) return;
         var grabEl = el;
         if (t && t.closest && t.closest('.clip-open') && el.contains(t.closest('.clip-open'))) grabEl = t.closest('.clip-open');
         try { airisDrag.fromPointer(ev, grabEl, makeDrag); } catch (err) {}
@@ -4699,6 +5298,16 @@
     var item = document.createElement('div');
     item.className = 'clip-item';
     if (selectedClipIds[e.id]) item.classList.add('selected');
+    if (flashIds[e.id]) item.classList.add('just-added');
+    if (openClipId === e.id) item.classList.add('open');
+    if (editingId === e.id && editState) {
+      var editRow = document.createElement('div');
+      editRow.className = 'clip-row editing';
+      editRow.setAttribute('data-clip-id', e.id);
+      editRow.appendChild(buildEditForm(e));
+      item.appendChild(editRow);
+      return item;
+    }
     var expanded = !isDocked() && !!expandedIds[e.id];
     var labelText = e.label || clipLabel(e.text, e.kind);
     var filePath = (e.origin && e.origin.type === 'file' && e.origin.path) || (e.kind === 'file' ? (normPath(e.text) || e.text) : '');
@@ -4706,7 +5315,9 @@
     var ii = SI.itemIcon(e, fileEntry && fileEntry.type);
     var row = document.createElement('div');
     row.className = 'clip-row';
+    row.tabIndex = 0;
     row.setAttribute('data-clip-id', e.id);
+    if (flashIds[e.id]) row.classList.add('just-added');
     var stripe = document.createElement('span');
     stripe.className = 'type-stripe ' + originTypeClass(e);
     stripe.setAttribute('aria-hidden', 'true');
@@ -4782,9 +5393,31 @@
       }
       main.appendChild(cite);
     }
+    var actions = document.createElement('div');
+    actions.className = 'clip-row-actions';
+    function actionButton(glyph, name, fn) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'clip-action-btn';
+      b.setAttribute('aria-label', name);
+      b.title = name;
+      b.textContent = glyph;
+      b.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        closeRowMenu();
+        fn();
+      });
+      return b;
+    }
+    actions.append(
+      actionButton('✎', 'Edit', function () { startEditClip(e.id); }),
+      actionButton('📁', 'Move to folder', function () { moveClipDialog(e); }),
+      actionButton('✕', 'Remove', function () { removeClip(e.id); })
+    );
     var menuBtn = document.createElement('button');
     menuBtn.type = 'button'; menuBtn.className = 'clip-menu-btn';
     menuBtn.setAttribute('aria-label', 'Clip actions');
+    menuBtn.title = 'More actions';
     menuBtn.textContent = '⋯';
     menuBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
@@ -4794,9 +5427,9 @@
         { label: 'Remove', onClick: function () { removeClip(e.id); } }
       ]);
     });
-    row.append(checkWrap, main, menuBtn);
+    row.append(checkWrap, main, actions, menuBtn);
     row.addEventListener('click', function (ev) {
-      if (ev.target && ev.target.closest && ev.target.closest('.clip-check, .clip-menu-btn, .origin-file-btn')) return;
+      if (ev.target && ev.target.closest && ev.target.closest('.clip-check, .clip-menu-btn, .clip-row-actions, .clip-action-btn, .origin-file-btn')) return;
       setActiveOrigin(e.id);
       if (isDocked()) {
         openClipPane(e.id);
@@ -4806,6 +5439,11 @@
         renderScrap();
       }
     });
+    row.addEventListener('keydown', function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('input, textarea, select, .clip-row-actions, .clip-menu-btn, .clip-check')) return;
+      if (ev.key === 'F2') { ev.preventDefault(); startEditClip(e.id); }
+      else if (ev.key === 'Delete') { ev.preventDefault(); removeClip(e.id); }
+    });
     row.addEventListener('mouseenter', function () { setActiveOrigin(e.id); });
     row.addEventListener('focusin', function () { setActiveOrigin(e.id); });
     item.appendChild(row);
@@ -4813,11 +5451,15 @@
     if (expanded) item.appendChild(buildInlineDetail(e));
     return item;
   }
-  function folderMenuItems(folder, kind, items) {
+  function folderMenuItems(folder, kind, items, name) {
     var list = [
       { label: 'Map these', onClick: function () { runContextAction(items, 'Map these'); } },
       { label: 'Ask…', onClick: function () { promptAskFolder(items); } }
     ];
+    if (kind === 'human') {
+      list.push({ label: 'Rename…', onClick: function () { renameHumanFolderDialog(name); } });
+      list.push({ label: 'Remove folder (keep clips)', onClick: function () { removeHumanFolder(name); } });
+    }
     if (kind === 'smart' && folder) {
       if (folder.source === 'ai') {
         var pending = SF.unchecked(folder, scrap);
@@ -4874,7 +5516,7 @@
     moreBtn.setAttribute('aria-label', 'Folder actions');
     moreBtn.addEventListener('click', function (ev) {
       ev.stopPropagation();
-      openRowMenu(moreBtn, folderMenuItems(folder, kind, entries));
+      openRowMenu(moreBtn, folderMenuItems(folder, kind, entries, name));
     });
     acts.append(moreBtn);
     row.append(head, acts);
@@ -4889,6 +5531,15 @@
   }
   function renderScrap() {
     if (!scrapCount) return;
+    var editFocus = null;
+    var activeEl = document.activeElement;
+    if (editingId && activeEl && activeEl.closest && activeEl.closest('.clip-edit-form')) {
+      editFocus = {
+        field: activeEl.getAttribute('aria-label') === 'Clip text' ? 'text' : 'name',
+        start: typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null,
+        end: typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null
+      };
+    }
     scrapCount.textContent = String(scrap.length);
     scrapCount.setAttribute('aria-label', scrap.length + (scrap.length === 1 ? ' clip' : ' clips'));
     scrapCount.setAttribute('data-one', scrap.length === 1 ? '1' : '0');
@@ -4903,7 +5554,43 @@
     var folderVal = scrapFolderFilter ? scrapFolderFilter.value : '';
     var clipsById = clipsByIdMap();
     scrapList.replaceChildren();
+    function appendDropTail() {
+      if (!scrap.length) return;
+      var tail = document.createElement('div');
+      tail.className = 'drop-tail';
+      tail.textContent = 'Drop text, links or files here';
+      scrapList.appendChild(tail);
+    }
+    function restoreEditFocus() {
+      if (!editingId) return;
+      var field = null;
+      if (focusEditField === 'text') field = scrapList.querySelector('.clip-edit-form textarea');
+      if (!field) field = scrapList.querySelector('.clip-edit-form input');
+      if (focusEditField) {
+        focusEditField = null;
+        if (field) { try { field.focus(); if (field.setSelectionRange && field.value) field.setSelectionRange(field.value.length, field.value.length); } catch (e) {} }
+        return;
+      }
+      if (editFocus) {
+        var target = editFocus.field === 'text' ? scrapList.querySelector('.clip-edit-form textarea') : scrapList.querySelector('.clip-edit-form input');
+        if (target) {
+          try {
+            target.focus();
+            if (editFocus.start != null && target.setSelectionRange) target.setSelectionRange(editFocus.start, editFocus.end);
+          } catch (e) {}
+        }
+      }
+    }
     var items = scrap.filter(function (e) { return clipVisible(e, q, folderVal); });
+    if (!scrap.length) {
+      var dropEmpty = document.createElement('div');
+      dropEmpty.className = 'drop-empty';
+      dropEmpty.textContent = 'Drag text here, or click Add.';
+      scrapList.appendChild(dropEmpty);
+      updateOriginOutlines(false);
+      restoreEditFocus();
+      return;
+    }
     if (folderVal && folderVal.indexOf('smart:') === 0) {
       var sfView = smartFolderById(folderVal.slice(6));
       if (sfView) {
@@ -4913,17 +5600,11 @@
           n0.className = 'scrap-empty'; n0.textContent = 'No clips in this folder yet';
           scrapList.appendChild(n0);
         }
+        appendDropTail();
         updateOriginOutlines(false);
+        restoreEditFocus();
         return;
       }
-    }
-    if (!scrap.length && !smart.length) {
-      var empty = document.createElement('div');
-      empty.className = 'scrap-empty';
-      empty.textContent = 'Drag selected text here, or use + Add.';
-      scrapList.appendChild(empty);
-      updateOriginOutlines(false);
-      return;
     }
     var humanGroups = {};
     var smartGroups = {};
@@ -4952,18 +5633,20 @@
       if (!f) return;
       var list = smartGroups[f.id] || [];
       if (folderVal === '__unfiled__' && !list.length) return;
+      if (!list.length && !f.source) return;
       scrapList.appendChild(appendFolderNode('smart', f, f.name, 'smart:' + f.id, list, { clipsById: clipsById }));
     });
     unfiled.forEach(function (e) { scrapList.appendChild(buildClipItem(e, clipsById)); });
-    if (!items.length && !smart.length) {
+    if (!items.length) {
       var none = document.createElement('div');
       none.className = 'scrap-empty';
       none.textContent = 'No clips match';
       scrapList.appendChild(none);
     }
+    appendDropTail();
     updateOriginOutlines(false);
+    restoreEditFocus();
   }
-
   // ── pane: autosave and editors ──────────────────────────────────────────
   function isDocked() { return document.documentElement.classList.contains('docked'); }
   function extractSplit(res) {
@@ -5066,10 +5749,13 @@
       return Promise.resolve();
     }
     if (paneSaved) paneSaved.textContent = 'Saving…';
-    return Promise.all(jobs).then(function () {
-      if (paneSaved) paneSaved.textContent = 'Saved';
-      renderScrap();
-      publish();
+    return Promise.all(jobs).then(function (results) {
+      var failed = results.some(function (r) { return r === false; });
+      if (paneSaved) paneSaved.textContent = failed ? 'Not saved' : 'Saved';
+      if (!failed) {
+        renderScrap();
+        publish();
+      }
     }).catch(function (e) {
       if (paneSaved) paneSaved.textContent = 'Not saved';
       flash(e.message || String(e));
@@ -5107,6 +5793,7 @@
     if (openClipId && openClipId !== id) flushPaneEdits();
     openClipId = id;
     setActiveOrigin(id);
+    updateRowStateClasses();
     renderPane(clip);
     applyPaneLayout();
     publish();
@@ -5141,6 +5828,7 @@
     applyPaneLayout();
     if (!skipWorkspace && framed) call('window.workspace', { open: false }, 3000).catch(function () {});
     updateOriginOutlines(false);
+    updateRowStateClasses();
     if (historyMode) revealToHost();
     publish();
   }
@@ -5973,11 +6661,12 @@
     return { folder: '', folderRow: null, pane: false };
   }
   function dragOverAt(x, y) {
-    if (!listColEl) return;
-    listColEl.classList.add('dragover');
     var target = dropTargetAt(x, y);
+    if (target.pane) { clearDropHover(); return; }
+    if (listColEl) listColEl.classList.add('dragover');
+    if (scrapList) scrapList.classList.add('dragover');
     var f = target.folderRow;
-    listColEl.querySelectorAll('.folder-row.drop-hover').forEach(function (n) {
+    if (listColEl) listColEl.querySelectorAll('.folder-row.drop-hover').forEach(function (n) {
       if (n !== f) n.classList.remove('drop-hover');
     });
     if (f) f.classList.add('drop-hover');
@@ -5988,7 +6677,7 @@
   function airisDragDrop(x, y, get, types, meta) {
     clearDropHover();
     try {
-      var p = handleDropAt(x, y, get, []);
+      var p = handleDropAt(x, y, get, [], meta);
       if (p && typeof p.catch === 'function') {
         p.catch(function (err) { aiStatus(String((err && err.message) || err), 'err'); });
       }
@@ -5996,12 +6685,65 @@
       aiStatus(String((err && err.message) || err), 'err');
     }
   }
-  function handleDropAt(x, y, get, files) {
+  function importLocalFiles(fileList, targetFolder) {
+    var files = Array.isArray(fileList) ? fileList : [];
+    var textExts = ['.txt', '.md', '.csv'];
+    var imgExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
+    var accepted = [];
+    var refusedNames = [];
+    files.forEach(function (file) {
+      var name = file && file.name ? String(file.name) : 'file';
+      var low = name.toLowerCase();
+      var isText = textExts.some(function (ext) { return low.slice(-ext.length) === ext; });
+      var isImg = imgExts.some(function (ext) { return low.slice(-ext.length) === ext; });
+      if (isText && file.size <= 200 * 1024) { accepted.push({ file: file, kind: 'text', name: name }); return; }
+      if (isImg && file.size <= 1024 * 1024) { accepted.push({ file: file, kind: 'image', name: name }); return; }
+      refusedNames.push(name);
+    });
+    if (!accepted.length) {
+      aiStatus('Refused: ' + refusedNames.join(', ') + '. Only .txt, .md, .csv (<=200 KB) and png/jpeg/gif/webp (<=1 MB) are accepted.', 'err');
+      return Promise.resolve(null);
+    }
+    var readAll = accepted.map(function (item) {
+      var p = item.kind === 'text' ? readFileText(item.file) : readFileDataUrl(item.file);
+      return p.then(function (content) { return { kind: item.kind, name: item.name, content: content }; });
+    });
+    return Promise.all(readAll).then(function (loaded) {
+      var dir = currentPath ? dirname(currentPath) : '/Documents';
+      return transact(function (s) {
+        ensureParents(s, dir + '/x');
+        var now = Date.now();
+        var saved = [];
+        loaded.forEach(function (item) {
+          var path = uniqueStorePath(s, dir, item.name);
+          s.files[path] = {
+            path: path, name: basename(path), type: item.kind,
+            size: byteLength(item.content), created: now, modified: now,
+            content: item.content
+          };
+          saved.push(path);
+        });
+        return saved;
+      });
+    }).then(function (savedPaths) {
+      var entries = savedPaths.map(function (p) {
+        return makeClipEntry(p, 'file', null, null, { origin: { type: 'file', path: p }, folder: targetFolder });
+      });
+      addClipObjects(entries);
+      var msg = 'Added ' + entries.length + ' file clip' + (entries.length === 1 ? '' : 's') + '.';
+      if (refusedNames.length) msg += ' Refused: ' + refusedNames.join(', ') + '.';
+      aiStatus(msg, refusedNames.length ? 'err' : '');
+      return entries;
+    }).catch(function (e) { aiStatus(String((e && e.message) || e), 'err'); return null; });
+  }
+  function handleDropAt(x, y, get, files, meta) {
     function g(mime) {
       try { var v = get ? get(mime) : ''; return v == null ? '' : String(v); } catch (e) { return ''; }
     }
     var target = dropTargetAt(x, y);
+    if (target.pane) return;
     var targetFolder = target.folder;
+    var fromApp = meta && meta.from ? String(meta.from) : '';
     var xFilesRaw = g('application/x-airis-files');
     var originRaw = g('application/x-airis-origin');
     var clipRaw = g('application/x-airis-clip');
@@ -6065,61 +6807,15 @@
       var origin = null;
       try { origin = JSON.parse(originRaw); } catch (e) {}
       if (!origin || typeof origin !== 'object') { aiStatus('Could not read the dropped origin.', 'err'); return; }
-      var otext = plain.trim() || String(origin.quote || '').trim();
+      var otext = plain.trim() || String(origin.quote || origin.title || '').trim();
       if (!otext) { aiStatus('The dropped item had no text.', 'err'); return; }
-      addClip(otext, 'text', null, { origin: origin, folder: targetFolder });
+      addClip(otext, 'text', null, { origin: origin, from: fromApp, folder: targetFolder });
       aiStatus('Added a clipping with its origin.', '');
       return;
     }
 
     if (files.length) {
-      var textExts = ['.txt', '.md', '.csv'];
-      var imgExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
-      var accepted = [];
-      var refusedNames = [];
-      files.forEach(function (file) {
-        var name = file && file.name ? String(file.name) : 'file';
-        var low = name.toLowerCase();
-        var isText = textExts.some(function (ext) { return low.slice(-ext.length) === ext; });
-        var isImg = imgExts.some(function (ext) { return low.slice(-ext.length) === ext; });
-        if (isText && file.size <= 200 * 1024) { accepted.push({ file: file, kind: 'text', name: name }); return; }
-        if (isImg && file.size <= 1024 * 1024) { accepted.push({ file: file, kind: 'image', name: name }); return; }
-        refusedNames.push(name);
-      });
-      if (!accepted.length) {
-        aiStatus('Refused: ' + refusedNames.join(', ') + '. Only .txt, .md, .csv (<=200 KB) and png/jpeg/gif/webp (<=1 MB) are accepted.', 'err');
-        return;
-      }
-      var readAll = accepted.map(function (item) {
-        var p = item.kind === 'text' ? readFileText(item.file) : readFileDataUrl(item.file);
-        return p.then(function (content) { return { kind: item.kind, name: item.name, content: content }; });
-      });
-      return Promise.all(readAll).then(function (loaded) {
-        var dir = currentPath ? dirname(currentPath) : '/Documents';
-        return transact(function (s) {
-          ensureParents(s, dir + '/x');
-          var now = Date.now();
-          var saved = [];
-          loaded.forEach(function (item) {
-            var path = uniqueStorePath(s, dir, item.name);
-            s.files[path] = {
-              path: path, name: basename(path), type: item.kind,
-              size: byteLength(item.content), created: now, modified: now,
-              content: item.content
-            };
-            saved.push(path);
-          });
-          return saved;
-        });
-      }).then(function (savedPaths) {
-        var entries = savedPaths.map(function (p) {
-          return makeClipEntry(p, 'file', null, null, { origin: { type: 'file', path: p }, folder: targetFolder });
-        });
-        addClipObjects(entries);
-        var msg = 'Added ' + entries.length + ' file clip' + (entries.length === 1 ? '' : 's') + '.';
-        if (refusedNames.length) msg += ' Refused: ' + refusedNames.join(', ') + '.';
-        aiStatus(msg, refusedNames.length ? 'err' : '');
-      }).catch(function (e) { aiStatus(String((e && e.message) || e), 'err'); });
+      return importLocalFiles(files, targetFolder);
     }
 
     var uriLine = '';
@@ -6220,6 +6916,17 @@
     activeOriginId = null;
     selectedFolder = null;
     revealMissing = {};
+    editingId = null;
+    editState = null;
+    focusEditField = null;
+    closeRowMenu();
+    clearUndo();
+    moreOpen = false;
+    if (scrapMore) scrapMore.hidden = true;
+    if (scrapMoreBtn) scrapMoreBtn.setAttribute('aria-expanded', 'false');
+    composerOpen = false;
+    if (scrapComposer) scrapComposer.hidden = true;
+    clearComposerFields();
     hideDigest();
     if (historyBtn) historyBtn.setAttribute('aria-pressed', 'false');
     document.documentElement.classList.remove('history');
@@ -6228,12 +6935,13 @@
     if (scrapFilter) scrapFilter.value = '';
     if (scrapFolderFilter) scrapFolderFilter.value = '';
     if (scrapAiStatus) { scrapAiStatus.textContent = ''; scrapAiStatus.className = 'scrap-ai-status'; }
+    updateStatusVisibility();
     docEpoch++;
   }
-  function loadDocument(path) {
+  function loadDocument(path, force) {
     path = path ? normPath(path) : null;
     if (path === '') path = null;
-    var same = path === currentPath;
+    var same = path === currentPath && !force;
     if (!same) {
       flushPaneEdits();
       if (openClipId || (pane && !pane.hidden)) closePane(true);
@@ -6243,6 +6951,26 @@
     if (!same) resetDocUi();
     updateHeader();
     if (!path) {
+      setSavedBase(null, [], []);
+      if (hostId) {
+        return call('scrapbook.draft', {}, 6000).then(function (res) {
+          if (currentPath !== null || !hostId) return false;
+          var d = res && typeof res === 'object' ? res : {};
+          scrap = Array.isArray(d.scrapbook) ? clone(d.scrapbook) : [];
+          smart = SF.normalizeSmart(d.smartFolders, scrap);
+          SF.fillLocal(smart, scrap);
+          setSavedBase(null, scrap, smart);
+          renderScrap(); publish();
+          return true;
+        }, function (err) {
+          if (currentPath !== null) return false;
+          scrap = []; smart = [];
+          setSavedBase(null, scrap, smart);
+          renderScrap(); publish();
+          aiStatus('Could not load the draft: ' + String((err && err.message) || err), 'err');
+          return false;
+        });
+      }
       scrap = []; smart = [];
       renderScrap(); publish();
       return Promise.resolve(false);
@@ -6252,6 +6980,7 @@
       var f = storeCache.files[path];
       if (!f) {
         scrap = []; smart = [];
+        setSavedBase(path, scrap, smart);
         renderScrap(); publish();
         aiStatus('Document not found: ' + path, 'err');
         return false;
@@ -6259,6 +6988,7 @@
       scrap = Array.isArray(f.scrapbook) ? clone(f.scrapbook) : [];
       smart = SF.normalizeSmart(f.smartFolders, scrap);
       SF.fillLocal(smart, scrap);
+      setSavedBase(path, scrap, smart);
       renderScrap(); publish();
       return true;
     }).catch(function (e) { flash(e.message || String(e)); });
@@ -6267,32 +6997,37 @@
     d = d && typeof d === 'object' ? d : {};
     var nextHost = d.host || null;
     var nextPath = d.path ? normPath(d.path) : null;
+    var oldHost = hostId;
     hostId = nextHost;
     dockShown = !!d.shown;
     if (Object.prototype.hasOwnProperty.call(d, 'split')) dockSplit = extractSplit(d.split);
     document.documentElement.classList.toggle('docked', !!hostId);
     updatePaneNarrow();
     var changedPath = nextPath !== currentPath;
+    var reloadDraft = nextPath === null && oldHost !== nextHost;
     updateHeader();
-    if (changedPath) loadDocument(nextPath);
+    if (changedPath || reloadDraft) loadDocument(nextPath, reloadDraft && !changedPath);
     else {
       if (openClipId) applyPaneLayout();
       publish();
     }
   }
   function mergeScrapOnBroadcast(nextScrap) {
-    if (!openClipId) return nextScrap;
-    var localOpen = findClip(openClipId);
-    if (!localOpen) return nextScrap;
-    if (!nextScrap.some(function (c) { return c && c.id === openClipId; })) return nextScrap;
-    var pending = paneDirty || fileDirty || !!paneSaveTimer;
-    var inPane = document.activeElement && pane && pane.contains(document.activeElement);
-    if (!pending && !inPane) return nextScrap;
-    var merged = [];
-    nextScrap.forEach(function (c) {
-      if (c && c.id === openClipId) merged.push(clone(localOpen));
-      else merged.push(c);
-    });
+    var merged = nextScrap;
+    if (openClipId) {
+      var localOpen = findClip(openClipId);
+      var pending = paneDirty || fileDirty || !!paneSaveTimer;
+      var inPane = document.activeElement && pane && pane.contains(document.activeElement);
+      if (localOpen && (pending || inPane) && merged.some(function (c) { return c && c.id === openClipId; })) {
+        merged = merged.map(function (c) { return c && c.id === openClipId ? clone(localOpen) : c; });
+      }
+    }
+    if (editingId) {
+      var localEdit = findClip(editingId);
+      if (localEdit && merged.some(function (c) { return c && c.id === editingId; })) {
+        merged = merged.map(function (c) { return c && c.id === editingId ? clone(localEdit) : c; });
+      }
+    }
     return merged;
   }
   function onStoreBroadcast() {
@@ -6308,19 +7043,23 @@
           var docChanged = nextDocContent !== prevDocContent;
           var oldOpenClip = openClipId ? findClip(openClipId) : null;
           var oldOpenJson = oldOpenClip ? JSON.stringify(oldOpenClip) : '';
-          var nextScrap = Array.isArray(f.scrapbook) ? clone(f.scrapbook) : [];
+          var loadedScrap = Array.isArray(f.scrapbook) ? clone(f.scrapbook) : [];
+          var loadedSmart = SF.normalizeSmart(f.smartFolders, loadedScrap);
+          SF.fillLocal(loadedSmart, loadedScrap);
+          var nextScrap = mergeScrapOnBroadcast(clone(loadedScrap));
           var nextSmart = SF.normalizeSmart(f.smartFolders, nextScrap);
-          nextScrap = mergeScrapOnBroadcast(nextScrap);
           SF.fillLocal(nextSmart, nextScrap);
           var changed = JSON.stringify(nextScrap) !== JSON.stringify(scrap) || JSON.stringify(nextSmart) !== JSON.stringify(smart);
           var pending = paneDirty || fileDirty || !!paneSaveTimer;
           var inPane = document.activeElement && pane && pane.contains(document.activeElement);
+          setSavedBase(currentPath, loadedScrap, loadedSmart);
           if (changed) {
             scrap = nextScrap;
             smart = nextSmart;
             Object.keys(selectedClipIds).forEach(function (id) {
               if (!scrap.some(function (e) { return e.id === id; })) delete selectedClipIds[id];
             });
+            if (editingId && !findClip(editingId)) { editingId = null; editState = null; }
             renderScrap();
             publish();
           }
@@ -6328,6 +7067,8 @@
             var c = findClip(openClipId);
             if (!c) {
               closePane();
+            } else if (c.id === editingId) {
+              // keep the open clip while its inline edit form is being saved
             } else if (c.kind === 'file' && !pending && !inPane) {
               renderPane(c);
             } else if (c.kind !== 'file' && !pending && !inPane && JSON.stringify(c) !== oldOpenJson) {
@@ -6359,10 +7100,9 @@
   aiDigestClose.addEventListener('click', hideDigest);
   if (historyBtn) historyBtn.addEventListener('click', function () { setHistoryMode(!historyMode); });
   if (scrapMoreBtn) scrapMoreBtn.addEventListener('click', function () {
-    moreOpen = !moreOpen;
-    scrapMore.hidden = !moreOpen;
-    scrapMoreBtn.setAttribute('aria-expanded', moreOpen ? 'true' : 'false');
+    setOrganise(!moreOpen);
   });
+  if (scrapUndo) scrapUndo.addEventListener('click', function () { undoRemove(); });
   var mapTheseBtn = document.getElementById('scrapMapThese');
   if (mapTheseBtn) mapTheseBtn.addEventListener('click', function () {
     var target = targetItemsForToolbar();
@@ -6385,28 +7125,47 @@
   if (docPick) docPick.addEventListener('change', function () {
     if (docPick.value) loadDocument(docPick.value);
   });
-  document.getElementById('scrapAdd').addEventListener('click', function () {
+  if (scrapAdd) scrapAdd.addEventListener('click', function () { openComposer(); });
+  if (scrapComposerAdd) scrapComposerAdd.addEventListener('click', function () { composerAddClip(); });
+  if (scrapComposerCancel) scrapComposerCancel.addEventListener('click', function () { closeComposer(); });
+  if (scrapComposerFile) scrapComposerFile.addEventListener('click', function () {
+    if (filePickerOpen) {
+      filePickerOpen = false;
+      if (scrapFilePicker) scrapFilePicker.hidden = true;
+    } else openFilePicker();
+  });
+  if (scrapAddText) scrapAddText.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer(); }
+    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); composerAddClip(); }
+  });
+  if (scrapAddName) scrapAddName.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer(); }
+    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); composerAddClip(); }
+  });
+  if (scrapFileFilter) {
+    scrapFileFilter.addEventListener('input', renderFilePicker);
+    scrapFileFilter.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); filePickerOpen = false; if (scrapFilePicker) scrapFilePicker.hidden = true; if (scrapAddText) scrapAddText.focus(); return; }
+      if (e.key === 'ArrowDown') {
+        var first = scrapFileList ? scrapFileList.querySelector('.file-pick-row') : null;
+        if (first) { e.preventDefault(); first.focus(); }
+      }
+    });
+  }
+  if (scrapFromComputer) scrapFromComputer.addEventListener('click', function () {
     var why = clipAddRefusal();
     if (why) { aiStatus(why, 'err'); return; }
-    var ta = document.createElement('textarea');
-    ta.rows = 5;
-    ta.placeholder = 'Paste or type a clip…';
-    ta.setAttribute('aria-label', 'Clip text');
-    openDialog('Add clip', function (body) {
-      var p = document.createElement('p');
-      p.textContent = 'The kind (text, link or file) is detected automatically.';
-      body.append(p, ta);
-    }, [
-      { label: 'Cancel', onClick: closeDialog },
-      { label: 'Add', primary: true, onClick: function () {
-        var v = ta.value;
-        if (!v.trim()) { ta.focus(); return; }
-        var why2 = clipAddRefusal();
-        if (why2) { closeDialog(); aiStatus(why2, 'err'); return; }
-        closeDialog();
-        try { addClip(v, undefined, null, {}); } catch (err) { aiStatus(err.message || String(err), 'err'); }
-      } }
-    ]);
+    if (scrapFileInput) scrapFileInput.click();
+  });
+  if (scrapFileInput) scrapFileInput.addEventListener('change', function () {
+    var fileList = scrapFileInput.files ? Array.prototype.slice.call(scrapFileInput.files) : [];
+    scrapFileInput.value = '';
+    if (!fileList.length) return;
+    var why = clipAddRefusal();
+    if (why) { aiStatus(why, 'err'); return; }
+    importLocalFiles(fileList, null).then(function (entries) {
+      if (entries && entries.length) closeComposer();
+    });
   });
   var clipSelBtn = document.getElementById('scrapClipSel');
   clipSelBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -6442,7 +7201,6 @@
   scrapSparkles.addEventListener('click', function () {
     if (hasKeywordFolders()) ungroupClips(); else groupClips();
   });
-  document.getElementById('scrapBusy').addEventListener('click', loadBusyDemo);
 
   if (paneTitle) {
     paneTitle.addEventListener('input', function () {
@@ -6484,36 +7242,71 @@
   });
 
   function clearDropHover() {
-    if (!listColEl) return;
-    listColEl.classList.remove('dragover');
-    listColEl.querySelectorAll('.folder-row.drop-hover').forEach(function (n) { n.classList.remove('drop-hover'); });
+    if (listColEl) listColEl.classList.remove('dragover');
+    if (scrapList) scrapList.classList.remove('dragover');
+    if (listColEl) listColEl.querySelectorAll('.folder-row.drop-hover').forEach(function (n) { n.classList.remove('drop-hover'); });
   }
-  if (scrapEl) {
-    scrapEl.addEventListener('dragenter', function (e) {
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-      if (listColEl) listColEl.classList.add('dragover');
-    });
-    scrapEl.addEventListener('dragover', function (e) {
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-      dragOverAt(e.clientX, e.clientY);
-    });
-    scrapEl.addEventListener('dragleave', function (e) {
-      if (!scrapEl.contains(e.relatedTarget)) clearDropHover();
-    });
-    scrapEl.addEventListener('drop', function (e) {
-      e.preventDefault();
-      clearDropHover();
-      var dt = e.dataTransfer;
-      var getter = function (mime) { try { return dt ? dt.getData(mime) || '' : ''; } catch (err) { return ''; } };
-      var fs2 = dt && dt.files ? Array.prototype.slice.call(dt.files) : [];
-      try {
-        var p = handleDropAt(e.clientX, e.clientY, getter, fs2);
-        if (p && typeof p.catch === 'function') p.catch(function (err) { aiStatus(String((err && err.message) || err), 'err'); });
-      } catch (err) { aiStatus(String((err && err.message) || err), 'err'); }
+  function isTextEntry(el) {
+    if (!el || !el.tagName) return false;
+    var tag = el.tagName.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+    return !!(el.isContentEditable || (el.closest && el.closest('[contenteditable="true"]')));
+  }
+  function insidePaneEl(el) {
+    return !!(el && el.closest && el.closest('#pane'));
+  }
+  document.addEventListener('dragenter', function (e) {
+    if (insidePaneEl(e.target)) return;
+    if (!e.dataTransfer) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (listColEl) listColEl.classList.add('dragover');
+    if (scrapList) scrapList.classList.add('dragover');
+  });
+  document.addEventListener('dragover', function (e) {
+    if (insidePaneEl(e.target) || dropTargetAt(e.clientX, e.clientY).pane) { clearDropHover(); return; }
+    if (!e.dataTransfer) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    dragOverAt(e.clientX, e.clientY);
+  });
+  document.addEventListener('dragleave', function (e) {
+    if (!e.relatedTarget || !document.documentElement.contains(e.relatedTarget)) clearDropHover();
+  });
+  document.addEventListener('drop', function (e) {
+    if (insidePaneEl(e.target) || dropTargetAt(e.clientX, e.clientY).pane) return;
+    e.preventDefault();
+    clearDropHover();
+    var dt = e.dataTransfer;
+    var getter = function (mime) { try { return dt ? dt.getData(mime) || '' : ''; } catch (err) { return ''; } };
+    var fs2 = dt && dt.files ? Array.prototype.slice.call(dt.files) : [];
+    try {
+      var p = handleDropAt(e.clientX, e.clientY, getter, fs2);
+      if (p && typeof p.catch === 'function') p.catch(function (err) { aiStatus(String((err && err.message) || err), 'err'); });
+    } catch (err) { aiStatus(String((err && err.message) || err), 'err'); }
+  });
+  document.addEventListener('dragend', function () { clearDropHover(); });
+  if (scrapList) {
+    scrapList.addEventListener('click', function (e) {
+      if (e.target === scrapList || (e.target.closest && e.target.closest('.drop-empty, .drop-tail, .scrap-empty'))) {
+        try { scrapList.focus(); } catch (err) {}
+      }
     });
   }
+  document.addEventListener('paste', function (e) {
+    var active = document.activeElement;
+    if (isTextEntry(active)) return;
+    var listFocused = active === scrapList || (scrapList && scrapList.contains(active));
+    if (!listFocused) return;
+    var cd = e.clipboardData;
+    if (!cd) return;
+    var plain = '';
+    var uri = '';
+    try { plain = cd.getData('text/plain') || ''; uri = cd.getData('text/uri-list') || ''; } catch (err) {}
+    if (!String(plain).trim() && !String(uri).trim()) return;
+    e.preventDefault();
+    addPastedText(plain, uri);
+  });
 
   window.addEventListener('beforeunload', function () {
     flushPaneEdits();
@@ -6529,7 +7322,15 @@
     { name: 'setFolder', args: { id: 'string', folder: 'string' }, effect: 'write', agent: true },
     { name: 'open', args: { path: 'string' }, effect: 'read', agent: true },
     { name: 'history', args: { on: 'boolean' }, effect: 'read', agent: true },
-    { name: 'runContextAction', args: { ids: 'array', prompt: 'string' }, effect: 'write', agent: true }
+    { name: 'runContextAction', args: { ids: 'array', prompt: 'string' }, effect: 'write', agent: true },
+    { name: 'edit', args: { id: 'string', label: 'string', text: 'string' }, effect: 'write', agent: true },
+    { name: 'insert', args: { id: 'string' }, effect: 'write', agent: true },
+    { name: 'undoRemove', args: {}, effect: 'write', agent: true },
+    { name: 'addFile', args: { path: 'string' }, effect: 'write', agent: true },
+    { name: 'organise', args: { open: 'boolean' }, effect: 'read', agent: true },
+    { name: 'compose', args: { open: 'boolean' }, effect: 'read', agent: true },
+    { name: 'renameFolder', args: { from: 'string', to: 'string' }, effect: 'write', agent: true },
+    { name: 'removeFolder', args: { name: 'string' }, effect: 'write', agent: true }
   ];
   function clipSummary(e) {
     return {
@@ -6545,6 +7346,8 @@
       shown: dockShown,
       history: historyMode,
       open: openClipId || null,
+      organise: moreOpen,
+      composing: composerOpen,
       count: scrap.length,
       smartCount: smart.length,
       clips: scrap.slice(0, 200).map(clipSummary),
@@ -6572,13 +7375,69 @@
     if (action === 'list') return publishedState();
     if (action === 'add' || action === 'clip') {
       if (typeof args.text !== 'string') throw new Error('text must be a string');
-      if (currentPath === null) throw new Error('save the document first');
+      var why = clipAddRefusal();
+      if (why) throw new Error(why);
       var cite = null;
       if (typeof args.title === 'string' && typeof args.url === 'string' && args.title.trim() && args.url.trim()) {
         cite = { title: args.title.trim(), url: args.url.trim() };
       }
       var entry = addClip(args.text, undefined, cite, {});
       return { path: currentPath, count: scrap.length, id: entry && entry.id };
+    }
+    if (action === 'edit') {
+      if (typeof args.id !== 'string' || !args.id) throw new Error('id must be a string');
+      var editClip = findClip(args.id);
+      if (!editClip) throw new Error('no such clip');
+      var hasLabel = typeof args.label === 'string';
+      var hasText = typeof args.text === 'string';
+      applyClipEdit(editClip, args.label, args.text, hasLabel, hasText);
+      finishClipEdit(editClip);
+      return { path: currentPath, id: editClip.id, label: editClip.label, text: editClip.text };
+    }
+    if (action === 'insert') {
+      if (typeof args.id !== 'string' || !args.id) throw new Error('id must be a string');
+      var insClip = findClip(args.id);
+      if (!insClip) throw new Error('no such clip');
+      insertClipEntry(insClip);
+      return { path: currentPath, id: insClip.id, inserted: true };
+    }
+    if (action === 'undoRemove') {
+      var put = undoRemove();
+      return { path: currentPath, restored: !!put, id: put ? put.id : null, count: scrap.length };
+    }
+    if (action === 'addFile') {
+      if (typeof args.path !== 'string' || !args.path.trim()) throw new Error('path must be a string');
+      var fp = normPath(args.path);
+      if (!fp) throw new Error('path required');
+      var whyFile = clipAddRefusal();
+      if (whyFile) throw new Error(whyFile);
+      return readStore().then(function () {
+        if (!storeCache.files || !storeCache.files[fp]) throw new Error('no such file: ' + fp);
+        var fileEntry = makeClipEntry(fp, 'file', null, null, { origin: { type: 'file', path: fp } });
+        addClipObjects([fileEntry]);
+        return { path: currentPath, id: fileEntry.id, file: fp, count: scrap.length };
+      });
+    }
+    if (action === 'organise') {
+      if (typeof args.open !== 'boolean') throw new Error('open must be a boolean');
+      setOrganise(args.open);
+      return { path: currentPath, organise: moreOpen, count: scrap.length };
+    }
+    if (action === 'compose') {
+      if (typeof args.open !== 'boolean') throw new Error('open must be a boolean');
+      if (args.open) openComposer(); else closeComposer();
+      return { path: currentPath, composing: composerOpen, count: scrap.length };
+    }
+    if (action === 'renameFolder') {
+      if (typeof args.from !== 'string' || !args.from.trim()) throw new Error('from must be a string');
+      if (typeof args.to !== 'string' || !SF.cleanFolderName(args.to)) throw new Error('to must be a string');
+      var renamed = renameHumanFolder(args.from, args.to);
+      return { path: currentPath, from: args.from, to: SF.cleanFolderName(args.to), renamed: renamed, count: scrap.length };
+    }
+    if (action === 'removeFolder') {
+      if (typeof args.name !== 'string' || !args.name.trim()) throw new Error('name must be a string');
+      var moved = removeHumanFolder(args.name);
+      return { path: currentPath, name: args.name, moved: moved, count: scrap.length };
     }
     if (action === 'remove') {
       if (typeof args.id !== 'string' || !args.id) throw new Error('id must be a string');
@@ -6638,7 +7497,6 @@
         if (v && v.dock) applyDock({ host: v.dock.host, path: v.dock.path, shown: v.dock.shown, split: v.dock.split, mode: v.dock.mode });
       });
     }).catch(function () {}).then(readStore).then(function () {
-      if (!currentPath && hostId) return loadDocument(null);
       updateHeader();
       renderScrap();
       publish();

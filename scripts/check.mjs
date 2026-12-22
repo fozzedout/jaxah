@@ -281,6 +281,9 @@ ok(runCsp === C.csp.run, 'run.html CSP equals contract.csp.run');
 const scriptSrc = C.csp.shell.split(';').map((directive) => directive.trim()).find((directive) => /^script-src(?:\s|$)/.test(directive));
 ok(!!scriptSrc && !scriptSrc.split(/\s+/).includes("'unsafe-inline'"), 'shell script-src has no unsafe-inline');
 ok(runner.includes("self.origin !== 'null'"), 'run.html refuses a non-opaque origin');
+ok(exists('lib/drag-carry.js'), 'lib/drag-carry.js exists');
+ok(/<script src="\/lib\/drag-carry\.js"/.test(runner), 'run.html loads lib/drag-carry.js');
+ok(runner.indexOf('AirisCarry.install') > runner.indexOf('document.open()'), 'run.html installs AirisCarry after document.open()');
 for (const bad of C.sandbox.never) ok(!C.sandbox.iframe.split(/\s+/).includes(bad), `sandbox does not grant ${bad}`);
 const shell = read('shell.js');
 ok(!shell.includes('srcdoc'), 'shell.js never uses srcdoc');
@@ -308,6 +311,7 @@ ok(exists('terminal.js') && !/fetch\(|manifest\.json|airis\.contract/.test(read(
 
 // ── Workers asset limit (25 MiB per file)
 const ignore = read('.assetsignore').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+ok(!ignore.some((p) => p === 'lib' || p === 'lib/drag-carry.js' || p === 'lib/*.js' || p === 'lib/*'), 'lib/drag-carry.js is a served asset (not in .assetsignore)');
 (function walk(dir) {
   for (const n of fs.readdirSync(path.join(root, dir))) {
     const rel = dir ? dir + '/' + n : n;

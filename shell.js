@@ -897,14 +897,18 @@ function normalisePhone() {
 /* ── Dock (the Scrapbook window attached to a document host window) ──────
    Any window that calls window.document is a document host, even when its
    path is null (a new document not saved yet): the own key in hostDocs decides.
-   On desktop one Scrapbook window docks to the focused host: a real window
+   On desktop one Scrapbook window docks to its document host: a real window
    directly below its host in the stacking order, following the host's flat
    rect, and stays visible while its host is open, flat, not minimised, not
-   full screen and drawable (focus on another window does not hide it). Mode
-   is 'inline' only on phone; the shell draws a Show/Hide Scrapbook toggle in
-   every desktop document host's head. lib/dock.js holds the pure geometry/rules. */
+   full screen and drawable (focus on another window does not hide it). The
+   dock belongs to that document and never follows focus or another host
+   while the document still wants it; only the explicit scrapbook action
+   moves it. Mode is 'inline' only on phone; the shell draws a Show/Hide
+   Scrapbook toggle in every desktop document host's head. lib/dock.js holds
+   the pure geometry/rules. */
 var DOCK_APP = 'scrapbook';
 var hostDocs = {};          // app id -> current document path (string) or null
+var hostDrafts = {};        // app id -> { scrapbook: [...], smartFolders: [...] } for an unsaved document
 var hostClipInfo = {};      // host id -> { path, hasClips } read on document publish/files.set
 var scrapHost = null;       // host app id the Scrapbook is attached to
 var scrapDockedHost = null; // non-null while the Scrapbook window exists as a dock
@@ -981,6 +985,58 @@ function refreshAllHostClips(store) {
     refreshHostClips(host, hostDocs[host], store);
   });
 }
+function cloneDraftValue(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+function hostDraftOf(host) {
+  var d = hostDrafts[host];
+  return {
+    scrapbook: d && Array.isArray(d.scrapbook) ? cloneDraftValue(d.scrapbook) : [],
+    smartFolders: d && Array.isArray(d.smartFolders) ? cloneDraftValue(d.smartFolders) : []
+  };
+}
+function setHostDraft(host, scrapbook, smartFolders) {
+  hostDrafts[host] = {
+    scrapbook: cloneDraftValue(scrapbook),
+    smartFolders: cloneDraftValue(smartFolders)
+  };
+}
+/* Append the saved new document's in-memory draft to its file record. Runs
+   before the dock event with the new path is sent. On failure the draft is
+   kept for the window and the human is told. */
+function flushDraftToFile(host, path) {
+  var d = hostDrafts[host];
+  if (!d) return true;
+  var sbAdd = Array.isArray(d.scrapbook) ? d.scrapbook : [];
+  var sfAdd = Array.isArray(d.smartFolders) ? d.smartFolders : [];
+  if (!sbAdd.length && !sfAdd.length) { delete hostDrafts[host]; return true; }
+  var cur = null;
+  try {
+    var raw = localStorage.getItem('airis.files.v1');
+    if (raw != null) cur = JSON.parse(raw);
+  } catch (e) { cur = null; }
+  if (!cur || typeof cur !== 'object' || !cur.files || typeof cur.files !== 'object' ||
+      !Object.prototype.hasOwnProperty.call(cur.files, path) || !cur.files[path] || typeof cur.files[path] !== 'object') {
+    whisperSay('The Scrapbook draft could not be added to ' + dockPathName(path) + '; it is kept for this window.', 'Scrapbook');
+    return false;
+  }
+  var next = cloneDraftValue(cur);
+  var f = next.files[path];
+  f.scrapbook = (Array.isArray(f.scrapbook) ? f.scrapbook : []).concat(cloneDraftValue(sbAdd));
+  if (sfAdd.length || !Array.isArray(f.smartFolders)) {
+    f.smartFolders = (Array.isArray(f.smartFolders) ? f.smartFolders : []).concat(cloneDraftValue(sfAdd));
+  }
+  next.rev = (typeof cur.rev === 'number' && isFinite(cur.rev) ? cur.rev : 0) + 1;
+  try { localStorage.setItem('airis.files.v1', JSON.stringify(next)); }
+  catch (e2) {
+    whisperSay('The Scrapbook draft could not be saved with ' + dockPathName(path) + ' (storage full or blocked); it is kept for this window.', 'Scrapbook');
+    return false;
+  }
+  refreshAllHostClips(next);
+  broadcast({ event: 'files', rev: next.rev }, 'files');
+  delete hostDrafts[host];
+  return true;
+}
 function hostWanted(host) {
   if (!host || host === DOCK_APP || !openWins[host] ||
       !Object.prototype.hasOwnProperty.call(hostDocs, host)) return false;
@@ -1033,8 +1089,8 @@ function splitActivePlan(state, dims, held, target) {
   var win = state && state.wins ? state.wins[host] : null;
   if (!win || win.where !== 'flat') return null;
   if (state && state.full === host) return null;
-  var focused = focusedWinId();
-  if (focused !== host && !focusInDock()) return null;
+  // The split plan stays while its host is flat, open and wants the
+  // Scrapbook, whatever has focus; layoutFor decides the host's z by focus.
   var layout = D.splitLayout({ width: dims.width, height: dims.height });
   if (!layout) return null;
   return { host: host, layout: layout };
@@ -1042,20 +1098,26 @@ function splitActivePlan(state, dims, held, target) {
 function layoutFor(state, dims, held) {
   state = state || slope;
   var places = S.layoutSlope(state, dims, held ? held.id : null);
-  var target = computeDockTarget(focusedWinId());
+  var focused = focusedWinId();
+  var target = computeDockTarget(focused);
   var split = splitActivePlan(state, dims, held, target);
   if (split) {
     var h = split.layout.host;
-    var maxZ = 0;
-    Object.keys(places).forEach(function (id) {
-      if (id === split.host) return;
-      var p = places[id];
-      if (p && p.mode === 'flat' && p.z > maxZ) maxZ = p.z;
-    });
+    var own = places[split.host];
+    var z = own && typeof own.z === 'number' ? own.z : 16;
+    if (focused === split.host || focusInDock()) {
+      var maxZ = 0;
+      Object.keys(places).forEach(function (id) {
+        if (id === split.host) return;
+        var p = places[id];
+        if (p && p.mode === 'flat' && p.z > maxZ) maxZ = p.z;
+      });
+      z = Math.max(17, maxZ + 1);
+    }
     places[split.host] = {
       mode: 'flat', scale: 1, width: h.w, height: h.h,
       x: h.x + h.w / 2, y: h.y + h.h / 2,
-      z: Math.max(17, maxZ + 1)
+      z: z
     };
   }
   return { places: places, split: split };
@@ -1342,6 +1404,7 @@ function syncDock(places, dims, splitInfo) {
     Object.keys(dockHostSent).forEach(function (id) { if (!openWins[id]) delete dockHostSent[id]; });
     paintScrapToggles();
     paintImportUpdates();
+    updateDragZone();
   } finally {
     dockSyncing = false;
   }
@@ -2276,6 +2339,7 @@ function openApp(id, opts) {
     if (dragState && dragState.from === id) dragAbort();
     else if (dragState && dragState.target === id) dragFinish(false);
     delete dragAccepts[id];
+    if (id === DOCK_APP) updateDragZone();
     frameGen[id] = (frameGen[id] || 0) + 1;
     abortStreamsFor(id);
     clearPublished(id);
@@ -2388,6 +2452,7 @@ function closeApp(id, opts) {
     dockScrapSent = '';
   }
   delete hostDocs[id];
+  delete hostDrafts[id];
   delete hostClipInfo[id];
   delete dockHostSent[id];
   delete restoreDocuments[id];
@@ -3690,6 +3755,29 @@ var dragState = null;
 var dragAccepts = Object.create(null);
 var DRAG_MAX_BYTES = 3 * 1024 * 1024;
 var DRAG_IDLE_MS = 60000;
+var dragZoneLast = null;
+/* The drag zone is open when the Scrapbook window is visible (docked and
+   shown, or standalone flat) and has declared non-empty drag.accept types. */
+function dragZoneOpen() {
+  var list = dragAccepts[DOCK_APP];
+  if (!openWins[DOCK_APP] || !Array.isArray(list) || !list.length) return false;
+  if (scrapDockedHost) {
+    var st = dockStatus(scrapDockedHost);
+    return !!(st && st.open && st.shown && st.host === scrapDockedHost);
+  }
+  var w = slope.wins[DOCK_APP];
+  if (!w || w.where !== 'flat') return false;
+  if (slope.full && slope.full !== DOCK_APP) return false;
+  var el = openWins[DOCK_APP];
+  if (el && (el.classList.contains('dock-hidden') || el.classList.contains('dock-tucked') || el.style.visibility === 'hidden')) return false;
+  return true;
+}
+function updateDragZone() {
+  var open = dragZoneOpen();
+  if (dragZoneLast === open) return;
+  dragZoneLast = open;
+  broadcast({ event: 'dragzone', open: open }, null);
+}
 function dragBytes(data) {
   var enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
   var total = 0;
@@ -3854,6 +3942,24 @@ function dragStart(id, a) {
     if (typeof a.data[k] !== 'string') throw new Error('drag data must be strings');
     data[k] = a.data[k];
   });
+  // The origin of a drag out of an app window is filled in from this frame's
+  // own record, never trusted from the caller.
+  if (data['application/x-airis-origin']) {
+    try {
+      var orig = JSON.parse(data['application/x-airis-origin']);
+      if (orig && typeof orig === 'object' && orig.type === 'app') {
+        var ownApp = byId[id];
+        orig.app = id;
+        orig.title = (ownApp && (ownApp.name || ownApp.title)) || id;
+        data['application/x-airis-origin'] = JSON.stringify(orig);
+      } else if (orig && typeof orig === 'object' && orig.type === 'document') {
+        var ownDoc = byId[id];
+        orig.app = id;
+        orig.appTitle = (ownDoc && ownDoc.name) || id;
+        data['application/x-airis-origin'] = JSON.stringify(orig);
+      }
+    } catch (e) {}
+  }
   if (dragBytes(data) > DRAG_MAX_BYTES) throw new Error('drag data too large');
   if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.isActive) {
     throw new Error('drag needs a user gesture');
@@ -3926,8 +4032,10 @@ var OPS = {
       if (typeof t === 'string' && t && clean.indexOf(t) === -1) clean.push(t);
     });
     dragAccepts[id] = clean;
+    if (id === DOCK_APP) updateDragZone();
     return true;
   },
+  'drag.zone': function () { return { open: dragZoneOpen() }; },
   'drag.start': function (id, a) { return dragStart(id, a); },
   'drag.move': function (id, a) {
     if (!dragState) return false;
@@ -4023,12 +4131,31 @@ var OPS = {
     var savingNew = had && prev === null && typeof path === 'string' && !!path;
     var wasWanted = had && hostWanted(id);
     if (changed && !savingNew && (id === scrapHost || id === scrapDockedHost)) endSplitForHost(id);
+    // A successful save of a new document binds its in-memory Scrapbook draft
+    // to the new file record before the dock event with the new path goes out.
+    if (savingNew && a.saved === true) flushDraftToFile(id, path);
     hostDocs[id] = path;
     refreshHostClips(id, path);
     if (savingNew && wasWanted) setScrapPref(path, true);
     saveWins();
     syncDock();
     return { path: path };
+  },
+  'scrapbook.draft': function (id, a) {
+    if (id !== DOCK_APP) throw new Error('only the Scrapbook may use scrapbook.draft');
+    var host = scrapDockedHost;
+    if (!openWins[DOCK_APP] || !host || !openWins[host] ||
+        !Object.prototype.hasOwnProperty.call(hostDocs, host)) {
+      throw new Error('Scrapbook is not docked to a document host');
+    }
+    if (hostDocs[host] !== null) throw new Error('the host document is saved; its Scrapbook is in the file record');
+    var isSet = a && (Object.prototype.hasOwnProperty.call(a, 'scrapbook') || Object.prototype.hasOwnProperty.call(a, 'smartFolders'));
+    if (!isSet) return hostDraftOf(host);
+    var sb = a.scrapbook === undefined ? [] : a.scrapbook;
+    var sf = a.smartFolders === undefined ? [] : a.smartFolders;
+    if (!Array.isArray(sb) || !Array.isArray(sf)) throw new Error('scrapbook and smartFolders must be arrays');
+    setHostDraft(host, sb, sf);
+    return true;
   },
   'window.workspace': function (id, a) {
     if (id !== DOCK_APP) throw new Error('only the Scrapbook window may use window.workspace');
