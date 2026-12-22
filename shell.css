@@ -346,6 +346,13 @@ button { font: inherit; color: inherit; }
     box-shadow: -18px 10px 36px rgba(82, 61, 56, .18), var(--shadow-elev);
   }
   .window[data-dock] > iframe { border-radius: 0 0 0 var(--radius-md); }
+  /* Item view: the item editor pane sits exactly where the document body is,
+     so the frame starts at the top while the dock head only covers the list
+     column (both workspace heads use --dock-list-w set by shell.js). */
+  .window[data-dock][data-dock-view="item"] > iframe {
+    inset: 0 auto auto 0;
+    height: calc(var(--room-h) - 2px);
+  }
   .window[data-dock] > .slope-head {
     cursor: default;
     padding: 0 calc(var(--dock-tuck, 12px) + 6px) 0 10px;
@@ -358,6 +365,11 @@ button { font: inherit; color: inherit; }
   html[data-theme="light"] .window[data-dock] > .slope-head {
     background: color-mix(in srgb, var(--bg-canvas) 90%, #6b4f43);
     box-shadow: inset 0 -1px 0 rgba(80, 40, 30, .10);
+  }
+  .window[data-dock][data-dock-view] > .slope-head {
+    width: var(--dock-list-w, 100%);
+    max-width: 100%;
+    padding: 0 6px 0 10px;
   }
   .window[data-dock] > .slope-head .dock-folder { color: #5b9bf0; }
   html[data-theme="light"] .window[data-dock] > .slope-head .dock-folder { color: #2f6fc4; }

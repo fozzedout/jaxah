@@ -105,6 +105,19 @@ async function waitForFrame(frame, fn, arg, label) {
   try { await frame.waitForFunction(fn, arg, { timeout: TIMEOUT, polling: 'raf' }); }
   catch (e) { throw new Error(label + ': timed out'); }
 }
+async function frameCall(frame, op, args) {
+  return await frame.evaluate(({ op, args, timeout }) => new Promise((resolve) => {
+    const id = 'check-' + Math.random().toString(36).slice(2);
+    const h = (e) => {
+      if (!e.data || !e.data.airis || e.data.re !== id) return;
+      window.removeEventListener('message', h);
+      resolve(e.data);
+    };
+    window.addEventListener('message', h);
+    parent.postMessage({ airis: 1, id, op, args }, '*');
+    setTimeout(() => { window.removeEventListener('message', h); resolve({ timeout: true }); }, timeout);
+  }), { op, args: args || {}, timeout: TIMEOUT });
+}
 
 async function settle(page, selector) {
   await page.waitForFunction((sel) => {
@@ -752,6 +765,10 @@ async function s6() {
     });
     ok(savedClips.indexOf(unsavedClip) !== -1,
       label + ': unsaved clip is in new.wri.scrapbook after Save As (' + JSON.stringify(savedClips) + ')');
+    const draftsAfterSave = await page.evaluate(() => {
+      try { const s = JSON.parse(localStorage.getItem('airis-os.scrapbook.v1') || 'null'); return s ? s.drafts : null; } catch (e) { return null; }
+    });
+    ok(!draftsAfterSave || !draftsAfterSave.write, label + ': Save As removes the persisted draft');
     await waitForFrame(scrap, () => {
       const n = document.getElementById('unsavedNote');
       const r = n ? n.getBoundingClientRect() : { width: 0, height: 0 };
@@ -1183,6 +1200,407 @@ async function s14() {
   }
 }
 
+async function s15() {
+  const viewports = [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 720 },
+    { width: 1440, height: 900 },
+    { width: 1280, height: 800 },
+    { width: 800, height: 700 }
+  ];
+  for (const viewport of viewports) {
+    const label = `S15 ${viewport.width}x${viewport.height} left edge room`;
+    await scenario(label, viewport, {}, async (page) => {
+      await bootPage(page);
+      await putStore(page, savedStore(Date.now()));
+      const { frame } = await openApp(page, 'write');
+      await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+      await settle(page, '.window[data-app-id="write"]');
+      const hostBox = () => page.evaluate(() => {
+        const el = document.querySelector('.window[data-app-id="write"]');
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      });
+      const before = await hostBox();
+      await clickToggle(page, 'write', label);
+      await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+      await waitDockShown(page, 'write', label);
+      const g = await dockState(page, 'write');
+      assertDockGeometry(g, label);
+      const drawer = g.host.left - g.dock.left;
+      ok(drawer >= 220, label + ': drawer visible width >= MIN 220 (' + drawer + ')');
+      if (viewport.width <= 800) {
+        ok(near(g.host.left, 228, 2), label + ': left-edge host moved right to drawer+PAD (' + g.host.left + ')');
+        ok(g.dock.left >= -1, label + ': drawer starts inside the stage (' + g.dock.left + ')');
+      } else {
+        ok(near(g.host.left, before.left, 1), label + ': host with room is not moved (' + before.left + ' -> ' + g.host.left + ')');
+      }
+      await clickToggle(page, 'write', label + ' hide');
+      await waitToggle(page, 'write', false, label + ' show after hide', 'a.wri');
+      await waitDockHidden(page, label + ' hidden');
+      await settle(page, '.window[data-app-id="write"]');
+      const after = await hostBox();
+      ok(near(after.left, before.left, 1) && near(after.top, before.top, 1) &&
+        near(after.width, before.width, 1) && near(after.height, before.height, 1),
+        label + ': hiding the Scrapbook puts the host back exactly where it was (' +
+        JSON.stringify(before) + ' -> ' + JSON.stringify(after) + ')');
+
+      const slopeView = (viewport.width === 1440 && viewport.height === 900) ||
+        (viewport.width === 1280 && viewport.height === 800);
+      if (!slopeView) return;
+      await clickToggle(page, 'write', label + ' show again for slope carry');
+      await waitToggle(page, 'write', true, label + ' hide before slope carry', 'a.wri');
+      await waitDockShown(page, 'write', label + ' dock before slope carry');
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+      const flatBefore = await dockState(page, 'write');
+      assertDockGeometry(flatBefore, label + ' flat before slope carry', true);
+
+      const slopeState = () => page.evaluate(() => {
+        const h = document.querySelector('.window[data-app-id="write"]');
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        if (!h || !d) return null;
+        const scaleOf = (el) => {
+          const m = new DOMMatrix(getComputedStyle(el).transform);
+          return { a: m.a, d: m.d };
+        };
+        const hb = h.getBoundingClientRect();
+        const db = d.getBoundingClientRect();
+        return {
+          mode: h.getAttribute('data-slope'),
+          hostScale: scaleOf(h),
+          dockScale: scaleOf(d),
+          host: { left: hb.left, top: hb.top, right: hb.right, bottom: hb.bottom, width: hb.width, height: hb.height, z: parseFloat(getComputedStyle(h).zIndex) || 0 },
+          dock: { left: db.left, top: db.top, right: db.right, bottom: db.bottom, width: db.width, height: db.height, z: parseFloat(getComputedStyle(d).zIndex) || 0 },
+          dockVisible: getComputedStyle(d).visibility !== 'hidden' && db.width > 0 && db.height > 0,
+          dockHiddenClass: d.classList.contains('dock-hidden') || d.classList.contains('dock-tucked'),
+          dataDock: d.hasAttribute('data-dock'),
+          dockHost: d.getAttribute('data-dock-host')
+        };
+      });
+      const carryHead = async (x, y) => {
+        const head = page.locator('.window[data-app-id="write"] > .slope-head');
+        const hb = await head.boundingBox();
+        if (!hb) throw new Error(label + ': no write head box for slope carry');
+        const sx = hb.x + Math.min(70, Math.max(16, hb.width * 0.3));
+        const sy = hb.y + hb.height / 2;
+        await page.mouse.move(sx, sy);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 24 });
+        await page.waitForTimeout(60);
+        await page.mouse.up();
+      };
+      const assertSlopeAttached = (st, side) => {
+        ok(st && st.mode === 'slope', label + ': dragging to the ' + side + ' edge puts Write on the slope (mode ' + (st && st.mode) + ')');
+        if (!st) return;
+        ok(st.dockVisible && !st.dockHiddenClass && st.dataDock && st.dockHost === 'write',
+          label + ': ' + side + ' slope drawer is marked shown on Write (' + JSON.stringify({ vis: st.dockVisible, hidden: st.dockHiddenClass, host: st.dockHost }) + ')');
+        ok(st.hostScale.a < 1 && near(st.hostScale.a, st.hostScale.d, 0.001), label + ': host is drawn at its slope scale (' + st.hostScale.a + ')');
+        ok(near(st.dockScale.a, st.hostScale.a, 0.001) && near(st.dockScale.d, st.hostScale.a, 0.001),
+          label + ': ' + side + ' slope drawer is painted at the host scale (' + st.dockScale.a + ' vs ' + st.hostScale.a + ')');
+        const tuck = 12 * st.hostScale.a;
+        ok(st.dock.left < st.host.left, label + ': ' + side + ' slope drawer sits left of the host (' + st.dock.left + ' < ' + st.host.left + ')');
+        ok(st.dock.right <= st.host.left + tuck + 1.5 && st.dock.right >= st.host.left - 1.5,
+          label + ': ' + side + ' slope drawer right edge tucks under the host left by 12*scale (' +
+          st.dock.right + ' vs ' + (st.host.left + tuck) + ')');
+        ok(st.dock.left >= -1.5, label + ': ' + side + ' slope drawer starts inside the stage (' + st.dock.left + ')');
+        ok(st.dock.z < st.host.z, label + ': ' + side + ' slope drawer z is directly below the host (' + st.dock.z + ' < ' + st.host.z + ')');
+      };
+      const backToFlat = async (side) => {
+        const head = page.locator('.window[data-app-id="write"] > .slope-head');
+        const hb = await head.boundingBox();
+        if (!hb) throw new Error(label + ': no slope head box to bring back');
+        const sx = hb.x + Math.min(70, Math.max(8, hb.width * 0.3));
+        const sy = hb.y + hb.height / 2;
+        await page.mouse.move(sx, sy);
+        await page.mouse.down();
+        await page.mouse.move(viewport.width / 2, viewport.height / 2, { steps: 24 });
+        await page.waitForTimeout(60);
+        await page.mouse.up();
+        await waitForPage(page, () => {
+          const h = document.querySelector('.window[data-app-id="write"]');
+          return !!h && h.getAttribute('data-slope') === 'flat';
+        }, null, label + ' host flat after ' + side + ' carry');
+        await waitDockShown(page, 'write', label + ' dock flat after ' + side + ' carry');
+        await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+        const flat = await dockState(page, 'write');
+        assertDockGeometry(flat, label + ' flat after ' + side + ' carry', true);
+        const stF = await slopeState();
+        ok(stF && near(stF.hostScale.a, 1, 0.001) && near(stF.dockScale.a, 1, 0.001),
+          label + ': ' + side + ' carry back to flat restores scale 1 (' + JSON.stringify(stF && [stF.hostScale.a, stF.dockScale.a]) + ')');
+      };
+
+      await carryHead(120, viewport.height / 2);
+      await waitForPage(page, () => {
+        const h = document.querySelector('.window[data-app-id="write"]');
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        return !!h && h.getAttribute('data-slope') === 'slope' && !!d && d.hasAttribute('data-dock') &&
+          !d.classList.contains('dock-hidden') && !d.classList.contains('dock-tucked');
+      }, null, label + ' left slope drawer');
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+      const leftSt = await slopeState();
+      assertSlopeAttached(leftSt, 'left');
+      ok(leftSt && leftSt.host.left + leftSt.host.width / 2 < viewport.width / 2,
+        label + ': left-edge host is on the left side (' + (leftSt && (leftSt.host.left + leftSt.host.width / 2)) + ')');
+      const leftStatus = await page.evaluate(() => window.airis.state().windows.dock);
+      ok(leftStatus && leftStatus.shown && leftStatus.view === null && leftStatus.workspace === 'drawer_open',
+        label + ': dock status reports shown for the slope host (' + JSON.stringify(leftStatus) + ')');
+      const leftToggle = await toggleInfo(page, 'write');
+      ok(leftToggle && leftToggle.shown === '1' && /^Hide Scrapbook/.test(leftToggle.text || ''),
+        label + ': slope host head toggle reads Hide (' + JSON.stringify(leftToggle && leftToggle.text) + ')');
+      const scrap = await scrapFrame(page);
+      const leftZone = await frameCall(scrap, 'drag.zone', {});
+      ok(leftZone.ok && leftZone.value && leftZone.value.open === true,
+        label + ': drag zone is open for the slope drawer (' + JSON.stringify(leftZone.value || leftZone) + ')');
+      const drawerBox = await page.locator('.window[data-app-id="scrapbook"]').boundingBox();
+      if (!drawerBox) throw new Error(label + ': no slope drawer box to press');
+      await page.mouse.click(drawerBox.x + drawerBox.width / 2, drawerBox.y + drawerBox.height / 2);
+      await waitForPage(page, () => {
+        const h = document.querySelector('.window[data-app-id="write"]');
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        if (!h || !d) return false;
+        const hs = new DOMMatrix(getComputedStyle(h).transform);
+        const ds = new DOMMatrix(getComputedStyle(d).transform);
+        return h.getAttribute('data-slope') === 'flat' &&
+          Math.abs(hs.a - 1) < 0.001 && Math.abs(ds.a - 1) < 0.001;
+      }, null, label + ' pair flat after one press on the drawer');
+      await waitDockShown(page, 'write', label + ' dock flat after drawer press');
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+      assertDockGeometry(await dockState(page, 'write'), label + ' pair flat after one press on the drawer', true);
+
+      await carryHead(viewport.width - 120, viewport.height / 2);
+      await waitForPage(page, () => {
+        const h = document.querySelector('.window[data-app-id="write"]');
+        const d = document.querySelector('.window[data-app-id="scrapbook"]');
+        return !!h && h.getAttribute('data-slope') === 'slope' && !!d && d.hasAttribute('data-dock') &&
+          !d.classList.contains('dock-hidden') && !d.classList.contains('dock-tucked');
+      }, null, label + ' right slope drawer');
+      await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+      const rightSt = await slopeState();
+      assertSlopeAttached(rightSt, 'right');
+      ok(rightSt && rightSt.host.left + rightSt.host.width / 2 > viewport.width / 2,
+        label + ': right-edge host is on the right side (' + (rightSt && (rightSt.host.left + rightSt.host.width / 2)) + ')');
+      await backToFlat('right');
+    });
+  }
+}
+
+async function s16() {
+  const label = 'S16 1024x768 item workspace';
+  await scenario(label, { width: 1024, height: 768 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+    const scrap = await scrapFrame(page);
+    const before = await dockState(page, 'write');
+    const res = await frameCall(scrap, 'window.workspace', { open: true, view: 'item' });
+    ok(res.ok && res.value && res.value.view === 'item' && res.value.split, label + ': workspace returns item and split panes ' + JSON.stringify(res.value));
+    await waitForPage(page, () => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      return !!d && d.getAttribute('data-dock-view') === 'item';
+    }, null, label + ' item view painted');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const g = await dockState(page, 'write');
+    ok(g.dock && g.host, label + ': host and dock exist');
+    ok(near(g.dock.left, before.dock.left, 2), label + ': item dock starts at the normal dock x (' + g.dock.left + ')');
+    ok(near(g.dock.right, g.host.right, 2), label + ': item dock ends at the host right (' + g.dock.right + ' vs ' + g.host.right + ')');
+    ok(near(g.dock.top, g.host.top + 34, 2), label + ': item dock starts below the host head (' + g.dock.top + ')');
+    ok(near(g.dock.bottom, g.host.bottom, 2), label + ': item dock ends with the host (' + g.dock.bottom + ')');
+    ok(g.dock.z > g.host.z, label + ': item dock z is above its host (' + g.dock.z + ' > ' + g.host.z + ')');
+    ok(near(g.dock.left, before.dock.left, 2) && near(g.host.left, before.host.left, 2), label + ': host did not move for item view');
+    const split = res.value.split;
+    ok(near(split.list + g.host.width, g.dock.width, 3), label + ': dock width = list drawer + host width (' + split.list + '+' + g.host.width + ' vs ' + g.dock.width + ')');
+    ok(near(split.editor, g.host.width, 2), label + ': editor = host.w (' + split.editor + ' vs ' + g.host.width + ')');
+    const head = await page.evaluate(() => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      const h = d.querySelector(':scope > .slope-head');
+      const c = h.querySelector('.slope-dock-close');
+      const hr = h.getBoundingClientRect(), cr = c.getBoundingClientRect(), dr = d.getBoundingClientRect();
+      return { hl: hr.left, hr: hr.right, cl: cr.left, cr: cr.right, dl: dr.left };
+    });
+    ok(head.hr <= head.dl + split.list + 3, label + ': dock head ends over the list column only (' + head.hr + ' <= ' + (head.dl + split.list) + ')');
+    ok(head.cr <= head.dl + split.list + 3 && head.cl >= head.hl - 1, label + ': dock close X sits inside the list column');
+    const st = await page.evaluate(() => window.airis.state().windows.dock);
+    ok(st.open && st.shown && st.workspace === 'drawer_open' && st.view === 'item', label + ': state reports item workspace drawer_open ' + JSON.stringify(st));
+
+    // Carried drag from the Scrapbook in item view drops the dock below the host, then restores it.
+    const dragStart = await frameCall(scrap, 'drag.start', { data: { 'text/plain': 'clip' }, label: 'clip', x: 50, y: 50 });
+    ok(dragStart.ok, label + ': drag.start from the Scrapbook accepted');
+    await waitForPage(page, () => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      const h = document.querySelector('.window[data-app-id="write"]');
+      return parseFloat(getComputedStyle(d).zIndex) < parseFloat(getComputedStyle(h).zIndex);
+    }, null, label + ' dock lowered during drag');
+    const dragEnd = await frameCall(scrap, 'drag.end', { x: 50, y: 50, drop: false });
+    ok(dragEnd.ok, label + ': drag.end accepted');
+    await waitForPage(page, () => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      const h = document.querySelector('.window[data-app-id="write"]');
+      return parseFloat(getComputedStyle(d).zIndex) > parseFloat(getComputedStyle(h).zIndex);
+    }, null, label + ' dock restored after drag');
+
+    // Another window above the host sits above the item dock too; focusing the host puts host and dock on top.
+    await page.evaluate(() => window.airis.do('open', { id: 'calculator' }));
+    await waitForPage(page, () => {
+      const c = document.querySelector('.window[data-app-id="calculator"]');
+      return !!(c && c.classList.contains('focused'));
+    }, null, label + ' calculator focused');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"], .window[data-app-id="calculator"]');
+    const zs = await page.evaluate(() => {
+      const z = (id) => parseFloat(getComputedStyle(document.querySelector('.window[data-app-id="' + id + '"]')).zIndex) || 0;
+      return { h: z('write'), d: z('scrapbook'), c: z('calculator') };
+    });
+    ok(zs.h < zs.d && zs.d < zs.c, label + ': item dock stays between host and a window above it (' + JSON.stringify(zs) + ')');
+    const headBox = await page.locator('.window[data-app-id="scrapbook"] > .slope-head').boundingBox();
+    await page.mouse.click(headBox.x + 30, headBox.y + headBox.height / 2);
+    await waitForPage(page, () => window.airis.state().windows.focused === 'write', null, label + ' clicking the dock focuses the host');
+    const focus = await page.evaluate(() => {
+      const h = document.querySelector('.window[data-app-id="write"]');
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      return { h: h.classList.contains('focused'), d: d.classList.contains('focused') };
+    });
+    ok(focus.h && !focus.d, label + ': host has the focus ring, dock does not');
+
+    // Host drag/resize keeps item view and the dock follows.
+    const hb = await page.locator('.window[data-app-id="write"] > .slope-head').boundingBox();
+    await page.mouse.move(hb.x + 70, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 70, hb.y + hb.height / 2 + 36, { steps: 8 });
+    await page.mouse.up();
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    await page.evaluate(() => window.airis.do('resize', { id: 'write', edge: 'e', dx: -50, dy: 0 }));
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const afterMove = await dockState(page, 'write');
+    const st2 = await page.evaluate(() => window.airis.state().windows.dock);
+    ok(st2.view === 'item' && st2.workspace === 'drawer_open', label + ': item view survives host drag/resize');
+    ok(near(afterMove.dock.right, afterMove.host.right, 2) &&
+      near(afterMove.dock.top, afterMove.host.top + 34, 2) &&
+      near(afterMove.dock.bottom, afterMove.host.bottom, 2),
+      label + ': dock follows the moved/resized host in item view');
+
+    const splitRes = await frameCall(scrap, 'window.workspace', { open: true, view: 'split' });
+    ok(splitRes.ok && splitRes.value && splitRes.value.view === 'split', label + ': split workspace fits at 1024');
+    await waitForPage(page, () => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      return !!d && d.getAttribute('data-dock-view') === 'split';
+    }, null, label + ' split painted');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const splitState = await page.evaluate(() => window.airis.state().windows.dock);
+    ok(splitState.workspace === 'split_screen' && splitState.view === 'split', label + ': state reports split_screen');
+    const off = await frameCall(scrap, 'window.workspace', { open: false });
+    ok(off.ok && off.value && off.value.view === null && off.value.split === null, label + ': workspace off returns null/null');
+    await waitForPage(page, () => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      return !!d && !d.getAttribute('data-dock-view');
+    }, null, label + ' drawer restored');
+    const offState = await page.evaluate(() => window.airis.state().windows.dock);
+    ok(offState.workspace === 'drawer_open' && offState.view === null, label + ': workspace off returns to the drawer');
+  });
+}
+
+async function s17() {
+  const label = 'S17 drafts survive reload and close';
+  await scenario(label, { width: 1280, height: 720 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, blankStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, 'Untitled', label + ' write ready');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'this new document');
+    await waitDockShown(page, 'write', label);
+    let scrap = await scrapFrame(page);
+    const clip = { id: 'draft-1', kind: 'text', label: 'Draft clip', text: 'Draft clip body', added: Date.now() };
+    const set = await frameCall(scrap, 'scrapbook.draft', { scrapbook: [clip], smartFolders: [] });
+    ok(set.ok && set.value === true, label + ': draft set accepted');
+    const get1 = await frameCall(scrap, 'scrapbook.draft', {});
+    ok(get1.ok && get1.value && get1.value.scrapbook.length === 1 && get1.value.kept === false,
+      label + ': live draft returns the clip with kept false (' + JSON.stringify(get1.value) + ')');
+    const stored = await page.evaluate(() => {
+      try { const s = JSON.parse(localStorage.getItem('airis-os.scrapbook.v1') || 'null'); return s && s.drafts && s.drafts.write; } catch (e) { return null; }
+    });
+    ok(stored && Array.isArray(stored.scrapbook) && stored.scrapbook.length === 1,
+      label + ': draft is persisted in airis-os.scrapbook.v1.drafts');
+
+    await page.reload({ waitUntil: 'load' });
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      const f = d && d.querySelector('iframe');
+      return !!(w && d && f && f.contentWindow);
+    }, null, label + ' draft auto-opens the Scrapbook after reload');
+    await waitForPage(page, () => {
+      const s = window.airis.state().windows.dock;
+      return s.open && s.shown && s.path === null;
+    }, null, label + ' reload dock state');
+    await waitDockShown(page, 'write', label + ' reload');
+    scrap = await scrapFrame(page);
+    const get2 = await frameCall(scrap, 'scrapbook.draft', {});
+    ok(get2.ok && get2.value && get2.value.kept === true && get2.value.scrapbook.length === 1,
+      label + ': reloaded draft is kept and still has the clip (' + JSON.stringify(get2.value) + ')');
+
+    await page.evaluate(() => window.airis.do('close', { id: 'write' }));
+    await waitForPage(page, () => !document.querySelector('.window[data-app-id="write"]'), null, label + ' write closed');
+    const afterClose = await page.evaluate(() => {
+      try { const s = JSON.parse(localStorage.getItem('airis-os.scrapbook.v1') || 'null'); return s && s.drafts && s.drafts.write; } catch (e) { return null; }
+    });
+    ok(afterClose && afterClose.scrapbook.length === 1, label + ': closing the host keeps the draft');
+    await page.evaluate(() => window.airis.do('open', { id: 'write' }));
+    await waitForPage(page, () => {
+      const w = document.querySelector('.window[data-app-id="write"]');
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      const f = d && d.querySelector('iframe');
+      return !!(w && d && f && f.contentWindow);
+    }, null, label + ' draft auto-opens after reopening write');
+    scrap = await scrapFrame(page);
+    const get3 = await frameCall(scrap, 'scrapbook.draft', {});
+    ok(get3.ok && get3.value && get3.value.kept === true && get3.value.scrapbook.length === 1,
+      label + ': draft kept from the earlier window after reopen (' + JSON.stringify(get3.value) + ')');
+    await frameCall(scrap, 'scrapbook.draft', { scrapbook: [], smartFolders: [] });
+    const afterClearGet = await frameCall(scrap, 'scrapbook.draft', {});
+    ok(afterClearGet.ok && afterClearGet.value && afterClearGet.value.scrapbook.length === 0 &&
+      afterClearGet.value.smartFolders.length === 0 && afterClearGet.value.kept === false,
+      label + ': empty draft still reads as empty arrays with kept false');
+    await page.waitForTimeout(120);
+    const afterClear = await page.evaluate(() => {
+      try { const s = JSON.parse(localStorage.getItem('airis-os.scrapbook.v1') || 'null'); return s && s.drafts ? s.drafts.write : null; } catch (e) { return null; }
+    });
+    ok(!afterClear, label + ': setting both draft arrays empty removes the draft');
+  });
+}
+
+async function s18() {
+  const label = 'S18 800x700 split falls back to item';
+  await scenario(label, { width: 800, height: 700 }, {}, async (page) => {
+    await bootPage(page);
+    await putStore(page, savedStore(Date.now()));
+    const { frame } = await openApp(page, 'write');
+    await waitWriteLoaded(frame, '/Documents/a.wri', label + ' write ready');
+    await clickToggle(page, 'write', label);
+    await waitToggle(page, 'write', true, label + ' hide', 'a.wri');
+    await waitDockShown(page, 'write', label);
+    const scrap = await scrapFrame(page);
+    const res = await frameCall(scrap, 'window.workspace', { open: true, view: 'split' });
+    ok(res.ok && res.value && res.value.view === 'item' && res.value.split,
+      label + ': split too narrow falls back to item (' + JSON.stringify(res.value) + ')');
+    await waitForPage(page, () => {
+      const d = document.querySelector('.window[data-app-id="scrapbook"]');
+      return !!d && d.getAttribute('data-dock-view') === 'item';
+    }, null, label + ' item fallback painted');
+    await settle(page, '.window[data-app-id="write"], .window[data-app-id="scrapbook"]');
+    const g = await dockState(page, 'write');
+    ok(near(g.dock.right, g.host.right, 2) && near(g.dock.top, g.host.top + 34, 2) && near(g.dock.bottom, g.host.bottom, 2),
+      label + ': fallback item geometry sits over the host body');
+    ok(g.dock.z > g.host.z, label + ': fallback item dock is above the host');
+    const st = await page.evaluate(() => window.airis.state().windows.dock);
+    ok(st.workspace === 'drawer_open' && st.view === 'item', label + ': fallback reports drawer_open/item');
+    const off = await frameCall(scrap, 'window.workspace', { open: false });
+    ok(off.ok && off.value && off.value.view === null && off.value.split === null, label + ': closing item view returns null/null');
+  });
+}
+
 let browser;
 try {
   browser = await playwright.default.chromium.launch();
@@ -1195,7 +1613,7 @@ try {
   ]) {
     for (const kind of ['saved', 'blank']) tasks.push(() => s1(viewport, kind));
   }
-  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14);
+  tasks.push(s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18);
   let next = 0;
   async function worker() {
     for (;;) {

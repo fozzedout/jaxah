@@ -909,33 +909,75 @@ function normalisePhone() {
 var DOCK_APP = 'scrapbook';
 var hostDocs = {};          // app id -> current document path (string) or null
 var hostDrafts = {};        // app id -> { scrapbook: [...], smartFolders: [...] } for an unsaved document
+var hostDraftKept = {};     // app id -> true when the draft survived from an earlier window or page load
+var hostScrapOverride = {}; // app id -> session Show/Hide for an unsaved document
 var hostClipInfo = {};      // host id -> { path, hasClips } read on document publish/files.set
 var scrapHost = null;       // host app id the Scrapbook is attached to
 var scrapDockedHost = null; // non-null while the Scrapbook window exists as a dock
-var scrapSplit = false;     // the docked Scrapbook asked for the split workspace
+var scrapView = null;       // 'item' | 'split' workspace asked for by the docked Scrapbook, else null
+var dragRevealDock = false; // item view lowered below its host during a drag out of the Scrapbook
 var scrapSessionAsk = false; // the user's last Show/Hide this session was Show
 var dockHostSent = {};      // host id -> last dock event key
 var dockScrapSent = '';     // last dock event key sent to the Scrapbook window
 var dockSyncing = false;
 var SCRAP_STORE = 'airis-os.scrapbook.v1';
 var scrapPrefs = { open: {} };
+var scrapSaveWarned = false;
 try {
   var rawScrapPrefs = localStorage.getItem(SCRAP_STORE);
   if (rawScrapPrefs) {
     var parsedScrapPrefs = JSON.parse(rawScrapPrefs);
-    if (parsedScrapPrefs && typeof parsedScrapPrefs === 'object' && !Array.isArray(parsedScrapPrefs) &&
-        parsedScrapPrefs.open && typeof parsedScrapPrefs.open === 'object' && !Array.isArray(parsedScrapPrefs.open)) {
-      var keys = Object.keys(parsedScrapPrefs.open).filter(function (k) {
-        return typeof parsedScrapPrefs.open[k] === 'boolean';
-      });
-      keys.slice(-300).forEach(function (k) {
-        scrapPrefs.open[k] = parsedScrapPrefs.open[k];
-      });
+    if (parsedScrapPrefs && typeof parsedScrapPrefs === 'object' && !Array.isArray(parsedScrapPrefs)) {
+      if (parsedScrapPrefs.open && typeof parsedScrapPrefs.open === 'object' && !Array.isArray(parsedScrapPrefs.open)) {
+        var keys = Object.keys(parsedScrapPrefs.open).filter(function (k) {
+          return typeof parsedScrapPrefs.open[k] === 'boolean';
+        });
+        keys.slice(-300).forEach(function (k) {
+          scrapPrefs.open[k] = parsedScrapPrefs.open[k];
+        });
+      }
+      if (parsedScrapPrefs.drafts && typeof parsedScrapPrefs.drafts === 'object' && !Array.isArray(parsedScrapPrefs.drafts)) {
+        Object.keys(parsedScrapPrefs.drafts).forEach(function (id) {
+          var d = parsedScrapPrefs.drafts[id];
+          if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+          var sb = Array.isArray(d.scrapbook) ? d.scrapbook : [];
+          var sf = Array.isArray(d.smartFolders) ? d.smartFolders : [];
+          if (!sb.length && !sf.length) return;
+          hostDrafts[id] = { scrapbook: cloneDraftValue(sb), smartFolders: cloneDraftValue(sf) };
+          hostDraftKept[id] = true;
+        });
+      }
     }
   }
 } catch (e) {}
+function draftHasClips(host) {
+  var d = hostDrafts[host];
+  if (!d) return false;
+  return !!((Array.isArray(d.scrapbook) && d.scrapbook.length) || (Array.isArray(d.smartFolders) && d.smartFolders.length));
+}
+function draftsForStorage() {
+  var out = {};
+  Object.keys(hostDrafts).forEach(function (id) {
+    var d = hostDrafts[id];
+    if (!d) return;
+    var sb = Array.isArray(d.scrapbook) ? d.scrapbook : [];
+    var sf = Array.isArray(d.smartFolders) ? d.smartFolders : [];
+    if (!sb.length && !sf.length) return;
+    out[id] = { scrapbook: cloneDraftValue(sb), smartFolders: cloneDraftValue(sf) };
+  });
+  return out;
+}
 function saveScrapPrefs() {
-  try { localStorage.setItem(SCRAP_STORE, JSON.stringify(scrapPrefs)); } catch (e) {}
+  try {
+    localStorage.setItem(SCRAP_STORE, JSON.stringify({ open: scrapPrefs.open, drafts: draftsForStorage() }));
+    return true;
+  } catch (e) {
+    if (!scrapSaveWarned) {
+      scrapSaveWarned = true;
+      whisperSay('The Scrapbook draft could not be stored (storage full or blocked); it is kept for this window.', 'Scrapbook');
+    }
+    return false;
+  }
 }
 function scrapPref(path) {
   if (typeof path !== 'string' || !path) return null;
@@ -956,7 +998,8 @@ function recordScrapChoice(host, open) {
   scrapSessionAsk = !!open;
   if (!host) return;
   var path = hostDocs[host];
-  if (typeof path === 'string' && path) setScrapPref(path, !!open);
+  if (typeof path === 'string' && path) { delete hostScrapOverride[host]; setScrapPref(path, !!open); }
+  else if (Object.prototype.hasOwnProperty.call(hostDocs, host)) hostScrapOverride[host] = !!open;
 }
 function fileHasClips(store, path) {
   if (!store || typeof store !== 'object' || !store.files || typeof store.files !== 'object') return false;
@@ -975,7 +1018,9 @@ function refreshHostClips(host, path, store) {
   if (!host) return;
   if (path === undefined) path = hostDocs[host];
   var has = false;
-  if (typeof path === 'string' && path) {
+  if (path == null) {
+    has = draftHasClips(host);
+  } else if (typeof path === 'string' && path) {
     has = store ? fileHasClips(store, path) : readHostHasClips(path);
   }
   hostClipInfo[host] = { path: path == null ? null : path, hasClips: !!has };
@@ -992,14 +1037,26 @@ function hostDraftOf(host) {
   var d = hostDrafts[host];
   return {
     scrapbook: d && Array.isArray(d.scrapbook) ? cloneDraftValue(d.scrapbook) : [],
-    smartFolders: d && Array.isArray(d.smartFolders) ? cloneDraftValue(d.smartFolders) : []
+    smartFolders: d && Array.isArray(d.smartFolders) ? cloneDraftValue(d.smartFolders) : [],
+    kept: !!(hostDraftKept[host] && draftHasClips(host))
   };
 }
 function setHostDraft(host, scrapbook, smartFolders) {
-  hostDrafts[host] = {
-    scrapbook: cloneDraftValue(scrapbook),
-    smartFolders: cloneDraftValue(smartFolders)
-  };
+  var sb = cloneDraftValue(scrapbook);
+  var sf = cloneDraftValue(smartFolders);
+  if (!Array.isArray(sb)) sb = [];
+  if (!Array.isArray(sf)) sf = [];
+  if (!sb.length && !sf.length) {
+    delete hostDrafts[host];
+    delete hostDraftKept[host];
+  } else {
+    var kept = !!hostDraftKept[host];
+    hostDrafts[host] = { scrapbook: sb, smartFolders: sf };
+    hostDraftKept[host] = kept;
+  }
+  var ok = saveScrapPrefs();
+  refreshHostClips(host);
+  return ok;
 }
 /* Append the saved new document's in-memory draft to its file record. Runs
    before the dock event with the new path is sent. On failure the draft is
@@ -1009,7 +1066,7 @@ function flushDraftToFile(host, path) {
   if (!d) return true;
   var sbAdd = Array.isArray(d.scrapbook) ? d.scrapbook : [];
   var sfAdd = Array.isArray(d.smartFolders) ? d.smartFolders : [];
-  if (!sbAdd.length && !sfAdd.length) { delete hostDrafts[host]; return true; }
+  if (!sbAdd.length && !sfAdd.length) { delete hostDrafts[host]; delete hostDraftKept[host]; saveScrapPrefs(); return true; }
   var cur = null;
   try {
     var raw = localStorage.getItem('airis.files.v1');
@@ -1033,13 +1090,16 @@ function flushDraftToFile(host, path) {
     return false;
   }
   refreshAllHostClips(next);
-  broadcast({ event: 'files', rev: next.rev }, 'files');
   delete hostDrafts[host];
+  delete hostDraftKept[host];
+  saveScrapPrefs();
+  broadcast({ event: 'files', rev: next.rev }, 'files');
   return true;
 }
 function hostWanted(host) {
   if (!host || host === DOCK_APP || !openWins[host] ||
       !Object.prototype.hasOwnProperty.call(hostDocs, host)) return false;
+  if (Object.prototype.hasOwnProperty.call(hostScrapOverride, host)) return !!hostScrapOverride[host];
   var path = hostDocs[host];
   if (typeof path === 'string' && path) {
     var pref = scrapPref(path);
@@ -1081,7 +1141,7 @@ function focusInDock() {
   return a === el || el.contains(a);
 }
 function splitActivePlan(state, dims, held, target) {
-  if (!scrapSplit || isPhone() || held || !dims) return null;
+  if (scrapView !== 'split' || isPhone() || held || !dims) return null;
   if (!openWins[DOCK_APP]) return null;
   var host = target === undefined ? computeDockTarget(focusedWinId()) : target;
   if (!host || !hostWanted(host)) return null;
@@ -1095,12 +1155,108 @@ function splitActivePlan(state, dims, held, target) {
   if (!layout) return null;
   return { host: host, layout: layout };
 }
+function flatRectFromPlace(p) {
+  return {
+    x: p.x - (p.width * p.scale) / 2,
+    y: p.y - (p.height * p.scale) / 2,
+    w: p.width * p.scale,
+    h: p.height * p.scale
+  };
+}
+function flatRFromRect(rect, dims) {
+  var q = S.quarter(dims);
+  var fw = S.flatWidth(dims);
+  var fh = dims.height - S.GAP;
+  function cl(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  return {
+    x: cl((rect.x - q - S.GAP) / fw, 0, 1),
+    y: cl((rect.y - S.GAP) / fh, 0, 1),
+    w: cl((rect.w + S.GAP) / fw, 0.001, 1),
+    h: cl((rect.h + S.GAP) / fh, 0.001, 1)
+  };
+}
+function placeFromFlatRect(rect, z, dims) {
+  return {
+    mode: 'flat', scale: 1, width: rect.w, height: rect.h,
+    x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, z: z
+  };
+}
+function adoptPaintedPlace(id, at, dims) {
+  if (!at || at.mode !== 'flat' || at.scale !== 1 || !dims || !(dims.width > 0) || !(dims.height > 0)) return false;
+  var sw = slope.wins[id];
+  if (!sw || sw.where !== 'flat') return false;
+  if (!(at.width > 0) || !(at.height > 0)) return false;
+  var r = flatRFromRect({ x: at.x - at.width / 2, y: at.y - at.height / 2, w: at.width, h: at.height }, dims);
+  if (Math.abs(sw.r.x - r.x) < 1e-9 && Math.abs(sw.r.y - r.y) < 1e-9 &&
+      Math.abs(sw.r.w - r.w) < 1e-9 && Math.abs(sw.r.h - r.h) < 1e-9) return false;
+  sw.r = r;
+  return true;
+}
+function resizeSlopeWindow(base, id, edge, dx, dy, dims) {
+  var res = S.resizeWindow(base, id, edge, dx, dy, dims);
+  if (!res || !base || !base.wins || !base.wins[id] || !res.wins || !res.wins[id]) return res;
+  if (typeof edge !== 'string' || edge.indexOf('e') === -1 || typeof dx !== 'number' || !isFinite(dx)) return res;
+  var a = base.wins[id].r, rw = res.wins[id].r;
+  var fw = S.flatWidth(dims);
+  if (!(fw > 0)) return res;
+  var raw = a.x + a.w + dx / fw;
+  // A window shifted right by makeRoom can sit past the flat's right edge;
+  // S.resizeWindow clamps at 1, so put the east edge back under the pointer.
+  if (raw > 1 + 1e-9 && rw.x + rw.w <= 1 + 1e-6) {
+    var q = S.quarter(dims);
+    var maxRight = (dims.width - 12 - q) / fw;
+    rw.w = Math.max(rw.w, Math.min(raw, maxRight) - rw.x);
+  }
+  return res;
+}
+function dockRoomHost(state, dims, held, target, places) {
+  if (!target || isPhone() || !dims || !places) return null;
+  if (!openWins[target] || !hostWanted(target)) return null;
+  if (!Object.prototype.hasOwnProperty.call(hostDocs, target)) return null;
+  if (held && held.id === target) return null;
+  if (slopeResizeId === target) return null;
+  var win = state && state.wins ? state.wins[target] : null;
+  if (!win || win.where !== 'flat') return null;
+  if (state && state.full === target) return null;
+  var p = places[target];
+  if (!p || p.mode !== 'flat' || p.scale !== 1) return null;
+  return target;
+}
+function slopeRoomHost(state, dims, held, target, places) {
+  if (!target || isPhone() || !dims || !places) return null;
+  if (!openWins[target] || !hostWanted(target)) return null;
+  if (!Object.prototype.hasOwnProperty.call(hostDocs, target)) return null;
+  if (held && held.id === target) return null;
+  if (slopeResizeId === target) return null;
+  var win = state && state.wins ? state.wins[target] : null;
+  if (!win || win.where === 'flat') return null;
+  if (state && state.full === target) return null;
+  var p = places[target];
+  if (!p || p.mode !== 'slope') return null;
+  return target;
+}
 function layoutFor(state, dims, held) {
   state = state || slope;
   var places = S.layoutSlope(state, dims, held ? held.id : null);
   var focused = focusedWinId();
   var target = computeDockTarget(focused);
+  if (scrapView === 'split' && !isPhone() && !held && target && openWins[DOCK_APP] && openWins[target] && hostWanted(target) && dims) {
+    var tw = state && state.wins ? state.wins[target] : null;
+    if (tw && tw.where === 'flat' && state.full !== target && !D.splitLayout({ width: dims.width, height: dims.height })) {
+      scrapView = 'item';
+      dockScrapSent = '';
+    }
+  }
   var split = splitActivePlan(state, dims, held, target);
+  var hostSlopeNow = false;
+  if (target && !isPhone()) {
+    if (held && held.id === target && held.at) hostSlopeNow = held.at.mode === 'slope';
+    else hostSlopeNow = !!(places[target] && places[target].mode === 'slope');
+  }
+  if (scrapView && hostSlopeNow) {
+    scrapView = null;
+    dockScrapSent = '';
+  }
   if (split) {
     var h = split.layout.host;
     var own = places[split.host];
@@ -1119,21 +1275,46 @@ function layoutFor(state, dims, held) {
       x: h.x + h.w / 2, y: h.y + h.h / 2,
       z: z
     };
+  } else {
+    var roomHost = dockRoomHost(state, dims, held, target, places);
+    if (roomHost) {
+      var rp = places[roomHost];
+      var rect = flatRectFromPlace(rp);
+      var moved = D.makeRoom(rect, { width: dims.width, height: dims.height });
+      if (moved && (moved.x !== rect.x || moved.y !== rect.y || moved.w !== rect.w || moved.h !== rect.h)) {
+        places[roomHost] = placeFromFlatRect(moved, rp.z, dims);
+      }
+    }
+    var slopeHost = slopeRoomHost(state, dims, held, target, places);
+    if (slopeHost) {
+      var slopeMoved = D.slopeDock(places[slopeHost], { width: dims.width, height: dims.height });
+      if (slopeMoved && slopeMoved.host) places[slopeHost] = slopeMoved.host;
+    }
   }
   return { places: places, split: split };
 }
 function splitShape(plan) {
   return plan && plan.layout ? { list: plan.layout.list, editor: plan.layout.editor } : null;
 }
-function endScrapSplit() {
-  if (!scrapSplit) return;
-  scrapSplit = false;
-  dockScrapSent = '';
+function repaintDock() {
   if (slopeOn()) paintSlope(slope, null);
   else syncDock();
 }
+function endScrapSplit() {
+  if (scrapView !== 'split') return;
+  scrapView = null;
+  dockScrapSent = '';
+  repaintDock();
+}
+function endScrapWorkspaceForHost(id) {
+  if (!scrapView) return;
+  if (id && id !== scrapHost && id !== scrapDockedHost && id !== DOCK_APP) return;
+  scrapView = null;
+  dockScrapSent = '';
+  repaintDock();
+}
 function endSplitForHost(id) {
-  if (scrapSplit && (id === scrapHost || id === scrapDockedHost)) endScrapSplit();
+  if (scrapView === 'split' && (id === scrapHost || id === scrapDockedHost)) endScrapSplit();
 }
 function dockPathName(path) {
   var s = String(path || '');
@@ -1143,13 +1324,20 @@ function dockPathName(path) {
 function dockShown(host, g) {
   if (!host || host !== scrapHost || !hostWanted(host)) return false;
   var win = slope.wins[host];
+  var mode = g && g.hostMode ? g.hostMode : (win && win.where === 'flat' ? 'flat' : 'dock');
   return !!(g && g.mode === 'dock' && D.visible({
     hostOpen: !!openWins[host],
-    hostFlat: !!(win && win.where === 'flat'),
-    hostMinimised: !win || win.where !== 'flat',
+    hostMode: mode,
+    hostFlat: mode === 'flat',
+    hostSlope: mode === 'slope',
+    hostMinimised: !win || mode === 'dock',
     hostFull: slope.full === host,
     dockable: !!g.dockable
   }));
+}
+function dockWorkspaceName(open, view) {
+  if (!open) return 'collapsed';
+  return view === 'split' ? 'split_screen' : 'drawer_open';
 }
 function dockStatus(host) {
   host = host || scrapHost;
@@ -1158,30 +1346,48 @@ function dockStatus(host) {
   var g = host ? hostDockGeometry(host, L.places, dims, L.split) : { mode: 'inline', path: null, dockable: false };
   var open = !!(host && hostWanted(host) && scrapHost === host);
   var shown = !!(open && dockShown(host, g));
-  return { host: host || null, path: hostDocs[host] || null, mode: g.mode === 'dock' ? 'dock' : 'inline', open: open, shown: shown };
+  var view = open && (scrapView === 'item' || scrapView === 'split') ? scrapView : null;
+  return { host: host || null, path: hostDocs[host] || null, mode: g.mode === 'dock' ? 'dock' : 'inline', open: open, shown: shown,
+    workspace: dockWorkspaceName(open, view), view: view };
 }
 function hostDockGeometry(host, places, dims, splitInfo) {
-  var res = { host: host, path: hostDocs[host] || null, mode: 'inline', rect: null, hostRect: null, reason: '', dockable: false };
+  var res = { host: host, path: hostDocs[host] || null, mode: 'inline', rect: null, hostRect: null, reason: '', dockable: false, view: null, list: 0, editor: 0 };
   if (!host || host === DOCK_APP || !openWins[host] || !Object.prototype.hasOwnProperty.call(hostDocs, host)) { res.reason = 'no-host'; return res; }
   if (isPhone()) { res.reason = 'phone'; return res; }
   res.mode = 'dock';
+  res.hostMode = 'flat';
   var win = slope.wins[host];
-  if (!win) { res.reason = 'no-win'; return res; }
-  if (win.where !== 'flat') {
-    res.reason = 'not-flat';
-    return res;
-  }
+  if (!win) { res.reason = 'no-win'; res.hostMode = 'dock'; return res; }
   if (slope.full === host) { res.reason = 'full'; return res; }
   if (splitInfo && splitInfo.host === host) {
     var lay = splitInfo.layout;
     res.hostRect = { x: lay.host.x, y: lay.host.y, w: lay.host.w, h: lay.host.h };
     res.dockable = true;
     res.rect = lay.dock;
+    res.view = 'split';
+    res.list = lay.list;
+    res.editor = lay.editor;
     res.split = { list: lay.list, editor: lay.editor };
     return res;
   }
   var p = places && places[host];
-  if (!p || p.mode !== 'flat') { res.reason = 'not-flat'; return res; }
+  if (p && p.mode === 'slope') {
+    var sd = D.slopeDock(p, { width: dims.width, height: dims.height });
+    if (!sd || !sd.rect) { res.reason = 'room'; return res; }
+    res.hostMode = 'slope';
+    res.hostRect = sd.hostRect;
+    res.dockable = true;
+    res.rect = sd.rect;
+    res.room = sd.room;
+    return res;
+  }
+  if (p && p.mode === 'dock') { res.reason = 'minimised'; res.hostMode = 'dock'; return res; }
+  if (!p || p.mode !== 'flat') {
+    res.reason = win && win.where !== 'flat' ? 'not-flat' : 'no-place';
+    if (win && win.where !== 'flat') res.hostMode = 'dock';
+    return res;
+  }
+  if (win && win.where !== 'flat' && !(places && places[host])) { res.reason = 'not-flat'; return res; }
   var hostRect = {
     x: p.x - (p.width * p.scale) / 2,
     y: p.y - (p.height * p.scale) / 2,
@@ -1199,21 +1405,39 @@ function hostDockGeometry(host, places, dims, splitInfo) {
   var room = D.roomLeft(hostRect, tiles, S.GAP);
   var rect = D.dockRect(hostRect, room, { edge: hostRect.x });
   if (!rect) { res.reason = 'room'; return res; }
+  var itemView = scrapView === 'item' && (host === scrapHost || host === scrapDockedHost);
+  if (itemView) {
+    if (!(rect.width > 0) || !(hostRect.h > D.HEAD)) { res.reason = 'room'; return res; }
+    res.dockable = true;
+    res.view = 'item';
+    res.list = rect.width;
+    res.editor = hostRect.w;
+    res.rect = {
+      x: rect.x, y: hostRect.y + D.HEAD,
+      w: rect.width + hostRect.w, h: hostRect.h - D.HEAD,
+      width: rect.width, tuck: 0, item: true
+    };
+    res.split = { list: rect.width, editor: hostRect.w };
+    res.room = room;
+    return res;
+  }
   res.dockable = true;
   res.rect = rect;
   res.room = room;
   return res;
 }
-function sendDockToScrap(host, path, shown, split) {
+function sendDockToScrap(host, path, shown, split, view) {
   if (!openWins[DOCK_APP]) return;
   var sp = split ? split.list + ',' + split.editor : '0';
-  var key = (host || '') + '|' + (path || '') + '|' + (shown ? '1' : '0') + '|' + sp;
+  var vw = shown && view ? view : '';
+  var key = (host || '') + '|' + (path || '') + '|' + (shown ? '1' : '0') + '|' + sp + '|' + vw;
   if (dockScrapSent === key) return;
   dockScrapSent = key;
   var fr = openWins[DOCK_APP].querySelector('iframe');
   if (fr && fr.contentWindow) postToWindow(fr.contentWindow, {
     airis: 1, event: 'dock', host: host || null, path: path || null, shown: !!shown,
-    split: split ? { list: split.list, editor: split.editor } : null
+    split: shown && split ? { list: split.list, editor: split.editor } : null,
+    view: shown && (view === 'item' || view === 'split') ? view : null
   });
 }
 function scrapDockPayload() {
@@ -1223,7 +1447,8 @@ function scrapDockPayload() {
   var g = host ? hostDockGeometry(host, L.places, dims, L.split) : { mode: 'inline', path: null, dockable: false };
   var shown = !!(host && dockShown(host, g));
   var split = shown && g.split ? { list: g.split.list, editor: g.split.editor } : null;
-  return { host: host || null, path: hostDocs[host] || null, shown: shown, split: split };
+  var view = shown && g.view ? g.view : null;
+  return { host: host || null, path: hostDocs[host] || null, shown: shown, split: split, view: view };
 }
 var DOCK_FOLDER_SVG = '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h4l1.6 1.8h7.4A1.5 1.5 0 0 1 18 7.3v7.2A1.5 1.5 0 0 1 16.5 16h-13A1.5 1.5 0 0 1 2 14.5v-9z"></path></svg>';
 function paintDockHead(el, host, path) {
@@ -1249,12 +1474,17 @@ function paintDockHead(el, host, path) {
   }
   head.classList.remove('active');
 }
-function paintDockWindow(host, rect, shown, places) {
+function paintDockWindow(host, g, shown, places) {
   var el = openWins[DOCK_APP];
   if (!el) return;
+  var rect = g && g.rect ? g.rect : g;
+  if (!rect) return;
+  var view = g && (g.view === 'item' || g.view === 'split') ? g.view : null;
   el.style.visibility = '';
   el.classList.remove('dock-hidden');
   el.setAttribute('data-dock', '');
+  if (view) el.setAttribute('data-dock-view', view);
+  else el.removeAttribute('data-dock-view');
   el.dataset.dockHost = host;
   Object.keys(openWins).forEach(function (id) {
     if (id !== DOCK_APP) openWins[id].removeAttribute('data-dock-host');
@@ -1268,18 +1498,34 @@ function paintDockWindow(host, rect, shown, places) {
     if (isFinite(z)) zById[id] = z;
   });
   var order = Object.keys(zById).sort(function (a, b) { return zById[a] - zById[b]; });
-  var dz = D.dockZ(order, host, DOCK_APP, zById);
-  var z = dz ? dz.z : ((zById[host] != null ? zById[host] : 10) - 1);
-  var tuck = shown ? 0 : Math.max(0, rect.w - D.TUCK);
-  var x = rect.x + tuck;
+  var reveal = view === 'item' && dragRevealDock;
+  var hostZ = zById[host] != null ? zById[host] : 10;
+  var z = hostZ - 1;
+  if (view === 'item' && !reveal) {
+    var dza = D.dockZAbove(order, host, DOCK_APP, zById);
+    z = dza ? dza.z : hostZ + 1;
+  } else {
+    var dz = D.dockZ(order, host, DOCK_APP, zById);
+    if (dz) z = dz.z;
+  }
+  var sc = rect.scale && rect.scale > 0 ? rect.scale : 1;
+  var tuck = shown ? 0 : (view === 'item' ? rect.w : Math.max(0, rect.w - D.TUCK));
+  var x = rect.x + tuck * sc;
+  var listW = g && g.list > 0 ? g.list : rect.width || rect.w;
+  var fr = el.querySelector('iframe');
+  if (fr) {
+    if (g && g.hostMode === 'slope') { fr.style.pointerEvents = 'none'; fr.setAttribute('data-dock-slope', ''); }
+    else if (fr.hasAttribute('data-dock-slope')) { fr.removeAttribute('data-dock-slope'); fr.style.pointerEvents = ''; }
+  }
   el.style.width = rect.w + 'px';
   el.style.height = rect.h + 'px';
   el.style.setProperty('--room-w', rect.w + 'px');
   el.style.setProperty('--room-h', rect.h + 'px');
+  el.style.setProperty('--dock-list-w', listW + 'px');
   el.style.setProperty('--dock-tuck', D.TUCK + 'px');
   el.style.left = '0px';
   el.style.top = '0px';
-  el.style.transform = 'translate(' + x + 'px, ' + rect.y + 'px) scale(1)';
+  el.style.transform = 'translate(' + x + 'px, ' + rect.y + 'px) scale(' + sc + ')';
   el.style.zIndex = String(z);
   el.dataset.slope = 'flat';
   el.classList.toggle('dock-tucked', !shown);
@@ -1292,6 +1538,8 @@ function removeDockedScrapWindow(keepScrap) {
   var wasSyncing = dockSyncing;
   dockSyncing = true;
   scrapDockedHost = null;
+  scrapView = null;
+  dragRevealDock = false;
   dockScrapSent = '';
   try {
     if (!el) return;
@@ -1318,6 +1566,8 @@ function closeDockWindowInternal(keepScrap) {
     Object.keys(dockHostSent).forEach(function (id) { delete dockHostSent[id]; });
   } else {
     scrapDockedHost = null;
+    scrapView = null;
+    dragRevealDock = false;
     dockScrapSent = '';
   }
 }
@@ -1370,14 +1620,14 @@ function syncDock(places, dims, splitInfo) {
         else if (slope.wins[DOCK_APP]) convertScrapbookToDock(host);
         scrapDockedHost = host;
         var shown = dockShown(host, g);
-        paintDockWindow(host, g.rect, shown, pPlaces);
-        sendDockToScrap(host, g.path, shown, shown && g.split ? g.split : null);
+        paintDockWindow(host, g, shown, pPlaces);
+        sendDockToScrap(host, g.path, shown, shown && g.split ? g.split : null, g.view);
       } else if (g.mode === 'dock') {
         if (openWins[DOCK_APP] && scrapDockedHost) {
           var del = openWins[DOCK_APP];
           del.style.visibility = 'hidden';
           del.classList.add('dock-hidden');
-          sendDockToScrap(host, g.path, false, null);
+          sendDockToScrap(host, g.path, false, null, null);
         } else {
           dockScrapSent = '';
         }
@@ -1554,6 +1804,13 @@ function paintSlope(state, held) {
   var dims = slopeDims();
   var layout = layoutFor(state, dims, held);
   var places = layout.places;
+  var heldAt = held && held.id && held.at ? held.at : null;
+  if (heldAt && !isPhone() && heldAt.mode === 'slope' && openWins[held.id] &&
+      hostWanted(held.id) && Object.prototype.hasOwnProperty.call(hostDocs, held.id) &&
+      held.id === computeDockTarget(focusedWinId())) {
+    var heldDock = D.slopeDock(heldAt, { width: dims.width, height: dims.height });
+    if (heldDock && heldDock.host) heldAt = heldDock.host;
+  }
   var seen = {};
   Object.keys(state.wins).forEach(function (id) { seen[id] = true; });
   Object.keys(openWins).forEach(function (id) { seen[id] = true; });
@@ -1562,7 +1819,7 @@ function paintSlope(state, held) {
     var el = winEl(id);
     if (!el) return;
     if (id === DOCK_APP && !state.wins[DOCK_APP] && openWins[DOCK_APP]) return;
-    var p = held && id === held.id ? held.at : places[id];
+    var p = held && id === held.id && heldAt ? heldAt : places[id];
     if (!p) { el.style.visibility = ''; el.removeAttribute('data-side'); return; }
     putSlope(el, p, !!(held && id === held.id));
     if (isPhone() && p.mode === 'slope') el.setAttribute('data-side', p.x < dims.width / 2 ? 'L' : 'R');
@@ -1575,9 +1832,9 @@ function paintSlope(state, held) {
   renderStripRails(state, dims, held);
   renderRocker();
   var dockPlaces = places;
-  if (held && held.id && held.at) {
+  if (held && held.id && heldAt) {
     dockPlaces = Object.assign({}, places);
-    dockPlaces[held.id] = held.at;
+    dockPlaces[held.id] = heldAt;
   }
   syncDock(dockPlaces, dims, layout.split);
 }
@@ -1834,6 +2091,7 @@ function focusWin(id) {
 
 /* ── Focus slope pointer, resize and keyboard ─────────────────────────── */
 var slopeGesture = null;
+var slopeResizeId = null;
 var slopeGhost = null;
 var lastTap = { key: '', at: 0 };
 
@@ -1885,6 +2143,7 @@ function cancelSlopeGesture() {
   var g = slopeGesture;
   if (!g) return;
   slopeGesture = null;
+  if (g.kind === 'edge') slopeResizeId = null;
   stopCarryRoll();
   if (g.cleanup) g.cleanup();
   if (g.kind === 'edge') {
@@ -1951,6 +2210,7 @@ function startSlopeCarry(ev, id, grip) {
   var from = slopePoint(ev);
   var g = {
     kind: 'carry', id: id, from: from,
+    painted: at,
     grip: at.mode === 'dock'
       ? { x: 0, y: -at.height / 2 + S.SLOPE_HEAD / 2 }
       : { x: (from.x - at.x) / at.scale, y: (from.y - at.y) / at.scale },
@@ -1993,9 +2253,10 @@ function startSlopeResize(ev, id, edge, handle) {
   ev.preventDefault();
   ev.stopPropagation();
   var g = {
-    kind: 'edge', id: id, edge: edge, from: slopePoint(ev), base: slope,
+    kind: 'edge', id: id, edge: edge, from: slopePoint(ev), base: slope, painted: placed,
     moved: false, dx: 0, dy: 0, target: handle, pointerId: ev.pointerId, cleanup: null
   };
+  slopeResizeId = id;
   var move = function (me) { onSlopeGestureMove(me, g); };
   var up = function (me) { onSlopeGestureUp(me, g); };
   g.cleanup = function () {
@@ -2032,16 +2293,21 @@ function onSlopeGestureMove(ev, g) {
   }
   if (!g.moved && Math.hypot(p.x - g.from.x, p.y - g.from.y) < 6) return;
   if (g.kind === 'edge') {
+    if (!g.moved && g.painted) {
+      if (adoptPaintedPlace(g.id, g.painted, slopeDims())) g.base = slope;
+      else g.base = slope;
+    }
     g.moved = true;
     g.dx = p.x - g.from.x;
     g.dy = p.y - g.from.y;
     wins.setAttribute('data-resizing', '');
-    paintSlope(S.resizeWindow(g.base, g.id, g.edge, g.dx, g.dy, slopeDims()), null);
+    paintSlope(resizeSlopeWindow(g.base, g.id, g.edge, g.dx, g.dy, slopeDims()), null);
     return;
   }
   if (!g.moved) {
     g.moved = true;
     var d = slopeDims();
+    if (g.painted) adoptPaintedPlace(g.id, g.painted, d);
     var before = S.sizeNow(slope, g.id, d);
     g.preview = S.liftWindow(slope, g.id);
     var after = S.sizeOf(g.preview.wins[g.id].r, d);
@@ -2072,6 +2338,7 @@ function onSlopeGestureUp(ev, g) {
   if (g.cleanup) g.cleanup();
   if (g.kind === 'edge') {
     wins.removeAttribute('data-resizing');
+    slopeResizeId = null;
     if (!winEl(g.id)) {
       if (slopeOn()) paintSlope(slope, null);
       viewStartHold();
@@ -2290,6 +2557,45 @@ function waitForPendingInstall(id, opts) {
   return p;
 }
 
+function pressDockedThumbnail(ev, el, host) {
+  if (ev.target && ev.target.closest && ev.target.closest('.slope-btn')) return false;
+  if (ev.__airisDockPress) return true;
+  ev.__airisDockPress = true;
+  var fr = el.querySelector('iframe');
+  var prior = fr ? fr.style.pointerEvents : '';
+  if (fr) fr.style.pointerEvents = 'none';
+  var placed = slope.wins[host] ? layoutFor(slope, slopeDims()).places[host] : null;
+  if (!(placed && placed.mode === 'slope')) {
+    var restore = function () {
+      window.removeEventListener('pointerup', restore, true);
+      window.removeEventListener('pointercancel', restore, true);
+      if (fr) fr.style.pointerEvents = prior;
+    };
+    window.addEventListener('pointerup', restore, true);
+    window.addEventListener('pointercancel', restore, true);
+    focusWin(host);
+    return true;
+  }
+  var sx = ev.clientX, sy = ev.clientY, moved = false;
+  var move = function (me) {
+    if (!moved && Math.hypot(me.clientX - sx, me.clientY - sy) > 5) moved = true;
+  };
+  var cleanup = function () {
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', up, true);
+    window.removeEventListener('pointercancel', cancel, true);
+    if (fr) fr.style.pointerEvents = prior;
+  };
+  var cancel = function () { cleanup(); };
+  var up = function () {
+    cleanup();
+    if (!moved) act('focus', { id: host }, 'human').catch(function () {});
+  };
+  window.addEventListener('pointermove', move, true);
+  window.addEventListener('pointerup', up, true);
+  window.addEventListener('pointercancel', cancel, true);
+  return true;
+}
 function openApp(id, opts) {
   opts = opts || {};
   if (!openWins[id] && pendingInstalls[id] && !opts._waited) return waitForPendingInstall(id, opts);
@@ -2361,7 +2667,7 @@ function openApp(id, opts) {
   // slope head on the flat, or the whole window on a slope or dock.
   el.addEventListener('pointerdown', function (ev) {
     if (ev.button !== 0) return;
-    if (id === DOCK_APP && scrapDockedHost) { focusWin(scrapDockedHost); return; }
+    if (id === DOCK_APP && scrapDockedHost) { pressDockedThumbnail(ev, el, scrapDockedHost); return; }
     var target = ev.target;
     if (!target || !target.closest) return;
     if (isPhone()) {
@@ -2393,7 +2699,7 @@ function openApp(id, opts) {
       var scrapBtn = target.closest('.slope-scrap');
       if (scrapBtn) scrapBtn._want = scrapBtn.dataset.shown !== '1';
     }
-    if (id === DOCK_APP && scrapDockedHost) { focusWin(scrapDockedHost); return; }
+    if (id === DOCK_APP && scrapDockedHost) { pressDockedThumbnail(ev, el, scrapDockedHost); return; }
     if (target && target.closest && target.closest('.slope-icon-face') && !target.closest('.slope-icon')) return;
     slopePointerFocus(id);
   }, true);
@@ -2444,15 +2750,18 @@ function closeApp(id, opts) {
   if (dragState && dragState.from === id) dragAbort();
   else if (dragState && dragState.target === id) dragFinish(false);
   delete dragAccepts[id];
-  if (scrapSplit && (id === DOCK_APP || id === scrapHost || id === scrapDockedHost)) endScrapSplit();
+  if (scrapView && (id === DOCK_APP || id === scrapHost || id === scrapDockedHost)) endScrapWorkspaceForHost(id === DOCK_APP ? null : id);
   harnessClose(id);
   if (id === DOCK_APP) {
     if (!opts.keepScrap) recordScrapChoice(scrapHost || scrapDockedHost, false);
     scrapDockedHost = null;
+    scrapView = null;
     dockScrapSent = '';
   }
   delete hostDocs[id];
-  delete hostDrafts[id];
+  if (draftHasClips(id)) { hostDraftKept[id] = true; saveScrapPrefs(); }
+  else { delete hostDrafts[id]; delete hostDraftKept[id]; }
+  delete hostScrapOverride[id];
   delete hostClipInfo[id];
   delete dockHostSent[id];
   delete restoreDocuments[id];
@@ -3234,6 +3543,12 @@ function secretNames(id) {
   try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(pre) === 0) out.push(k.slice(pre.length)); } } catch (e) {}
   return out;
 }
+function stateDock() {
+  var st = scrapHost ? dockStatus(scrapHost) : null;
+  return { host: scrapHost, dockedHost: scrapDockedHost, path: hostDocs[scrapHost] || null,
+    open: !!(st && st.open), shown: !!(st && st.shown),
+    workspace: st ? st.workspace : 'collapsed', view: st ? st.view : null };
+}
 function state() {
   var focused = focusedWinId();
   var on = slopeOn();
@@ -3254,6 +3569,7 @@ function state() {
     theme: document.documentElement.getAttribute('data-theme'),
     layout: isPhone() ? 'phone' : 'desktop',
     view: osEl.hidden ? 'terminal' : 'os',
+    dock: stateDock(),
     apps: APPS.map(function (a) {
       var w = openWins[a.id];
       var minimised = false;
@@ -3266,11 +3582,7 @@ function state() {
     windows: {
       open: focusOrder.filter(function (id) { return !!openWins[id]; }),
       focused: focused,
-      dock: (function () {
-        var st = scrapHost ? dockStatus(scrapHost) : null;
-        return { host: scrapHost, dockedHost: scrapDockedHost, path: hostDocs[scrapHost] || null,
-          open: !!(st && st.open), shown: !!(st && st.shown) };
-      })(),
+      dock: stateDock(),
       slope: {
         on: on,
         full: slope.full,
@@ -3429,7 +3741,7 @@ var ACTIONS = {
     if (typeof a.dx !== 'number' || !Number.isFinite(a.dx)) throw new Error('dx must be a finite number');
     if (typeof a.dy !== 'number' || !Number.isFinite(a.dy)) throw new Error('dy must be a finite number');
     endSplitForHost(a.id);
-    commitSlope(S.resizeWindow(slope, a.id, a.edge, a.dx, a.dy, slopeDims()), a.id);
+    commitSlope(resizeSlopeWindow(slope, a.id, a.edge, a.dx, a.dy, slopeDims()), a.id);
     return 'resized';
   },
   stretch: function (a) {
@@ -3457,12 +3769,12 @@ var ACTIONS = {
     if (!open) {
       var oldHost = host || scrapHost || scrapDockedHost || focusedWinId();
       var hideHost = host || scrapHost || scrapDockedHost || focusedWinId();
-      if (scrapSplit) endScrapSplit();
+      scrapView = null;
       recordScrapChoice(hideHost, false);
       if (openWins[DOCK_APP] && scrapDockedHost) closeDockWindowInternal(false);
       scrapHost = scrapeTargetAfterHide(hideHost);
       dockScrapSent = '';
-      syncDock();
+      repaintDock();
       return dockStatus(host || oldHost);
     }
     if (!host) host = focusedWinId();
@@ -3473,7 +3785,7 @@ var ACTIONS = {
     scrapHost = host;
     scrapDockedHost = scrapDockedHost || null;
     dockScrapSent = '';
-    syncDock();
+    repaintDock();
     return dockStatus(host);
   }
 };
@@ -3886,6 +4198,11 @@ function dragMoveTo(x, y) {
   dragIdleReset();
   dragScheduleOver();
 }
+function restoreDragDock() {
+  if (!dragRevealDock) return;
+  dragRevealDock = false;
+  if (openWins[DOCK_APP]) syncDock();
+}
 function dragTeardown() {
   if (!dragState) return null;
   var d = dragState;
@@ -3894,6 +4211,7 @@ function dragTeardown() {
   dragState = null;
   if (wins) wins.removeAttribute('data-app-drag');
   if (d.ghost && d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+  restoreDragDock();
   return d;
 }
 function dragAbort() {
@@ -3929,6 +4247,7 @@ function dragFinish(drop, x, y) {
   if (targetId) {
     trailAdd('app:' + d.from, 'drag.drop', d.from + ' -> ' + targetId + ' (' + d.types.join(', ') + ')');
   }
+  restoreDragDock();
   return true;
 }
 function dragStart(id, a) {
@@ -3980,6 +4299,10 @@ function dragStart(id, a) {
     ghost: ghost, raf: 0, idleTimer: 0
   };
   if (wins) wins.setAttribute('data-app-drag', '');
+  if (id === DOCK_APP && scrapView === 'item' && scrapDockedHost && openWins[DOCK_APP]) {
+    dragRevealDock = true;
+    syncDock();
+  }
   dragIdleReset();
   dragScheduleOver();
   return true;
@@ -4130,13 +4453,21 @@ var OPS = {
     var changed = had && prev !== path;
     var savingNew = had && prev === null && typeof path === 'string' && !!path;
     var wasWanted = had && hostWanted(id);
-    if (changed && !savingNew && (id === scrapHost || id === scrapDockedHost)) endSplitForHost(id);
+    var hadOverride = Object.prototype.hasOwnProperty.call(hostScrapOverride, id);
+    var overrideVal = hadOverride ? !!hostScrapOverride[id] : false;
+    if (changed && !savingNew && (id === scrapHost || id === scrapDockedHost)) endScrapWorkspaceForHost(id);
     // A successful save of a new document binds its in-memory Scrapbook draft
     // to the new file record before the dock event with the new path goes out.
     if (savingNew && a.saved === true) flushDraftToFile(id, path);
     hostDocs[id] = path;
     refreshHostClips(id, path);
-    if (savingNew && wasWanted) setScrapPref(path, true);
+    if (savingNew) {
+      if (hadOverride) setScrapPref(path, overrideVal);
+      else if (wasWanted) setScrapPref(path, true);
+      delete hostScrapOverride[id];
+    } else if (changed) {
+      delete hostScrapOverride[id];
+    }
     saveWins();
     syncDock();
     return { path: path };
@@ -4162,17 +4493,31 @@ var OPS = {
     if (!openWins[DOCK_APP] || !scrapDockedHost) throw new Error('Scrapbook is not docked');
     var open = a.open !== false;
     if (!open) {
-      if (scrapSplit) endScrapSplit();
+      if (scrapView) { scrapView = null; dockScrapSent = ''; repaintDock(); }
       else syncDock();
-      return { split: null };
+      return { view: null, split: null };
     }
-    scrapSplit = true;
-    dockScrapSent = '';
+    var asked = a.view == null ? 'split' : a.view;
+    if (asked !== 'item' && asked !== 'split') throw new Error("view must be 'item' or 'split'");
+    var host = scrapDockedHost;
     var dims = slopeDims();
-    var layout = isPhone() ? null : D.splitLayout({ width: dims.width, height: dims.height });
-    if (slopeOn()) paintSlope(slope, null);
-    else syncDock();
-    return { split: layout ? { list: layout.list, editor: layout.editor } : null };
+    var actual = asked;
+    if (actual === 'split') {
+      var check = isPhone() ? null : D.splitLayout({ width: dims.width, height: dims.height });
+      if (!check) actual = 'item';
+    }
+    scrapView = actual;
+    dockScrapSent = '';
+    repaintDock();
+    var L = layoutFor(slope, dims);
+    var g = hostDockGeometry(host, L.places, dims, L.split);
+    var split = g && g.split ? { list: g.split.list, editor: g.split.editor } : null;
+    if (!split && actual === 'item') split = { list: D.MIN, editor: Math.round(dims.width) };
+    if (!split && actual === 'split') {
+      var fallback = D.splitLayout({ width: dims.width, height: dims.height });
+      if (fallback) split = { list: fallback.list, editor: fallback.editor };
+    }
+    return { view: actual, split: split };
   },
   'window.scrapbook': function (id, a) {
     return act('scrapbook', { id: id, open: a.open !== false }, 'app:' + id);

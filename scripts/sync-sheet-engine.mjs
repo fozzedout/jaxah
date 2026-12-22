@@ -32,6 +32,18 @@ const BLOCKS = [
     begin: '/* airis-drag:begin (generated from lib/airis-drag.js by scripts/sync-sheet-engine.mjs; do not edit) */',
     end: '/* airis-drag:end */',
     sourcePath: path.join(ROOT, 'lib', 'airis-drag.js')
+  },
+  {
+    name: 'xlsx-read',
+    begin: '/* xlsx-read:begin (generated from lib/xlsx-read.js by scripts/sync-sheet-engine.mjs; do not edit) */',
+    end: '/* xlsx-read:end */',
+    sourcePath: path.join(ROOT, 'lib', 'xlsx-read.js')
+  },
+  {
+    name: 'map-geo',
+    begin: '/* map-geo:begin (generated from lib/map-geo.js by scripts/sync-sheet-engine.mjs; do not edit) */',
+    end: '/* map-geo:end */',
+    sourcePath: path.join(ROOT, 'lib', 'map-geo.js')
   }
 ];
 
@@ -73,19 +85,28 @@ function inlineBlock(html, block, source) {
 }
 
 function main() {
-  const blocks = BLOCKS.map((block) => ({
-    ...block,
-    source: readFileSync(block.sourcePath, 'utf8')
-  }));
   if (!existsSync(APPS_DIR)) {
     console.log('0 files updated');
     return;
   }
   const files = readdirSync(APPS_DIR).filter((name) => name.endsWith('.html')).sort();
+  const originals = new Map();
+  for (const name of files) originals.set(name, readFileSync(path.join(APPS_DIR, name), 'utf8'));
+  const blocks = [];
+  for (const block of BLOCKS) {
+    if (!existsSync(block.sourcePath)) {
+      const usedBy = files.filter((name) => originals.get(name).includes(block.begin));
+      if (usedBy.length) {
+        throw new Error(`${block.name}: missing source ${path.relative(ROOT, block.sourcePath)} (used by ${usedBy.join(', ')})`);
+      }
+      continue;
+    }
+    blocks.push({ ...block, source: readFileSync(block.sourcePath, 'utf8') });
+  }
   let updated = 0;
   for (const name of files) {
     const full = path.join(APPS_DIR, name);
-    const original = readFileSync(full, 'utf8');
+    const original = originals.get(name);
     if (!blocks.some((block) => original.includes(block.begin))) continue;
     let next = original;
     try {

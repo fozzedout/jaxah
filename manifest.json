@@ -489,7 +489,7 @@
       "name": "File Manager",
       "icon": "🗃️",
       "url": "apps/filemanager.html",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "install": "code",
       "preinstalled": true,
       "launch": "auto",
@@ -537,16 +537,16 @@
       "name": "Scrapbook",
       "icon": "🗂️",
       "url": "apps/scrapbook.html",
-      "version": "2.1.0",
+      "version": "2.2.0",
       "install": "code",
       "preinstalled": true,
       "launch": "auto",
       "category": "Desktop",
-      "description": "The document's clips, folders and smart folders as an independent metadata application. It edits the document record live in the shared file store and docks beside the focused document window.",
+      "description": "The document's clips, folders and smart folders as an independent metadata application: inline ask popovers, item editor and split screen views, History mode showing sources, any-file capture including live spreadsheets, OpenStreetMap maps, and per-document UI state. It edits the document record live in the shared file store and docks beside the focused document window.",
       "size": "window",
       "desktop": { "width":  320, "height":  640 },
       "phone": { "slot":  "sheet" },
-      "capabilities": ["files", "net", "actions"]
+      "capabilities": ["files", "net", "actions", "storage"]
     },
     {
       "id": "sheet",

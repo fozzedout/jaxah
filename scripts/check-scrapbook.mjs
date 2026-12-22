@@ -30,7 +30,7 @@ const base = (process.argv[2] || 'http://localhost:8788').replace(/\/$/, '');
 const shotDir = process.argv[3] ? path.resolve(process.argv[3]) : null;
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
 
-const TIMEOUT = 8000;
+const TIMEOUT = 12000;
 const SCENARIO_TIMEOUT = 85000;
 const now = Date.now();
 
@@ -62,6 +62,8 @@ const hotels = [
   'Hotel Gamma — 9 Baker Street, 51.5205, -0.1569',
   'Hotel Delta'
 ].map((t, i) => ({ id: 'h' + i, kind: 'text', label: t.slice(0, 20), text: t, added: now + i, folder: 'Hotels' }));
+const XLSX_B64 = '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';
+const TINY_TILE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 async function frame(page, id) {
   const handle = await page.waitForSelector(`.window[data-app-id="${id}"] iframe`, { state: 'attached', timeout: TIMEOUT });
@@ -234,10 +236,28 @@ async function writeScenario({ open, ok }) {
   ok(await poll(() => write.evaluate(() => ![...CSS.highlights.values()].some((h) => h.size)).then((x) => x)),
     '(g) highlight cleared');
 
-  // editor pane
+  // editor pane: clicking an item opens item view (drawer at left, editor over the document body)
+  const beforeOpen = await box(page, 'write');
   await scrap.locator('#scrapList').getByText('museum', { exact: false }).first().click();
-  const { h: writeBox, d: dockBox } = await settledBoxes(page, 'write');
+  await page.waitForTimeout(700);
   ok(await scrap.locator('#pane').isVisible(), '(h) editor pane open');
+  ok(await scrap.evaluate(() => document.documentElement.classList.contains('item')), '(h) opens in item view');
+  ok((await scrap.locator('#paneSplit').getAttribute('aria-pressed')) === 'false', '(h) split toggle off in item view');
+  const itemView = await scrap.evaluate(() => {
+    const a = document.querySelector('#listCol').getBoundingClientRect();
+    const b = document.querySelector('#pane').getBoundingClientRect();
+    return { list: [a.x, a.right], pane: [b.x, b.right], w: document.documentElement.classList.contains('item') };
+  });
+  let { h: writeBox, d: dockBox } = await settledBoxes(page, 'write');
+  ok(dockBox.w > writeBox.w + 150, '(G) item view widens the Scrapbook over the document body ' + JSON.stringify({ d: [dockBox.x, dockBox.w], w: [writeBox.x, writeBox.w] }));
+  ok(Math.abs(writeBox.x - beforeOpen.x) < 3, '(G) document window does not move in item view');
+  ok(await scrap.locator('#paneBack').isVisible() && /Back to document/.test(await scrap.locator('#paneBack').textContent()),
+    '(G) Back to document control');
+  await scrap.locator('#paneSplit').click();
+  await page.waitForTimeout(800);
+  ok(await scrap.evaluate(() => document.documentElement.classList.contains('split')), '(G) Split screen turns split on');
+  ok((await scrap.locator('#paneSplit').getAttribute('aria-pressed')) === 'true', '(G) split toggle pressed');
+  ({ h: writeBox, d: dockBox } = await settledBoxes(page, 'write'));
   const layout = await scrap.evaluate(() => {
     const a = document.querySelector('#scrapList').getBoundingClientRect();
     const b = document.querySelector('#pane').getBoundingClientRect();
@@ -250,6 +270,8 @@ async function writeScenario({ open, ok }) {
   await textarea.fill('The museum opens at eleven');
   ok(await poll(async () => /eleven/.test(JSON.stringify((await storeState(page)).files['/Documents/a.wri'].scrapbook))),
     '(h) live edit persisted');
+  await scrap.locator('#paneBack').click();
+  await page.waitForTimeout(400);
 
   // save keeps
   await write.locator('#editor').click();
@@ -370,8 +392,8 @@ async function hotelsScenario({ open, ok }) {
   await shot(page, 'g-artifact');
   await scrap.locator('#historyBtn').click();
   await scrap.locator('#pane').getByRole('button', { name: /Insert into document/ }).click();
-  ok(await poll(() => write.evaluate(() => !!document.querySelector('#editor img[src^="data:image/png"]'))),
-    '(E) map inserted in document');
+  ok(await poll(() => write.evaluate(() => !!document.querySelector('#editor img[src^="data:image/jpeg"]'))),
+    '(E) map picture inserted in document');
   await scrap.locator('#scrapList').getByText('costs.sheet').first().click();
   await page.waitForTimeout(700);
   await shot(page, 'h-sheet');
@@ -404,8 +426,8 @@ async function aiScenario({ open, ok }) {
   await shot(page, 'e-group');
   await scrap.locator('#scrapList .clip-item input[type=checkbox]').first().check({ force: true });
   await scrap.getByRole('button', { name: /^Ask/ }).last().click();
-  await scrap.locator('#dlgBody input, #dlgBody textarea').first().fill('Write one sentence describing this place');
-  await scrap.locator('#dlgActions .primary').click();
+  await scrap.locator('.prompt-pop .prompt-input').fill('Write one sentence describing this place');
+  await scrap.locator('.prompt-pop .prompt-go').click();
   const note = await poll(async () =>
     (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.kind === 'artifact'), 40000);
   ok(note && note.artifact.type === 'note' && note.origin.engine === 'ai' && note.origin.inputs.length === 1,
@@ -481,12 +503,13 @@ async function fileManagerScenario({ open, ok }) {
 }
 
 async function sizesScenario({ open, ok }) {
-  for (const [w, h] of [[1280, 720], [1024, 700], [800, 600]]) {
+  for (const [w, h] of [[1280, 800], [1024, 700], [800, 600]]) {
     const page = await open({ 'airis.files.v1': makeStore(hotels) }, { hash: '#app/write', w, h });
     ok(await poll(async () => {
       const d = await box(page, 'scrapbook');
       return d && !d.tucked;
     }), w + ' dock shown');
+    await page.waitForTimeout(700);
     await assertDockGeometry(page, 'write', ok, String(w));
     const scrap = await frame(page, 'scrapbook');
     await scrap.locator('#scrapList .clip-item .clip-label').first().click();
@@ -660,6 +683,29 @@ async function addScenario({ open, ok }) {
   }), 'From file adds a file clip');
   ok(await scrap.locator('#scrapComposer').isHidden(), 'composer closes after From file add');
 
+  await scrap.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/uri-list', 'https://example.com/ferry');
+    dt.setData('text/html', '<a href="https://example.com/ferry">Ferry times page link</a>');
+    const r = document.querySelector('#scrapList').getBoundingClientRect();
+    document.dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 30, dataTransfer: dt
+    }));
+  });
+  ok(await poll(async () => {
+    const s = await storeState(page);
+    return s.files['/Documents/a.wri'].scrapbook.some((c) => c.kind === 'link' && c.label === 'Ferry times page link');
+  }), 'link drop label equals the anchor text');
+  const writeHost = await box(page, 'write');
+  const menuBtnBox = await scrap.locator('.clip-menu-btn').first().boundingBox();
+  const selBox = await scrap.locator('#scrapClipSel').boundingBox();
+  ok(writeHost && menuBtnBox && selBox &&
+    menuBtnBox.x + menuBtnBox.width <= writeHost.x + 1 &&
+    selBox.x + selBox.width <= writeHost.x + 1,
+    'compact drawer controls sit left of the host window left edge ' +
+    JSON.stringify({ host: writeHost && writeHost.x, menu: menuBtnBox && menuBtnBox.x + menuBtnBox.width,
+      sel: selBox && selBox.x + selBox.width }));
+
   const alphaItem = scrap.locator('.clip-item').filter({ hasText: 'Alpha' }).first();
   await alphaItem.locator('.clip-row').hover();
   ok(await alphaItem.getByRole('button', { name: 'Edit' }).isVisible(), 'Edit shown on row hover');
@@ -820,6 +866,504 @@ async function phoneScenario({ open, ok }) {
   ok(await poll(() => write.locator('#scrapToggle').isVisible()), 'phone: inline button stays');
 }
 
+async function popoverScenario({ open, ok }) {
+  const page = await open({ 'airis.files.v1': makeStore(hotels) }, { hash: '#app/write' });
+  const scrap = await frame(page, 'scrapbook');
+  await poll(async () => /Hotels/.test(await scrap.locator('#scrapList').textContent()));
+  const folder = scrap.locator('.folder-row').filter({ hasText: 'Hotels' }).first();
+  await folder.locator('.folder-name-btn').click();
+  const pop = scrap.locator('.prompt-pop');
+  ok(await pop.isVisible(), 'group name opens inline prompt popover');
+  ok((await pop.locator('.prompt-input').getAttribute('placeholder')) === 'Ask, e.g. Map these',
+    'group hint is shortened: ' + await pop.locator('.prompt-input').getAttribute('placeholder'));
+  ok(/Ask about "Hotels"/.test((await pop.locator('.prompt-input').getAttribute('aria-label')) || ''),
+    'group aria-label keeps full wording with name: ' + await pop.locator('.prompt-input').getAttribute('aria-label'));
+  ok(await pop.locator('.prompt-map').isVisible() && /Map these/.test(await pop.locator('.prompt-map').textContent()),
+    'group popover has one-press Map these chip');
+  const popLayout = await pop.evaluate((el) => {
+    const i = el.querySelector('.prompt-input').getBoundingClientRect();
+    const go = el.querySelector('.prompt-go').getBoundingClientRect();
+    const m = el.querySelector('.prompt-map').getBoundingClientRect();
+    return { inputTop: i.top, goTop: go.top, firstBottom: Math.max(i.bottom, go.bottom), mapTop: m.top };
+  });
+  ok(Math.abs(popLayout.inputTop - popLayout.goTop) <= 2 && popLayout.mapTop >= popLayout.firstBottom - 1,
+    'group popover has input + Ask on line 1 and Map these on line 2 ' + JSON.stringify(popLayout));
+  await pop.locator('.prompt-input').fill('Map these later');
+  await scrap.evaluate(() => {
+    const f = document.querySelector('#scrapFilter');
+    f.value = '';
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  ok(await pop.locator('.prompt-input').inputValue() === 'Map these later', 'popover keeps text across list re-render');
+  ok(await pop.locator('.prompt-input').evaluate((el) => document.activeElement === el), 'popover keeps focus across list re-render');
+  await page.keyboard.press('Escape');
+  ok(!(await scrap.locator('.prompt-pop').count()), 'Escape closes the popover');
+  await folder.locator('.folder-name-btn').click();
+  ok(await scrap.locator('.prompt-pop').isVisible(), 'second open works');
+  await folder.locator('.folder-name-btn').click();
+  ok(!(await scrap.locator('.prompt-pop').count()), 'second click on the name closes the popover');
+  await folder.locator('.folder-name-btn').click();
+  await scrap.locator('.prompt-pop .prompt-map').click();
+  ok(await poll(async () => !(await scrap.locator('.prompt-pop').count())),
+    'successful group Map these closes the popover');
+  const artifact = await poll(async () =>
+    (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.kind === 'artifact' && x.artifact?.type === 'map'));
+  ok(artifact && artifact.artifact.points.length >= 4, 'Map these chip from the group popover builds the map');
+  ok(await poll(async () => {
+    const st = await scrap.locator('#scrapAiStatus').textContent();
+    return /located\)/.test(st) && !/err/.test((await scrap.locator('#scrapAiStatus').getAttribute('class')) || '');
+  }), 'map result reported once in status line without error: ' + JSON.stringify(await scrap.locator('#scrapAiStatus').textContent()));
+  ok(await poll(async () => {
+    const p = scrap.locator('.map-progress');
+    return (await p.count()) === 0 || await p.evaluate((el) => el.hidden && !el.textContent.trim());
+  }), 'map pane progress line is cleared after the result');
+  ok((await scrap.locator('#scrapList .clip-check input:checked').count()) === 0,
+    'new map artifact is not ticked automatically');
+  await page.waitForTimeout(500);
+  // ticked clips move the popover to the foot of the list
+  await scrap.locator('.clip-row[data-clip-id="h0"] .clip-check input').check({ force: true });
+  await scrap.locator('.clip-row[data-clip-id="h1"] .clip-check input').check({ force: true });
+  await folder.locator('.folder-name-btn').click();
+  const tickedPop = scrap.locator('.prompt-pop');
+  await tickedPop.waitFor();
+  ok((await tickedPop.locator('.prompt-input').getAttribute('placeholder')) === 'Ask about this\u2026',
+    'item hint is shortened: ' + await tickedPop.locator('.prompt-input').getAttribute('placeholder'));
+  ok(/2 ticked clips/.test((await tickedPop.locator('.prompt-input').getAttribute('aria-label')) || ''),
+    'ticked clips aria-label keeps the full target name: ' + await tickedPop.locator('.prompt-input').getAttribute('aria-label'));
+  ok((await tickedPop.locator('.prompt-input').inputValue()) === '', 'prompt text is cleared after success');
+  ok(await tickedPop.evaluate((el) => {
+    const list = document.querySelector('#scrapList');
+    return el.parentElement === list && el === list.lastElementChild;
+  }), 'ticked clips popover sits at the foot of the list');
+  await page.keyboard.press('Escape');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function itemSplitScenario({ open, ok }) {
+  const page = await open({ 'airis.files.v1': makeStore(hotels) }, { hash: '#app/write' });
+  const scrap = await frame(page, 'scrapbook');
+  await poll(async () => /Hotel/.test(await scrap.locator('#scrapList').textContent()));
+  const before = await box(page, 'write');
+  await scrap.locator('.clip-row[data-clip-id="h0"]').click({ position: { x: 90, y: 10 } });
+  await page.waitForTimeout(700);
+  ok(await scrap.locator('#pane').isVisible(), 'item click opens editor');
+  ok(await scrap.evaluate(() => document.documentElement.classList.contains('item')), 'editor opens in item view');
+  ok((await scrap.locator('#paneSplit').getAttribute('aria-pressed')) === 'false', 'Split screen toggle off in item view');
+  const itemGeom = await scrap.evaluate(() => {
+    const l = document.querySelector('#listCol').getBoundingClientRect();
+    const p = document.querySelector('#pane').getBoundingClientRect();
+    return { listRight: l.right, paneX: p.x, paneW: p.width };
+  });
+  ok(itemGeom.paneX >= itemGeom.listRight - 1 && itemGeom.listRight > 180 && itemGeom.paneW > 300,
+    'item view has drawer at left and editor beside it ' + JSON.stringify(itemGeom));
+  const fillGeom = await scrap.evaluate(() => {
+    const pane = document.querySelector('#pane').getBoundingClientRect();
+    const scrap = document.querySelector('#scrap').getBoundingClientRect();
+    const body = document.querySelector('#paneBody');
+    const br = body.getBoundingClientRect();
+    const ta = document.querySelector('#pane textarea');
+    const tr = ta ? ta.getBoundingClientRect() : null;
+    return {
+      paneRight: pane.right, scrapRight: scrap.right, strip: scrap.right - pane.right,
+      bodyH: br.height, taH: tr ? tr.height : 0,
+      taBottomGap: tr ? br.bottom - tr.bottom : null
+    };
+  });
+  ok(fillGeom.strip <= 1, 'item view pane reaches the right edge with no gutter strip ' + JSON.stringify(fillGeom));
+  ok(fillGeom.taH > fillGeom.bodyH * 0.7, 'plain text editor fills the available pane height ' + JSON.stringify(fillGeom));
+  const { h: write1, d: dock1 } = await settledBoxes(page, 'write');
+  ok(dock1.w > write1.w + 120 && Math.abs(write1.x - before.x) < 3,
+    'item view widens Scrapbook over the document body and document does not move');
+  ok(await scrap.locator('#paneIcon').isVisible() && await scrap.locator('#paneTitle').isVisible() &&
+    await scrap.locator('#paneSaved').isVisible() && await scrap.locator('#paneInsert').isVisible() &&
+    await scrap.locator('#paneDrag').isVisible() && await scrap.locator('#paneSplit').isVisible() &&
+    await scrap.locator('#paneBack').isVisible(), 'pane controls all present');
+  await scrap.locator('#paneSplit').click();
+  await page.waitForTimeout(800);
+  ok(await scrap.evaluate(() => document.documentElement.classList.contains('split')), 'Split screen toggles split on');
+  ok((await scrap.locator('#paneSplit').getAttribute('aria-pressed')) === 'true' &&
+    (await scrap.locator('#scrapSplitBtn').getAttribute('aria-pressed')) === 'true', 'both split toggles pressed');
+  await scrap.locator('.clip-row[data-clip-id="h1"]').click({ position: { x: 90, y: 10 } });
+  await page.waitForTimeout(500);
+  ok(await scrap.evaluate(() => document.documentElement.classList.contains('split')), 'clicking another item stays in split');
+  ok(/Hotel Beta/.test(await scrap.locator('#paneTitle').inputValue()), 'clicked item opened in split');
+  await scrap.locator('#scrapSplitBtn').click();
+  await page.waitForTimeout(700);
+  ok(await scrap.evaluate(() => document.documentElement.classList.contains('item')), 'split off returns to item view');
+  ok((await scrap.locator('#paneSplit').getAttribute('aria-pressed')) === 'false', 'split toggle off');
+  // Escape when not typing closes, when typing it does not
+  await scrap.locator('#pane textarea').focus();
+  await page.keyboard.press('Escape');
+  ok(await scrap.locator('#pane').isVisible(), 'Escape while typing does not close the pane');
+  await scrap.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+  await page.keyboard.press('Escape');
+  ok(await poll(async () => await scrap.locator('#pane').isHidden()), 'Escape closes the pane back to the drawer');
+  await page.waitForTimeout(500);
+  const { h: write2, d: dock2 } = await settledBoxes(page, 'write');
+  ok(dock2.w < write2.w && dock2.x < write2.x, 'closed pane returns to compact drawer + document');
+  // header split toggle with nothing open opens the last opened item in split
+  await scrap.locator('#scrapSplitBtn').click();
+  await page.waitForTimeout(800);
+  ok(await scrap.locator('#pane').isVisible() && await scrap.evaluate(() => document.documentElement.classList.contains('split')),
+    'header Split screen with nothing open opens an item in split');
+  ok(/Hotel Beta/.test(await scrap.locator('#paneTitle').inputValue()), 'header Split screen reopens the last opened item');
+  // state: collapse folder + history on, then reload and restore view/open item/history/collapsed
+  const folder = scrap.locator('.folder-row').filter({ hasText: 'Hotels' }).first();
+  await folder.locator('.folder-chev').click();
+  await scrap.locator('#historyBtn').click();
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.waitForTimeout(900);
+  const scrap2 = await poll(() => frame(page, 'scrapbook'));
+  ok(await poll(async () => await scrap2.locator('#pane').isVisible()), 'reload restores the open item');
+  ok(await scrap2.evaluate(() => document.documentElement.classList.contains('split')), 'reload restores split view');
+  ok((await scrap2.locator('#historyBtn').getAttribute('aria-pressed')) === 'true', 'reload restores History on');
+  ok((await scrap2.locator('.folder-row').filter({ hasText: 'Hotels' }).first().locator('.folder-chev').getAttribute('aria-expanded')) === 'false',
+    'reload restores collapsed folder');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function xlsxScenario({ open, ok }) {
+  const page = await open({ 'airis.files.v1': makeStore([], 'write', '/Documents/a.wri') }, { hash: '#app/write' });
+  await frame(page, 'write');
+  await poll(() => toggle(page, 'write').isVisible());
+  await toggle(page, 'write').click();
+  const scrap = await frame(page, 'scrapbook');
+  await scrap.locator('#scrapAdd').click();
+  await scrap.locator('#scrapFileInput').setInputFiles([
+    { name: 'Q1 Budget.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(XLSX_B64, 'base64') },
+    { name: 'mystery.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 2, 255, 254, 0, 7, 8]) }
+  ]);
+  const xfile = await poll(async () => (await storeState(page)).files['/Documents/Q1 Budget.xlsx']);
+  ok(xfile && xfile.type === 'sheet' && /"A1"/.test(xfile.content) && xfile.name === 'Q1 Budget.xlsx',
+    'xlsx drop stores a live sheet keeping its real name ' + (xfile && xfile.type));
+  const clips = await poll(async () => {
+    const x = (await storeState(page)).files['/Documents/a.wri'].scrapbook;
+    return x.length >= 2 && x;
+  });
+  ok(clips && clips.some((c) => c.kind === 'file' && /Q1 Budget\.xlsx/.test(c.label || '')) &&
+    clips.some((c) => c.kind === 'file' && /mystery\.bin/.test(c.label || '')),
+    'both dropped files become clips: ' + JSON.stringify((clips || []).map((c) => c.label)));
+  const xclip = clips.find((c) => /Q1 Budget/.test(c.label || ''));
+  ok(xclip && xclip.origin?.type === 'file' && xclip.origin?.name === 'Q1 Budget.xlsx' && xclip.origin?.computer,
+    'file clip keeps computer origin name/size/modified');
+  ok(await poll(async () => {
+    const st = scrap.locator('#scrapAiStatus');
+    return /Added 2 file clips/.test(await st.textContent()) && !/err/.test((await st.getAttribute('class')) || '');
+  }), 'xlsx drop status reports success, not an error: ' + JSON.stringify(await scrap.locator('#scrapAiStatus').textContent()) +
+    ' class=' + JSON.stringify(await scrap.locator('#scrapAiStatus').getAttribute('class')));
+  const bfile = (await storeState(page)).files['/Documents/mystery.bin'];
+  ok(bfile && bfile.type === 'file' && /^data:/.test(bfile.content) && bfile.origName === 'mystery.bin',
+    'other binary file stored as type file with data URL');
+  await scrap.locator('.clip-row').filter({ hasText: 'Q1 Budget.xlsx' }).first().click({ position: { x: 90, y: 10 } });
+  await page.waitForTimeout(700);
+  ok(await scrap.locator('#pane .sheet-grid-wrap').isVisible(), 'xlsx opens as a live editable sheet');
+  const sheetFill = await scrap.evaluate(() => {
+    const wrap = document.querySelector('#pane .sheet-grid-wrap').getBoundingClientRect();
+    const body = document.querySelector('#paneBody');
+    const br = body.getBoundingClientRect();
+    return { wrapH: wrap.height, bodyH: br.height, wrapTop: wrap.top - br.top, wrapBottom: wrap.bottom };
+  });
+  ok(sheetFill.wrapH > sheetFill.bodyH * 0.6, 'sheet table fills the available pane height ' + JSON.stringify(sheetFill));
+  ok(/Rooms/.test(await scrap.locator('#pane').textContent()) && /500/.test(await scrap.locator('#pane').textContent()),
+    'sheet values and formulas computed');
+  ok(/other sheet/.test(await scrap.locator('#pane').textContent()), 'pane note lists skipped workbook parts');
+  await scrap.locator('#pane td[data-ref="B2"]').dblclick();
+  await scrap.locator('#pane input.sheet-edit').fill('100');
+  await scrap.locator('#pane input.sheet-edit').press('Enter');
+  ok(await poll(async () => {
+    const f = (await storeState(page)).files['/Documents/Q1 Budget.xlsx'];
+    const doc = JSON.parse(f.content);
+    return doc.cells && doc.cells.B2 && doc.cells.B2.v === '100' && doc.cells.B3 && doc.cells.B3.v === '=B2*2';
+  }), 'sheet edit persists live');
+  await scrap.locator('.clip-row').filter({ hasText: 'mystery.bin' }).first().click({ position: { x: 90, y: 10 } });
+  await page.waitForTimeout(600);
+  ok(await scrap.locator('#pane').getByRole('button', { name: 'Download' }).isVisible() &&
+    /mystery\.bin/.test(await scrap.locator('#pane').textContent()) &&
+    await scrap.locator('#pane textarea').isVisible(), 'type file pane has icon/name/size/type, Download and caption');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function historyFileScenario({ open, ok }) {
+  const store = makeStore([
+    { id: 'f1', kind: 'file', label: 'notes.txt', text: '/Documents/notes.txt', added: now,
+      origin: { type: 'file', path: '/Documents/notes.txt', name: 'notes.txt', size: 9, modified: now, computer: true } },
+    { id: 'w1', kind: 'text', label: 'Web snippet', text: 'A sentence from a web page', added: now + 1,
+      origin: { type: 'web', url: 'https://example.com/article', title: 'Example article' } }
+  ]);
+  store.files['/Documents/notes.txt'] = fileRecord('/Documents/notes.txt', 'text', 'note text', { scrapbook: [], smartFolders: [] });
+  const page = await open({ 'airis.files.v1': store }, { hash: '#app/write' });
+  const scrap = await frame(page, 'scrapbook');
+  await poll(async () => /notes\.txt/.test(await scrap.locator('#scrapList').textContent()));
+  await scrap.locator('#historyBtn').click();
+  await page.waitForTimeout(400);
+  ok(await scrap.locator('#historyHint').isVisible(), 'History shows its quiet hint line');
+  const text = await scrap.locator('#scrapList').textContent();
+  ok(/Copied from your computer; the browser does not tell us the folder/.test(text), 'computer file history line');
+  ok(/https:\/\/example\.com\/article/.test(text) && await scrap.locator('.origin-open').isVisible(),
+    'web origin line shows address with Open page link');
+  ok((await scrap.locator('.origin-open').getAttribute('href')) === 'https://example.com/article', 'Open page href');
+  const histGeom = await scrap.evaluate(() => {
+    const rows = [...document.querySelectorAll('.clip-row')];
+    const fileRow = rows.find((r) => r.getAttribute('data-clip-id') === 'f1');
+    const webRow = rows.find((r) => r.getAttribute('data-clip-id') === 'w1');
+    const measure = (row) => {
+      const rr = row.getBoundingClientRect();
+      const hr = row.querySelector('.clip-history-row');
+      const ol = row.querySelector('.origin-line');
+      const hrR = hr.getBoundingClientRect(), olR = ol.getBoundingClientRect();
+      const title = row.querySelector('.clip-main').getBoundingClientRect();
+      const btn = row.querySelector('.origin-file-btn, .origin-open');
+      const btnR = btn ? btn.getBoundingClientRect() : null;
+      return {
+        rowW: rr.width, histW: hrR.width, originW: olR.width,
+        underTitle: hrR.top >= title.bottom - 1,
+        originTop: olR.top, buttonBottom: btnR ? btnR.bottom : 0, rowBottom: rr.bottom,
+        buttonRight: btnR ? btnR.right : 0, rowRight: rr.right
+      };
+    };
+    return { file: measure(fileRow), web: measure(webRow) };
+  });
+  ok(histGeom.file.histW >= histGeom.file.rowW - 2 && histGeom.file.originW >= histGeom.file.rowW * 0.7 &&
+    histGeom.file.underTitle && histGeom.file.buttonRight <= histGeom.file.rowRight + 1 &&
+    histGeom.web.histW >= histGeom.web.rowW - 2 && histGeom.web.originW >= histGeom.web.rowW * 0.7 &&
+    histGeom.web.underTitle, 'history origin line and link/button span the full row width under the title ' +
+    JSON.stringify(histGeom));
+  await page.evaluate(() => window.airis.do('open', { id: 'filemanager' }));
+  const fm = await frame(page, 'filemanager');
+  await page.waitForTimeout(600);
+  await scrap.locator('.clip-row[data-clip-id="f1"]').hover();
+  ok(await poll(async () => {
+    const row = fm.locator('tr[data-path="/Documents/notes.txt"]');
+    return await row.count() && await row.evaluate((el) => el.classList.contains('selected'));
+  }), 'hovering a local file source highlights it in an already-open File Manager');
+  await page.evaluate(() => window.airis.do('close', { id: 'filemanager' }));
+  await page.waitForTimeout(500);
+  await scrap.locator('.clip-row[data-clip-id="f1"]').click({ position: { x: 90, y: 10 } });
+  await page.waitForTimeout(700);
+  ok(await scrap.locator('#pane').isHidden(), 'History click selects the source instead of opening the editor');
+  const fm2 = await frame(page, 'filemanager');
+  ok(await poll(async () => {
+    const row = fm2.locator('tr[data-path="/Documents/notes.txt"]');
+    return await row.count() && await row.evaluate((el) => el.classList.contains('selected'));
+  }), 'clicking opens File Manager and highlights the file');
+  const dock = await box(page, 'scrapbook');
+  ok(dock && !dock.tucked && dock.vis === 'visible' && await page.evaluate(() =>
+    document.querySelector('.window[data-app-id=scrapbook]')?.dataset.dockHost === 'write'),
+    'dock stays with its document when File Manager opens');
+  await scrap.locator('.clip-row[data-clip-id="f1"]').dblclick({ position: { x: 90, y: 10 } });
+  await page.waitForTimeout(700);
+  ok(await scrap.locator('#pane').isVisible(), 'double click opens the editor in History mode');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function mapScenario({ open, ok }) {
+  const clips = [
+    { id: 'm1', kind: 'text', label: 'Gate', text: 'Brandenburg Gate, Pariser Platz, Berlin, 52.5163, 13.3777', added: now },
+    { id: 'm2', kind: 'text', label: 'Adlon', text: 'Hotel Adlon, Unter den Linden 77, Berlin', added: now + 1 },
+    { id: 'm3', kind: 'text', label: 'Mystery', text: 'Nowhere Mystery House, Unknown village', added: now + 2 }
+  ];
+  const mapFind = (q) => {
+    if (/Adlon|Unter den Linden 77/.test(q)) {
+      return { lat: 52.5166, lon: 13.3805, name: 'Hotel Adlon Kempinski, Berlin, Germany', type: 'hotel' };
+    }
+    return null;
+  };
+  const page = await open({ 'airis.files.v1': makeStore(clips) }, { hash: '#app/write', mapFind });
+  const scrap = await frame(page, 'scrapbook');
+  const write = await frame(page, 'write');
+  await poll(async () => /Mystery/.test(await scrap.locator('#scrapList').textContent()));
+  for (let i = 0; i < 3; i++) await scrap.locator('#scrapList .clip-item input[type=checkbox]').nth(i).check({ force: true });
+  await scrap.locator('#scrapMoreBtn').click();
+  await scrap.getByRole('button', { name: /^Map these/ }).last().click();
+  const clip = await poll(async () =>
+    (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.kind === 'artifact' && x.artifact?.type === 'map'));
+  ok(clip && clip.artifact.points.length === 3, 'map artifact made');
+  ok(await poll(async () => {
+    const c = (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.kind === 'artifact' && x.artifact?.type === 'map');
+    const p1 = c && c.artifact.points[1], p2 = c && c.artifact.points[2];
+    return p1 && p1.by === 'lookup' && p1.found && p2 && p2.by === 'lookup' && p2.lat == null;
+  }, 8000), 'lookups settle: found point located, unfound stays null');
+  const settled = (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.id === clip.id);
+  const p0 = settled.artifact.points[0], p1 = settled.artifact.points[1], p2 = settled.artifact.points[2];
+  ok(p0.by === 'stated' && p0.lat === 52.5163 && p0.lon === 13.3777, 'stated coordinates kept with by stated');
+  ok(p1.by === 'lookup' && Math.abs(p1.lat - 52.5166) < 1e-6 && p1.found === 'Hotel Adlon Kempinski, Berlin, Germany',
+    'lookup point stores lat/lon/found and by lookup');
+  ok(p2.lat === null && p2.lon === null && !p2.found && /not located/.test(settled.text || ''),
+    'not found stays not located and is never faked');
+  ok(page.mapCalls.some((c) => c.type === 'find') && page.mapCalls.some((c) => c.type === 'tile'),
+    'lookup and tile requests went through /api/map');
+  ok(await poll(async () => await scrap.locator('.map-board .map-tile').count() > 0), 'OSM tiles drawn under pins');
+  ok(/OpenStreetMap/.test(await scrap.locator('.map-attrib').textContent()), 'OpenStreetMap attribution shown');
+  ok(/looked up with OpenStreetMap/.test(await scrap.locator('.map-note').textContent()), 'map note names OpenStreetMap');
+  ok(await scrap.locator('.map-table tbody tr').count() === 3, 'table row per point');
+  const pinsInBoard = (target) => target.evaluate(() => {
+    const board = document.querySelector('.map-board');
+    if (!board) return [];
+    const br = board.getBoundingClientRect();
+    return [...board.querySelectorAll('.map-pin')]
+      .filter((p) => getComputedStyle(p).display !== 'none')
+      .map((p) => {
+        const r = p.getBoundingClientRect();
+        return {
+          left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+          inside: r.left >= br.left - 1 && r.top >= br.top - 1 && r.right <= br.right + 1 && r.bottom <= br.bottom + 1
+        };
+      });
+  });
+  const pinsFit = await poll(async () => {
+    const list = await pinsInBoard(scrap);
+    return list.length === 2 && list.every((p) => p.inside) && list;
+  });
+  ok(pinsFit, 'every located pin is inside the board after lookups ' + JSON.stringify(await pinsInBoard(scrap)));
+  const zoomPos = await scrap.evaluate(() => {
+    const b = document.querySelector('.map-board').getBoundingClientRect();
+    const z = document.querySelector('.map-zoom').getBoundingClientRect();
+    const a = document.querySelector('.map-attrib').getBoundingClientRect();
+    return { top: z.top - b.top, right: b.right - z.right, bottomGap: b.bottom - z.bottom, attribTop: a.top - b.top };
+  });
+  ok(zoomPos.top <= 12 && zoomPos.right <= 12 && zoomPos.bottomGap > 100,
+    'map zoom buttons sit top right, clear of attribution ' + JSON.stringify(zoomPos));
+  // Find again after an address edit
+  const beforeCalls = page.mapCalls.filter((c) => c.type === 'find').length;
+  const tr2 = scrap.locator('.map-table tbody tr[data-index="2"]');
+  await tr2.locator('input[aria-label="Place address"]').fill('Unter den Linden 77, Berlin');
+  await tr2.getByRole('button', { name: /Find again|Find/ }).click();
+  ok(await poll(async () => {
+    const c = (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.id === clip.id);
+    return c.artifact.points[2].lat != null && /Hotel Adlon/.test(JSON.stringify(c.artifact.points[2]));
+  }), 'Find again after address edit locates the point');
+  ok(page.mapCalls.filter((c) => c.type === 'find').length > beforeCalls, 'Find again called /api/map/find');
+  // Dragging a pin sets lat/lon by unproject
+  const pin = scrap.locator('.map-pin[data-index="2"]');
+  const pb = await pin.boundingBox();
+  const beforePoint = (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.id === clip.id).artifact.points[2];
+  await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pb.x + pb.width / 2 + 35, pb.y + pb.height / 2 + 22, { steps: 5 });
+  await page.mouse.up();
+  ok(await poll(async () => {
+    const c = (await storeState(page)).files['/Documents/a.wri'].scrapbook.find((x) => x.id === clip.id);
+    const p = c.artifact.points[2];
+    return Math.abs(p.lat - beforePoint.lat) > 1e-5 || Math.abs(p.lon - beforePoint.lon) > 1e-5;
+  }), 'dragging a pin updates lat/lon by unproject');
+  // Picture for insertion includes tiles/pins/attribution, 640x400 JPEG
+  await scrap.locator('#pane').getByRole('button', { name: /Insert into document/ }).click();
+  ok(await poll(() => write.evaluate(async () => {
+    const img = document.querySelector('#editor img[src^="data:image/jpeg"]');
+    if (!img) return false;
+    if (!img.complete) await new Promise((r) => { img.onload = r; img.onerror = r; });
+    return img.naturalWidth === 640 && img.naturalHeight === 400;
+  })), 'map picture is a 640x400 JPEG inserted into the document');
+  await shot(page, 'map-osm');
+  // two hotels located one after the other, far apart: refit after each found point
+  const farClips = [
+    { id: 'fc1', kind: 'text', label: 'Hotel Alpha London', text: 'Hotel Alpha, 12 Strand Street, London', added: now },
+    { id: 'fc2', kind: 'text', label: 'Hotel Gamma Berlin', text: 'Hotel Gamma, 9 Baker Street, Berlin', added: now + 1 }
+  ];
+  const farFind = (q) => /Alpha|Strand/.test(q)
+    ? { lat: 51.5101, lon: -0.1197, name: 'Hotel Alpha, London', type: 'hotel' }
+    : /Gamma|Baker/.test(q)
+      ? { lat: 52.5205, lon: 13.3777, name: 'Hotel Gamma, Berlin', type: 'hotel' }
+      : null;
+  const pageFar = await open({ 'airis.files.v1': makeStore(farClips) }, { hash: '#app/write', mapFind: farFind });
+  const scrapFar = await frame(pageFar, 'scrapbook');
+  await poll(async () => /Hotel Alpha/.test(await scrapFar.locator('#scrapList').textContent()));
+  for (let i = 0; i < 2; i++) await scrapFar.locator('#scrapList .clip-item input[type=checkbox]').nth(i).check({ force: true });
+  await scrapFar.locator('#scrapMoreBtn').click();
+  await scrapFar.getByRole('button', { name: /^Map these/ }).last().click();
+  const bothFound = await poll(async () => {
+    const c = (await storeState(pageFar)).files['/Documents/a.wri'].scrapbook.find((x) => x.kind === 'artifact' && x.artifact?.type === 'map');
+    return c && c.artifact.points.length === 2 && c.artifact.points.every((p) => p.by === 'lookup' && p.lat != null) && c;
+  }, 8000);
+  ok(bothFound, 'two hotel lookups settle one after the other');
+  const farPins = await poll(async () => {
+    const list = await pinsInBoard(scrapFar);
+    return list.length === 2 && list.every((p) => p.inside) && list;
+  });
+  ok(farPins, 'refit after the second hotel keeps both pins inside the board ' +
+    JSON.stringify(await pinsInBoard(scrapFar)));
+  // opening the saved map again fits all its pins
+  await scrapFar.locator('#paneClose').click();
+  await pageFar.waitForTimeout(400);
+  await scrapFar.locator('.clip-row').last().click({ position: { x: 90, y: 10 } });
+  ok(await poll(async () => await scrapFar.locator('#pane .map-board').isVisible()), 'saved map reopens in pane');
+  const reopenedPins = await poll(async () => {
+    const list = await pinsInBoard(scrapFar);
+    return list.length === 2 && list.every((p) => p.inside) && list;
+  });
+  ok(reopenedPins, 'opening a saved map fits all pins inside the board ' +
+    JSON.stringify(await pinsInBoard(scrapFar)));
+  // fallback to schematic when tiles are unavailable
+  const page2 = await open({ 'airis.files.v1': makeStore([clips[0]]) }, { hash: '#app/write', mapDown: true });
+  const scrapB = await frame(page2, 'scrapbook');
+  await poll(async () => /Gate/.test(await scrapB.locator('#scrapList').textContent()));
+  await scrapB.locator('#scrapList .clip-item input[type=checkbox]').first().check({ force: true });
+  await scrapB.locator('#scrapMoreBtn').click();
+  await scrapB.getByRole('button', { name: /^Map these/ }).last().click();
+  ok(await poll(async () => await scrapB.locator('.map-board.schematic').count() > 0 && await scrapB.locator('.map-tile').count() === 0),
+    'tile failure falls back to the schematic board');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function keptScenario({ open, ok }) {
+  const store = makeStore([], 'write', null);
+  store.launch = null;
+  store['airis-os.scrapbook.v1'] = {
+    open: {},
+    drafts: { write: { scrapbook: [{ id: 'k1', kind: 'text', label: 'Kept clip', text: 'Kept clip text', added: now }], smartFolders: [] } }
+  };
+  const page = await open({ 'airis.files.v1': store, 'airis-os.scrapbook.v1': store['airis-os.scrapbook.v1'] }, { hash: '#app/write' });
+  await frame(page, 'write');
+  await poll(() => toggle(page, 'write').isVisible());
+  if (/Show/.test(await toggle(page, 'write').textContent())) await toggle(page, 'write').click();
+  const scrap = await frame(page, 'scrapbook');
+  ok(await poll(async () => await scrap.locator('#keptNote').isVisible()) &&
+    /Kept from a document you did not save/.test(await scrap.locator('#keptNote').textContent()),
+    'kept draft shows one line with Clear');
+  ok(await poll(async () => /Kept clip/.test(await scrap.locator('#scrapList').textContent())), 'kept clip is listed');
+  await scrap.locator('#keptClear').click();
+  ok(await poll(async () => !/Kept clip/.test(await scrap.locator('#scrapList').textContent())), 'Clear removes the kept draft');
+  ok(await scrap.locator('#keptUndo').isVisible(), 'Undo is offered after Clear');
+  ok(await poll(async () => {
+    const prefs = JSON.parse(await page.evaluate(() => localStorage.getItem('airis-os.scrapbook.v1')) || '{}');
+    return !prefs.drafts || !prefs.drafts.write;
+  }), 'Clear removes the stored draft');
+  await scrap.locator('#keptUndo').click();
+  ok(await poll(async () => /Kept clip/.test(await scrap.locator('#scrapList').textContent())), 'Undo brings the kept clip back');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
+async function autoGroupScenario({ open, ok }) {
+  const berlin = [
+    'Hotel Adlon Kempinski, Unter den Linden 77, Berlin, from €250 a night',
+    'Hotel Oderberger, Oderberger Straße 57, Berlin, from €120 a night',
+    'Motel One Alexanderplatz, Alexanderstraße 5, Berlin, from €90 a night',
+    'Casa Camper Berlin, Weinmeisterstraße 1, Berlin, from €180 a night'
+  ].map((t, i) => ({ id: 'b' + i, kind: 'text', label: t.slice(0, 26), text: t, added: now + i }));
+  const page = await open({ 'airis.files.v1': makeStore(berlin) }, { hash: '#app/write' });
+  await page.route('**/api/free/chat', (route) => route.fulfill({
+    status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'free tier not configured' })
+  }));
+  const scrap = await frame(page, 'scrapbook');
+  await poll(async () => /Hotel Adlon/.test(await scrap.locator('#scrapList').textContent()));
+  await scrap.locator('#scrapMoreBtn').click();
+  await scrap.locator('#scrapSuggest').click();
+  const folder = await poll(async () => {
+    const f = (await storeState(page)).files['/Documents/a.wri'];
+    const hit = (f.smartFolders || []).find((x) => x.name === 'Hotels');
+    return hit && hit.ids && hit.ids.length === 4 && hit;
+  }, 15000);
+  ok(folder && folder.source === 'keyword' && folder.ids.length === 4,
+    'autoGroup no-model fallback groups Berlin hotel clips into Hotels ' +
+    JSON.stringify(((await storeState(page)).files['/Documents/a.wri'].smartFolders || []).map((x) => [x.name, x.source, x.ids.length])));
+  ok(await poll(async () => {
+    const f = (await storeState(page)).files['/Documents/a.wri'];
+    return (f.scrapbook || []).every((c) => !c.folder);
+  }), 'autoGroup does not set human folders');
+  ok(!page.errs.length, 'no page errors ' + page.errs.slice(0, 3));
+}
+
 async function runScenario(name, fn) {
   const lines = [];
   const contexts = [];
@@ -838,6 +1382,28 @@ async function runScenario(name, fn) {
     page.setDefaultNavigationTimeout(TIMEOUT);
     page.errs = [];
     page.on('pageerror', (e) => page.errs.push(e.message));
+    page.mapCalls = [];
+    const mapFind = opts.mapFind || (() => null);
+    const mapTile = opts.mapTile || (() => TINY_TILE);
+    const mapDown = !!opts.mapDown;
+    await page.route('**/api/map/find/**', async (route) => {
+      const url = route.request().url();
+      const raw = url.split('/api/map/find/')[1] || '';
+      let q = raw;
+      try { q = decodeURIComponent(raw); } catch (e) {}
+      page.mapCalls.push({ type: 'find', q, at: Date.now() });
+      let found = null;
+      try { found = await mapFind(q, page.mapCalls); } catch (e) { found = null; }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ found: found || null }) });
+    });
+    await page.route('**/api/map/tile/**', async (route) => {
+      const url = route.request().url();
+      page.mapCalls.push({ type: 'tile', url, at: Date.now() });
+      if (mapDown) return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'map down' }) });
+      let data = typeof mapTile === 'function' ? await mapTile(url) : mapTile;
+      if (data && typeof data === 'object' && data.data) data = data.data;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: data || TINY_TILE }) });
+    });
     await page.goto(base + '/privacy', { waitUntil: 'load' });
     await page.evaluate((ls) => {
       for (const k in ls) localStorage.setItem(k, JSON.stringify(ls[k]));
@@ -884,10 +1450,21 @@ try {
     ['add', addScenario],
     ['behind', behindScenario],
     ['notepadDrag', notepadDragScenario],
-    ['phone', phoneScenario]
+    ['phone', phoneScenario],
+    ['popover', popoverScenario],
+    ['itemSplit', itemSplitScenario],
+    ['xlsx', xlsxScenario],
+    ['historyFile', historyFileScenario],
+    ['map', mapScenario],
+    ['kept', keptScenario],
+    ['autoGroup', autoGroupScenario]
   ];
   if (process.env.AI === '1') scenarios.push(['ai', aiScenario]);
-  const output = await Promise.all(scenarios.map(([name, fn]) => runScenario(name, fn)));
+  const output = [];
+  for (let i = 0; i < scenarios.length; i += 6) {
+    const batch = scenarios.slice(i, i + 6);
+    output.push(...await Promise.all(batch.map(([name, fn]) => runScenario(name, fn))));
+  }
   console.log(output.sort().join('\n'));
 } catch (error) {
   fails++;

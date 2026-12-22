@@ -20,7 +20,7 @@
     files: {
       "/Documents/Read Me.txt": {
         path, name,
-        type: "text" | "write" | "image" | "event" | "sheet",
+        type: "text" | "write" | "image" | "event" | "sheet" | "file",
         size: number,                        // UTF-8 byte length of content
         created, modified,                   // ms since epoch
         content: string                      // plain text / HTML / data URL / event JSON / sheet JSON
@@ -117,6 +117,15 @@
   tbody tr { border-bottom: 1px solid var(--border); cursor: default; }
   tbody tr:hover { background: var(--subtle); }
   tbody tr.selected { background: rgba(255,107,90,.13); }
+  tbody tr.reveal-hit { animation: revealHit 2.5s ease-out 1; outline: 2px solid var(--gold); outline-offset: -2px; }
+  @keyframes revealHit {
+    0% { background-color: rgba(240,194,122,.55); box-shadow: inset 0 0 0 2px var(--gold); }
+    70% { background-color: rgba(240,194,122,.32); box-shadow: inset 0 0 0 2px var(--gold); }
+    100% { background-color: transparent; box-shadow: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    tbody tr.reveal-hit { animation: none; background-color: rgba(240,194,122,.35); box-shadow: inset 0 0 0 2px var(--gold); }
+  }
   tbody td { padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   tbody td.col-size { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg2); }
   tbody td.col-modified { color: var(--muted); font-size: 11.5px; }
@@ -687,15 +696,50 @@
     });
     return store.folders;
   }
-  function typeLabel(t) { return { text: 'Text', write: 'Document', image: 'Image', event: 'Event', sheet: 'Spreadsheet' }[t] || 'File'; }
-  function typeIcon(t) { return { text: '📄', write: '✍️', image: '🖼️', event: '📅', sheet: '📊' }[t] || '📄'; }
+  var FILE_KINDS = {
+    pdf: { icon: '📕', label: 'PDF' },
+    doc: { icon: '📝', label: 'Document' },
+    archive: { icon: '🗜️', label: 'Archive' },
+    audio: { icon: '🎵', label: 'Audio' },
+    video: { icon: '🎬', label: 'Video' },
+    other: { icon: '📎', label: 'File' }
+  };
+  function mimeFromDataUrl(dataUrl) {
+    var m = /^data:([^,;]*)/i.exec(String(dataUrl || ''));
+    return m && m[1] ? m[1].toLowerCase() : '';
+  }
+  function fileExtension(f, path) {
+    var name = String(f && (f.origName || f.name) ? (f.origName || f.name) : basename(path || '')).toLowerCase();
+    var m = /\.([a-z0-9]+)$/.exec(name);
+    return m ? m[1] : '';
+  }
+  function fileKind(f, path) {
+    f = f || {};
+    var mime = String(f.mime || mimeFromDataUrl(f.content) || '').toLowerCase().split(';')[0].trim();
+    var ext = fileExtension(f, path);
+    if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
+    if (/^audio\//.test(mime) || ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'flac', 'aac', 'opus', 'wma', 'mid', 'midi'].indexOf(ext) >= 0) return 'audio';
+    if (/^video\//.test(mime) || ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'mpeg', 'mpg', 'wmv', '3gp'].indexOf(ext) >= 0) return 'video';
+    if (/^application\/(zip|x-zip-compressed|x-rar-compressed|vnd\.rar|x-7z-compressed|x-tar|x-gzip|x-bzip2|x-xz|gzip)/.test(mime) || ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst'].indexOf(ext) >= 0) return 'archive';
+    if (/^(application\/msword|application\/vnd\.ms-|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml|spreadsheetml|presentationml)|application\/vnd\.oasis\.opendocument|application\/rtf|text\/)/.test(mime) || ['doc', 'docx', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'txt', 'md', 'csv'].indexOf(ext) >= 0) return 'doc';
+    return 'other';
+  }
+  function fileKindInfo(f, path) { return FILE_KINDS[fileKind(f, path)] || FILE_KINDS.other; }
+  function typeLabel(t, file) {
+    if (t === 'file') return fileKindInfo(file).label;
+    return { text: 'Text', write: 'Document', image: 'Image', event: 'Event', sheet: 'Spreadsheet' }[t] || 'File';
+  }
+  function typeIcon(t, file) {
+    if (t === 'file') return fileKindInfo(file).icon;
+    return { text: '📄', write: '✍️', image: '🖼️', event: '📅', sheet: '📊' }[t] || '📄';
+  }
   function appForType(t) { return { text: 'notepad', write: 'write', image: 'paint', event: 'calendar', sheet: 'sheet' }[t] || 'notepad'; }
   function defaultTypeForPath(path) {
     var n = basename(path).toLowerCase();
     if (/\.(wri|write|write\.html)$/.test(n)) return 'write';
     if (/\.(png|jpe?g|gif|webp|bmp)$/.test(n)) return 'image';
     if (/\.event$/.test(n)) return 'event';
-    if (/\.sheet$/.test(n)) return 'sheet';
+    if (/\.(sheet|xlsx|xlsm)$/.test(n)) return 'sheet';
     return 'text';
   }
   function makeBlankImage() {
@@ -726,11 +770,17 @@
     return '';
   }
   function fileEntry(path, type, content, existing, now) {
-    return {
+    var rec = {
       path: path, name: basename(path), type: type,
       size: byteLength(content), created: existing ? existing.created : now, modified: now,
       content: String(content)
     };
+    if (type === 'file') {
+      rec.mime = (existing && existing.mime) || mimeFromDataUrl(content) || 'application/octet-stream';
+      rec.origName = (existing && existing.origName) || rec.name;
+      if (existing && existing.note !== undefined) rec.note = existing.note;
+    }
+    return rec;
   }
 
   // ── first-run seed ──────────────────────────────────────────────────────
@@ -772,6 +822,7 @@
   var listView = false;
   var statusMsg = '';
   var statusTimer = 0;
+  var revealTimer = 0;
 
   var treeEl = document.getElementById('tree');
   var rowsEl = document.getElementById('rows');
@@ -852,8 +903,10 @@
       });
       Object.keys(store.files).forEach(function (p) {
         var f = store.files[p];
-        if ((p + ' ' + f.name + ' ' + f.type).toLowerCase().indexOf(q) !== -1)
-          rows.push({ kind: 'file', path: p, name: f.name, typeRaw: f.type, typeLabel: typeLabel(f.type), size: f.size || 0, modified: f.modified || 0, dir: dirname(p), fileType: f.type });
+        var label = typeLabel(f.type, f);
+        var hay = p + ' ' + f.name + ' ' + f.type + ' ' + label + ' ' + (f.origName || '') + ' ' + (f.mime || '');
+        if (hay.toLowerCase().indexOf(q) !== -1)
+          rows.push({ kind: 'file', path: p, name: f.name, typeRaw: f.type, typeLabel: label, size: f.size || 0, modified: f.modified || 0, dir: dirname(p), fileType: f.type, fileRecord: f });
       });
     } else {
       allFolderPaths(store).forEach(function (p) {
@@ -865,7 +918,7 @@
       Object.keys(store.files).forEach(function (p) {
         if (dirname(p) !== currentFolder) return;
         var f = store.files[p];
-        rows.push({ kind: 'file', path: p, name: f.name, typeRaw: f.type, typeLabel: typeLabel(f.type), size: f.size || 0, modified: f.modified || 0, dir: currentFolder, fileType: f.type });
+        rows.push({ kind: 'file', path: p, name: f.name, typeRaw: f.type, typeLabel: typeLabel(f.type, f), size: f.size || 0, modified: f.modified || 0, dir: currentFolder, fileType: f.type, fileRecord: f });
       });
     }
     var dir = sortDir;
@@ -926,6 +979,19 @@
     selectAll.checked = lastRows.length > 0 && lastRows.every(function (r) { return selected[selKey(r.kind === 'folder' ? 'd' : 'f', r.path)]; });
     updateToolbar(); updateStatus();
   }
+  function clearRevealHighlight() {
+    if (revealTimer) { clearTimeout(revealTimer); revealTimer = 0; }
+    rowsEl.querySelectorAll('tr.reveal-hit').forEach(function (tr) { tr.classList.remove('reveal-hit'); });
+  }
+  function markRevealHighlight(tr) {
+    clearRevealHighlight();
+    if (!tr) return;
+    tr.classList.add('reveal-hit');
+    revealTimer = setTimeout(function () {
+      tr.classList.remove('reveal-hit');
+      revealTimer = 0;
+    }, 2500);
+  }
   function render() {
     var store = storeCache || emptyStore();
     folderList(store);
@@ -960,7 +1026,7 @@
       tdCheck.appendChild(cb); tr.appendChild(tdCheck);
       var tdName = document.createElement('td'); tdName.className = 'col-name';
       var wrap = document.createElement('div'); wrap.className = 'name-cell';
-      var ico = document.createElement('span'); ico.className = 'ico'; ico.textContent = row.kind === 'folder' ? '📁' : typeIcon(row.fileType);
+      var ico = document.createElement('span'); ico.className = 'ico'; ico.textContent = row.kind === 'folder' ? '📁' : typeIcon(row.fileType, row.fileRecord);
       var txt = document.createElement('span'); txt.className = 'txt'; txt.textContent = row.name;
       wrap.append(ico, txt);
       if (query || row.kind === 'folder') {
@@ -1042,7 +1108,7 @@
     path = normPath(path);
     if (!path || path === '/') return Promise.reject(new Error('file path required'));
     type = type || defaultTypeForPath(path);
-    if (['text', 'write', 'image', 'event', 'sheet'].indexOf(type) === -1) throw new Error('unknown file type');
+    if (['text', 'write', 'image', 'event', 'sheet', 'file'].indexOf(type) === -1) throw new Error('unknown file type');
     var body = content === undefined ? defaultContent(type, path, basename(path).replace(/\.[^.]+$/, '')) : String(content);
     return transact(function (s) {
       if (s.files[path] || s.folders[path]) throw new Error('already exists: ' + path);
@@ -1164,11 +1230,94 @@
       });
     });
   }
+  function dataUrlToBlob(dataUrl) {
+    var s = String(dataUrl || '');
+    var m = /^data:([^,]*),([\s\S]*)$/i.exec(s);
+    if (!m) throw new Error('not a data URL');
+    var meta = m[1] || '';
+    var payload = m[2] || '';
+    var parts = meta.split(';');
+    var mime = (parts[0] || '').trim() || 'application/octet-stream';
+    var isBase64 = false;
+    for (var i = 1; i < parts.length; i++) {
+      if (String(parts[i]).trim().toLowerCase() === 'base64') isBase64 = true;
+    }
+    var bytes;
+    if (isBase64) {
+      var bin = atob(payload.replace(/\s+/g, ''));
+      bytes = new Uint8Array(bin.length);
+      for (var j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+    } else {
+      var text;
+      try { text = decodeURIComponent(payload); } catch (e) { text = payload; }
+      if (typeof TextEncoder !== 'undefined') bytes = new TextEncoder().encode(text);
+      else {
+        bytes = new Uint8Array(text.length);
+        for (var k = 0; k < text.length; k++) bytes[k] = text.charCodeAt(k) & 255;
+      }
+    }
+    return new Blob([bytes], { type: mime });
+  }
+  function downloadFileRecord(f, path) {
+    var content = typeof f.content === 'string' ? f.content : '';
+    if (!content) { flash('this file is only a reference'); return; }
+    var name = String(f.origName || f.name || basename(path) || 'download');
+    var blob;
+    try { blob = dataUrlToBlob(content); } catch (e) { flash('could not decode file data'); return; }
+    if (f.mime && blob.type !== f.mime) blob = blob.slice(0, blob.size, f.mime);
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    try { a.click(); } catch (e) { flash(e.message || String(e)); }
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    flash('downloaded ' + name);
+  }
+  function showFileDownloadDialog(f, path) {
+    var name = String(f.origName || f.name || basename(path) || 'file');
+    var content = typeof f.content === 'string' ? f.content : '';
+    var info = fileKindInfo(f, path);
+    var sizeText = formatSize(typeof f.size === 'number' && isFinite(f.size) ? f.size : byteLength(content));
+    openDialog(name, function (body) {
+      var p = document.createElement('p');
+      var bits = ['Type: ' + info.label + (f.mime ? ' (' + String(f.mime) + ')' : '')];
+      bits.push('Size: ' + sizeText);
+      if (f.note) bits.push('Note: ' + String(f.note));
+      p.textContent = bits.join(' · ');
+      body.appendChild(p);
+      var ref = document.createElement('p');
+      if (!content) {
+        ref.textContent = 'This file is only a reference; its contents are not stored here. Size: ' + sizeText + '.';
+      } else {
+        ref.textContent = 'Stored in the browser as a data URL. Download it to open it outside Airis OS.';
+      }
+      body.appendChild(ref);
+      if (f.origName && f.name && f.origName !== f.name) {
+        var on = document.createElement('p'); on.textContent = 'Original name: ' + f.origName; body.appendChild(on);
+      }
+    }, content ? [
+      { label: 'Close', onClick: closeDialog },
+      { label: 'Download', primary: true, onClick: function () {
+        closeDialog();
+        downloadFileRecord(f, path);
+      } }
+    ] : [
+      { label: 'Close', onClick: closeDialog },
+      { label: 'Download', disabled: true, onClick: function () {} }
+    ]);
+  }
   function openFile(path, fileType) {
     var store = storeCache || emptyStore();
     var f = store.files[path];
     if (!f) { flash('file not found: ' + path); return Promise.resolve(); }
     var type = fileType || f.type || defaultTypeForPath(path);
+    if (type === 'file') {
+      showFileDownloadDialog(f, path);
+      return Promise.resolve();
+    }
     var app = appForType(type);
     return transact(function (s) {
       s.launch = { app: app, path: path, at: Date.now() };
@@ -1233,6 +1382,7 @@
       var b = document.createElement('button'); b.type = 'button'; b.textContent = a.label;
       if (a.primary) b.className = 'primary';
       if (a.danger) b.className = 'danger';
+      if (a.disabled) b.disabled = true;
       b.addEventListener('click', a.onClick); dlgActions.appendChild(b);
     });
     overlay.hidden = false;
@@ -1247,7 +1397,7 @@
     var pathInput = document.createElement('input'); pathInput.type = 'text';
     pathInput.value = joinPath(currentFolder, 'New File.txt');
     var typeSel = document.createElement('select');
-    [['text', 'Text file (Notepad)'], ['write', 'Document (Write)'], ['image', 'Image (Paint)'], ['event', 'Event (Calendar)'], ['sheet', 'Spreadsheet (Sheet)']].forEach(function (o) {
+    [['text', 'Text file (Notepad)'], ['write', 'Document (Write)'], ['image', 'Image (Paint)'], ['event', 'Event (Calendar)'], ['sheet', 'Spreadsheet (Sheet)'], ['file', 'File (download only)']].forEach(function (o) {
       var opt = document.createElement('option'); opt.value = o[0]; opt.textContent = o[1]; typeSel.appendChild(opt);
     });
     var autoType = true;
@@ -1542,6 +1692,7 @@
         for (var j = 0; j < trs.length; j++) {
           if (trs[j].dataset.key === key) { targetTr = trs[j]; break; }
         }
+        if (targetTr) markRevealHighlight(targetTr);
         if (targetTr && targetTr.scrollIntoView) {
           try { targetTr.scrollIntoView({ block: 'center' }); } catch (e) { targetTr.scrollIntoView(); }
         }

@@ -11,6 +11,8 @@ worker.js
 lib/*.test.mjs
 # the Worker's route table: server-side only (worker.js, scripts/dev.mjs import it)
 lib/router.js
+# map lookups/tiles server module: imported by router.js, never served
+lib/map.js
 # free-tier queue core and Durable Object: server-side only (worker.js, scripts/dev.mjs import it)
 lib/free-queue.js
 scripts
